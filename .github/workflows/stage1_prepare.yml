@@ -3,9 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       job_json:
-        description: "JSON payload for Stage 1 prepare job"
+        description: "Job payload"
         required: true
         type: string
+
+permissions:
+  contents: read
 
 concurrency:
   group: uim-stage1-prepare
@@ -21,7 +24,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Cache pip, Whisper & HuggingFace models
+      - name: Cache deps and models
         uses: actions/cache@v4
         with:
           path: |
@@ -32,7 +35,7 @@ jobs:
           restore-keys: |
             uim-deps-v1-
 
-      - name: Install system deps (ffmpeg + fonts)
+      - name: Install system deps
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libgl1 libglib2.0-0 libfontconfig1
@@ -41,7 +44,7 @@ jobs:
         run: |
           pip install -q skia-python faster-whisper edge-tts google-api-python-client google-auth scipy pillow numpy
 
-      - name: Pre-flight check, pull Studio code from Drive & run Stage 1
+      - name: Execute Stage 1
         env:
           JOB_JSON: ${{ inputs.job_json }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
@@ -57,7 +60,7 @@ jobs:
           from googleapiclient.http import MediaIoBaseDownload
 
           if not os.environ.get("GEMINI_API_KEY", "").strip():
-              raise SystemExit("ERROR: GEMINI_API_KEY secret missing in GitHub repo secrets!")
+              raise SystemExit("ERR: missing API secret")
 
           info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
           creds = (
@@ -74,15 +77,11 @@ jobs:
           )
           svc = build("drive", "v3", credentials=creds, cache_discovery=False)
 
-          # Pre-flight: check Google Drive free space (warn/fail if < 2 GB)
           about = svc.about().get(fields="storageQuota").execute().get("storageQuota", {})
           limit_b = int(about.get("limit", 0) or 0)
           usage_b = int(about.get("usage", 0) or 0)
-          if limit_b > 0:
-              free_gb = (limit_b - usage_b) / (1024 ** 3)
-              print(f"[preflight] Drive free space: {free_gb:.1f} GB", flush=True)
-              if free_gb < 2.0:
-                  raise SystemExit(f"ERROR: Google Drive low space ({free_gb:.2f} GB free). Free up space first.")
+          if limit_b > 0 and (limit_b - usage_b) / (1024 ** 3) < 2.0:
+              raise SystemExit("ERR: insufficient storage")
 
           root = svc.files().list(
               q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false",
@@ -94,14 +93,13 @@ jobs:
           ).execute()["files"][0]["id"]
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
-          # orderBy modifiedTime asc ensures newest copy wins if duplicates ever exist
           files = svc.files().list(
               q=f"'{code_fid}' in parents and trashed=false",
               orderBy="modifiedTime asc",
               fields="files(id,name,modifiedTime)",
               pageSize=100,
           ).execute()["files"]
-          downloaded = {}
+          cnt = 0
           for f in files:
               if not f["name"].endswith((".py", ".json")):
                   continue
@@ -112,7 +110,15 @@ jobs:
               while not done:
                   _, done = dl.next_chunk()
               (out_dir / f["name"]).write_bytes(fh.getvalue())
-              downloaded[f["name"]] = f.get("modifiedTime", "")
-          print(f"[preflight] Synced {len(downloaded)} Studio code files from Drive", flush=True)
-          subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], check=True)
+              cnt += 1
+          print(f"stage1: synced {cnt} files", flush=True)
+          rc = subprocess.run(
+              [sys.executable, str(out_dir / "kaggle_runner.py")],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          ).returncode
+          if rc != 0:
+              print(f"stage1: failed (exit {rc})", flush=True)
+              raise SystemExit(rc)
+          print("stage1: done", flush=True)
           PYEOF
