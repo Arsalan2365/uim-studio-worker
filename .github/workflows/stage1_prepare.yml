@@ -31,6 +31,7 @@ jobs:
             ~/.cache/pip
             ~/.cache/huggingface
             ~/.cache/whisper
+            ~/.cache/uim_sfx_kit
           key: uim-deps-v1-${{ runner.os }}
           restore-keys: |
             uim-deps-v1-
@@ -44,6 +45,12 @@ jobs:
         run: |
           pip install -q skia-python faster-whisper edge-tts google-api-python-client google-auth scipy pillow numpy youtube-transcript-api
 
+      - name: Ensure CC0 SFX kit cache
+        run: |
+          if [ ! -d "$HOME/.cache/uim_sfx_kit/sounds" ]; then
+            git clone --depth 1 -q https://github.com/wyzowl/sfx-kit.git "$HOME/.cache/uim_sfx_kit" || true
+          fi
+
       - name: Execute Stage 1
         env:
           JOB_JSON: ${{ inputs.job_json }}
@@ -51,6 +58,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          UIM_SFX_KIT_DIR: /home/runner/.cache/uim_sfx_kit
         run: |
           python3 - << 'PYEOF'
           import io, json, os, pathlib, subprocess, sys
