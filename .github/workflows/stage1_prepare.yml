@@ -42,7 +42,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q skia-python faster-whisper edge-tts google-api-python-client google-auth scipy pillow numpy
+          pip install -q skia-python faster-whisper edge-tts google-api-python-client google-auth scipy pillow numpy youtube-transcript-api
 
       - name: Execute Stage 1
         env:
