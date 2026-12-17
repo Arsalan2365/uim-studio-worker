@@ -35,7 +35,7 @@ jobs:
       - name: Install system deps (ffmpeg + fonts)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libgl1 libglib2.0-0 libfontconfig1
 
       - name: Install Python deps
         run: |
