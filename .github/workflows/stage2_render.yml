@@ -623,7 +623,10 @@ jobs:
 
           lst = work / "concat_list.txt"
           lst.write_text("".join(f"file '{p.resolve()}'\n" for p in ordered_paths))
-          final_mp4 = work / "Full_Movie_1080p.mp4"
+          import re as _re
+          _raw_topic = str(job.get("topic", "") or manifest.get("topic", "") or "UniverseInMinute_Video")
+          _slug = _re.sub(r"[^A-Za-z0-9]+", "_", _raw_topic).strip("_")[:60] or "UniverseInMinute_Video"
+          final_mp4 = work / f"{_slug}.mp4"
           subprocess.run([
               "ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0",
               "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(final_mp4)
@@ -665,6 +668,20 @@ jobs:
                   )
               except Exception:
                   print("stitch: shorts warn", flush=True)
+              # Generate a clean thumbnail JPG for every sliced Short
+              try:
+                  for _idx, _sp in enumerate(sorted((work / "shorts").glob("*.mp4")), 1):
+                      _tp = _sp.with_suffix(".jpg")
+                      subprocess.run([
+                          "ffmpeg", "-v", "error", "-y", "-ss", "00:00:01.2", "-i", str(_sp),
+                          "-frames:v", "1", "-q:v", "2", str(_tp)
+                      ], check=False)
+                      if _tp.exists() and _tp.stat().st_size > 4000:
+                          _tu = drv.upload_or_update(_tp, job_fid, "image/jpeg")
+                          drv.make_anyone_reader(_tu["id"])
+                  print("stitch: short thumbs uploaded", flush=True)
+              except Exception:
+                  print("stitch: short thumbs warn", flush=True)
 
           for f in drv.list_files(temp_fid):
               if f["name"].startswith("chunk_") and f["name"].endswith(".mp4"):
