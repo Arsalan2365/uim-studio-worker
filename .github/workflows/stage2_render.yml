@@ -379,6 +379,12 @@ jobs:
           ch_dir = work / f"ch{ch_idx:02d}"
           shared_tex = work / "_shared_textures"
           shared_tex.mkdir(parents=True, exist_ok=True)
+          # Remove dangling _shared_prep symlinks baked in from Stage 1 tar bundle
+          prep_d = ch_dir / "assets" / "prep"
+          if prep_d.exists():
+              for _p in prep_d.iterdir():
+                  if _p.is_symlink() and not _p.exists():
+                      _p.unlink(missing_ok=True)
           kr.ensure_shared_fonts(work / "_shared_fonts", ch_dir)
 
           res_p = subprocess.run(
