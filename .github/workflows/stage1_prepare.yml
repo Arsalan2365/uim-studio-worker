@@ -39,9 +39,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q --upgrade pip
           pip install -q skia-python faster-whisper edge-tts google-api-python-client google-auth scipy pillow numpy
-          pip install -q kokoro soundfile || true
 
       - name: Pre-flight check, pull Studio code from Drive & run Stage 1
         env:
