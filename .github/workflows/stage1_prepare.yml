@@ -20,17 +20,17 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
 
-      - name: Cache Whisper & HuggingFace models
+      - name: Cache pip, Whisper & HuggingFace models
         uses: actions/cache@v4
         with:
           path: |
+            ~/.cache/pip
             ~/.cache/huggingface
             ~/.cache/whisper
-          key: uim-models-v1-${{ runner.os }}
+          key: uim-deps-v1-${{ runner.os }}
           restore-keys: |
-            uim-models-v1-
+            uim-deps-v1-
 
       - name: Install system deps (ffmpeg + fonts)
         run: |
