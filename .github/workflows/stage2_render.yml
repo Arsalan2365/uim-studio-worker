@@ -208,6 +208,8 @@ jobs:
           drv.upload_or_update(man_path, job_fid, "application/json")
 
           badges = {f"CH{i:02d}": "rendering" for i in range(1, total_ch + 1)}
+          max_chunk_sec = max((c["t1"] - c["t0"] for c in chunks), default=15.0)
+          init_eta = round(max(1.5, (max_chunk_sec * 6.0) / 60.0 + 1.5), 1)
           kr.write_status(drv, job_fid, work / "status.json", {
               "job_id": job_id,
               "topic": meta.get("topic", job.get("topic", "")),
@@ -215,7 +217,7 @@ jobs:
               "state": "running",
               "runner": "github_20x",
               "progress": 6,
-              "eta_min": None,
+              "eta_min": init_eta,
               "is_vertical": is_vertical,
               "chapters": badges,
               "total_chunks": len(chunks),
@@ -258,7 +260,7 @@ jobs:
         run: |
           sleep $(( (RANDOM % 8) + 1 ))
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libgl1 libglib2.0-0 libfontconfig1
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libgl1 libegl1 libopengl0 libglib2.0-0 libfontconfig1 libx11-6 libxext6 libxrender1 libsm6
 
       - name: Install Python deps
         run: |
@@ -420,8 +422,12 @@ jobs:
               text=True,
           )
           if res_r.returncode != 0 or not out_mp4.exists():
-              err_cls = (res_r.stderr.strip().splitlines() or ["unknown"])[-1].split(":")[0][:40]
-              print(f"{cid}: render failed ({res_r.returncode}, {err_cls})", flush=True)
+              last_ln = (res_r.stderr.strip().splitlines() or ["unknown"])[-1]
+              err_cls = last_ln.split(":")[0][:30]
+              err_hint = ""
+              if err_cls in ("ImportError", "ModuleNotFoundError"):
+                  err_hint = " " + last_ln.split(":", 1)[-1].strip().replace("/tmp/uim_code/", "")[:80]
+              print(f"{cid}: render failed ({res_r.returncode}, {err_cls}{err_hint})", flush=True)
               raise SystemExit(res_r.returncode or 1)
 
           if kr.is_cancelled(drv, job_fid):
@@ -443,6 +449,7 @@ jobs:
                   "state": "running",
                   "runner": "github_20x",
                   "progress": pct,
+                  "eta_min": round(max(0.5, ((total_chunks - done_cnt) * 0.4) + 0.8), 1),
                   "done_chunks": done_cnt,
                   "total_chunks": total_chunks,
                   "message": f"20-Server Parallel Render: {done_cnt}/{total_chunks} chunks done",
