@@ -1,0 +1,125 @@
+name: UIM Daily Editing & Script Learner
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      niche:
+        description: "Optional niche ID (1-7)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uim-daily-learn
+  cancel-in-progress: false
+
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python deps
+        run: |
+          pip install -q google-api-python-client google-auth youtube-transcript-api
+
+      - name: Run daily YouTube editing + transcript learning
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          TARGET_NICHE: ${{ inputs.niche }}
+        run: |
+          python3 - << 'PYEOF'
+          import datetime, io, json, os, pathlib, socket, subprocess, sys
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+
+          socket.setdefaulttimeout(60)
+          if not os.environ.get("GEMINI_API_KEY", "").strip():
+              raise SystemExit("ERR: missing API secret")
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = (
+              service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+              if info.get("type") == "service_account"
+              else Credentials(
+                  None,
+                  refresh_token=info["refresh_token"],
+                  token_uri="https://oauth2.googleapis.com/token",
+                  client_id=info["client_id"],
+                  client_secret=info["client_secret"],
+                  scopes=["https://www.googleapis.com/auth/drive"],
+              )
+          )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          root = svc.files().list(
+              q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false",
+              fields="files(id)",
+          ).execute()["files"][0]["id"]
+          code_fid = svc.files().list(
+              q=f"name='code' and '{root}' in parents and trashed=false",
+              fields="files(id)",
+          ).execute()["files"][0]["id"]
+
+          out_dir = pathlib.Path("/tmp/uim_code")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          files = svc.files().list(
+              q=f"'{code_fid}' in parents and trashed=false",
+              orderBy="modifiedTime asc",
+              fields="files(id,name)",
+              pageSize=100,
+          ).execute()["files"]
+          pb_fid = None
+          for f in files:
+              if f["name"] not in ("editing_learner.py", "yt_transcript_learner.py", "niche_playbooks.json"):
+                  continue
+              if f["name"] == "niche_playbooks.json":
+                  pb_fid = f["id"]
+              req = svc.files().get_media(fileId=f["id"])
+              fh = io.BytesIO()
+              dl = MediaIoBaseDownload(fh, req)
+              done = False
+              while not done:
+                  _, done = dl.next_chunk()
+              (out_dir / f["name"]).write_bytes(fh.getvalue())
+
+          # Rotate across all 7 niches daily (or target override)
+          queries = {
+              "1": "space universe documentary short",
+              "2": "history documentary storytelling",
+              "3": "unsolved mystery documentary",
+              "4": "deep ocean mystery documentary",
+              "5": "ancient civilization documentary",
+              "6": "inventions engineering documentary",
+              "7": "crazy facts documentary short",
+          }
+          override = (os.environ.get("TARGET_NICHE") or "").strip()
+          niche_id = override if override in queries else str((datetime.datetime.utcnow().timetuple().tm_yday % 7) + 1)
+          query = queries[niche_id]
+          pb_path = out_dir / "niche_playbooks.json"
+
+          rc = subprocess.run(
+              [sys.executable, str(out_dir / "editing_learner.py"), "--niche", niche_id, "--playbook", str(pb_path), "--query", query, "--limit", "3"],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+              timeout=600,
+          ).returncode
+          print(f"learn: niche={niche_id} rc={rc}", flush=True)
+
+          if pb_path.exists() and pb_path.stat().st_size < 200 * 1024:
+              media = MediaFileUpload(str(pb_path), mimetype="application/json", resumable=False)
+              if pb_fid:
+                  svc.files().update(fileId=pb_fid, media_body=media).execute()
+              else:
+                  svc.files().create(body={"name": "niche_playbooks.json", "parents": [code_fid]}, media_body=media).execute()
+              print(f"learn: playbook synced ({pb_path.stat().st_size} B)", flush=True)
+          PYEOF
