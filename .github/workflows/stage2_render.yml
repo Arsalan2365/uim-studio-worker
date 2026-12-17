@@ -49,7 +49,7 @@ jobs:
         run: |
           python3 - << 'PYEOF'
           import io, json, math, os, pathlib, socket, sys, tarfile
-socket.setdefaulttimeout(60)
+          socket.setdefaulttimeout(60)
           from google.oauth2 import service_account
           from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
@@ -284,7 +284,7 @@ socket.setdefaulttimeout(60)
         run: |
           python3 - << 'PYEOF'
           import io, json, os, pathlib, random, socket, subprocess, sys, tarfile, time
-socket.setdefaulttimeout(60)
+          socket.setdefaulttimeout(60)
           from google.oauth2 import service_account
           from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
@@ -505,7 +505,7 @@ socket.setdefaulttimeout(60)
         run: |
           python3 - << 'PYEOF'
           import io, json, os, pathlib, socket, subprocess, sys, tarfile
-socket.setdefaulttimeout(60)
+          socket.setdefaulttimeout(60)
           from google.oauth2 import service_account
           from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
