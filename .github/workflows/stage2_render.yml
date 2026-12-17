@@ -1,0 +1,674 @@
+name: UIM Stage 2 Parallel Render
+on:
+  workflow_dispatch:
+    inputs:
+      job_json:
+        description: "Job payload"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uim-stage2-render
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      matrix: ${{ steps.build_plan.outputs.matrix }}
+      total_chunks: ${{ steps.build_plan.outputs.total_chunks }}
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+          key: uim-s2-deps-v1-${{ runner.os }}
+          restore-keys: |
+            uim-s2-deps-v1-
+
+      - name: Install Python deps
+        run: |
+          pip install -q google-api-python-client google-auth pillow numpy scipy skia-python
+
+      - name: Plan parallel chunks
+        id: build_plan
+        env:
+          JOB_JSON: ${{ inputs.job_json }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - << 'PYEOF'
+          import io, json, math, os, pathlib, sys, tarfile
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          job = json.loads(os.environ.get("JOB_JSON", "{}"))
+          job_id = str(job.get("job_id", "")).strip()
+          if not job_id:
+              raise SystemExit("ERR: missing job_id")
+
+          def _sync_code(svc, out_dir):
+              root = svc.files().list(
+                  q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false",
+                  fields="files(id)",
+              ).execute()["files"][0]["id"]
+              code_fid = svc.files().list(
+                  q=f"name='code' and '{root}' in parents and trashed=false",
+                  fields="files(id)",
+              ).execute()["files"][0]["id"]
+              out_dir.mkdir(parents=True, exist_ok=True)
+              files = svc.files().list(
+                  q=f"'{code_fid}' in parents and trashed=false",
+                  orderBy="modifiedTime asc",
+                  fields="files(id,name)",
+                  pageSize=100,
+              ).execute()["files"]
+              for f in files:
+                  if not f["name"].endswith((".py", ".json")):
+                      continue
+                  req = svc.files().get_media(fileId=f["id"])
+                  fh = io.BytesIO()
+                  dl = MediaIoBaseDownload(fh, req)
+                  done = False
+                  while not done:
+                      _, done = dl.next_chunk()
+                  (out_dir / f["name"]).write_bytes(fh.getvalue())
+              return root
+
+          code_dir = pathlib.Path("/tmp/uim_code")
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = (
+              service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+              if info.get("type") == "service_account"
+              else Credentials(
+                  None,
+                  refresh_token=info["refresh_token"],
+                  token_uri="https://oauth2.googleapis.com/token",
+                  client_id=info["client_id"],
+                  client_secret=info["client_secret"],
+                  scopes=["https://www.googleapis.com/auth/drive"],
+              )
+          )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          root_fid = _sync_code(svc, code_dir)
+          sys.path.insert(0, str(code_dir))
+
+          import kaggle_runner as kr
+          drv = kr.DriveClient()
+          projects_fid = drv.ensure_folder("projects", root_fid)
+          job_fid = drv.ensure_folder(job_id, projects_fid)
+          if kr.is_cancelled(drv, job_fid):
+              print("plan: cancelled", flush=True)
+              raise SystemExit(1)
+          kr.clear_stale_cancel_flag(drv, job_fid)
+
+          work = pathlib.Path("/tmp/uim_work")
+          work.mkdir(parents=True, exist_ok=True)
+          files = drv.list_files(job_fid)
+          bf = next((f for f in files if f["name"] == "prep_bundle.tar.gz"), None)
+          if not bf:
+              print("plan: bundle missing", flush=True)
+              raise SystemExit(2)
+          b_local = work / "prep_bundle.tar.gz"
+          drv.download_to_path(bf["id"], b_local)
+          with tarfile.open(b_local, "r:gz") as tar:
+              tar.extractall(work)
+          b_local.unlink(missing_ok=True)
+
+          ok_pf, _ = kr.preflight_validate_prep(work)
+          if not ok_pf:
+              print("plan: preflight failed", flush=True)
+              raise SystemExit(3)
+
+          meta = json.loads((work / "project_meta.json").read_text())
+          total_ch = int(meta["chapters"])
+          resolution = meta.get("resolution", job.get("resolution", "1920x1080"))
+          is_vertical = bool(meta.get("is_vertical", False))
+          caption_style = str(job.get("caption_style") or meta.get("caption_style") or "highlighter")
+
+          try:
+              import brain_agent
+              if (not (work / "seo.json").exists() or not (work / "thumb_A.jpg").exists()) and os.environ.get("GEMINI_API_KEY"):
+                  brain_agent.generate_seo_and_thumbs(work)
+                  for fn, mm, pub in [("seo.json", "application/json", False), ("thumb_A.jpg", "image/jpeg", True), ("thumb_B.jpg", "image/jpeg", True)]:
+                      fp = work / fn
+                      if fp.exists():
+                          u = drv.upload_or_update(fp, job_fid, mm)
+                          if pub:
+                              drv.make_anyone_reader(u["id"])
+          except Exception:
+              print("plan: seo skipped", flush=True)
+
+          ch_durs = []
+          for i in range(1, total_ch + 1):
+              ch_dir = work / f"ch{i:02d}"
+              tj = ch_dir / "audio" / "timing.json"
+              dur = 0.0
+              if tj.exists():
+                  t_data = json.loads(tj.read_text())
+                  dur = float(t_data.get("duration") or 0.0)
+                  if dur <= 0 and t_data.get("words"):
+                      dur = float(t_data["words"][-1].get("end", 0.0) or 0.0)
+              if dur <= 1.0:
+                  dur = float(meta.get("duration_sec", 60)) / max(1, total_ch)
+              ch_durs.append((i, max(2.0, dur)))
+
+          total_dur = sum(d for _, d in ch_durs)
+          target_total_chunks = min(20, max(1, math.ceil(total_dur / 12.0)))
+
+          raw_alloc = [max(1, round((d / max(total_dur, 1.0)) * target_total_chunks)) for _, d in ch_durs]
+          while sum(raw_alloc) > 20:
+              idx_max = max(range(len(raw_alloc)), key=lambda k: raw_alloc[k])
+              if raw_alloc[idx_max] <= 1:
+                  break
+              raw_alloc[idx_max] -= 1
+          while sum(raw_alloc) < target_total_chunks:
+              idx_max = max(range(len(raw_alloc)), key=lambda k: ch_durs[k][1] / raw_alloc[k])
+              raw_alloc[idx_max] += 1
+
+          chunks = []
+          for (ch_idx, dur), n_parts in zip(ch_durs, raw_alloc):
+              step = dur / n_parts
+              for p in range(n_parts):
+                  t0 = round(p * step, 3)
+                  t1 = round(dur if p == n_parts - 1 else (p + 1) * step, 3)
+                  cid = f"CH{ch_idx:02d}_P{p+1:02d}"
+                  chunks.append({
+                      "id": cid,
+                      "ch": ch_idx,
+                      "t0": t0,
+                      "t1": t1,
+                      "size": resolution,
+                      "cap": caption_style,
+                  })
+
+          manifest = {
+              "job_id": job_id,
+              "resolution": resolution,
+              "is_vertical": is_vertical,
+              "caption_style": caption_style,
+              "total_ch": total_ch,
+              "total_dur": round(total_dur, 2),
+              "chunks": chunks,
+          }
+          man_path = work / "stage2_manifest.json"
+          man_path.write_text(json.dumps(manifest, indent=2))
+          drv.upload_or_update(man_path, job_fid, "application/json")
+
+          badges = {f"CH{i:02d}": "rendering" for i in range(1, total_ch + 1)}
+          kr.write_status(drv, job_fid, work / "status.json", {
+              "job_id": job_id,
+              "topic": meta.get("topic", job.get("topic", "")),
+              "stage": "render",
+              "state": "running",
+              "runner": "github_20x",
+              "progress": 6,
+              "eta_min": None,
+              "is_vertical": is_vertical,
+              "chapters": badges,
+              "total_chunks": len(chunks),
+              "done_chunks": 0,
+              "message": f"20-Server Parallel Render: {len(chunks)} chunks dispatched!"
+          })
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as gh_out:
+              gh_out.write(f"matrix={json.dumps(chunks)}\n")
+              gh_out.write(f"total_chunks={len(chunks)}\n")
+
+          print(f"plan: {len(chunks)} chunks ready", flush=True)
+          PYEOF
+
+  render_chunk:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      max-parallel: 20
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+          key: uim-s2-deps-v1-${{ runner.os }}
+          restore-keys: |
+            uim-s2-deps-v1-
+
+      - name: Install system deps
+        run: |
+          sleep $(( (RANDOM % 8) + 1 ))
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libgl1 libglib2.0-0 libfontconfig1
+
+      - name: Install Python deps
+        run: |
+          pip install -q skia-python google-api-python-client google-auth scipy pillow numpy
+
+      - name: Render chunk
+        env:
+          JOB_JSON: ${{ inputs.job_json }}
+          CHUNK_ID: ${{ matrix.chunk.id }}
+          CHUNK_CH: ${{ matrix.chunk.ch }}
+          CHUNK_T0: ${{ matrix.chunk.t0 }}
+          CHUNK_T1: ${{ matrix.chunk.t1 }}
+          CHUNK_SIZE: ${{ matrix.chunk.size }}
+          CHUNK_CAP: ${{ matrix.chunk.cap }}
+          TOTAL_CHUNKS: ${{ needs.plan.outputs.total_chunks }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+        run: |
+          python3 - << 'PYEOF'
+          import io, json, os, pathlib, random, subprocess, sys, tarfile, time
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          job = json.loads(os.environ.get("JOB_JSON", "{}"))
+          job_id = str(job.get("job_id", "")).strip()
+          cid = os.environ["CHUNK_ID"]
+          ch_idx = int(os.environ["CHUNK_CH"])
+          t0 = float(os.environ["CHUNK_T0"])
+          t1 = float(os.environ["CHUNK_T1"])
+          size = os.environ["CHUNK_SIZE"]
+          cap_style = os.environ["CHUNK_CAP"]
+          total_chunks = max(1, int(os.environ.get("TOTAL_CHUNKS", "1")))
+
+          def retry(fn, tries=4, base=2.0):
+              for a in range(tries):
+                  try:
+                      return fn()
+                  except Exception:
+                      if a == tries - 1:
+                          raise
+                      time.sleep(base * (2 ** a) + random.uniform(0.2, 1.5))
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = (
+              service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+              if info.get("type") == "service_account"
+              else Credentials(
+                  None,
+                  refresh_token=info["refresh_token"],
+                  token_uri="https://oauth2.googleapis.com/token",
+                  client_id=info["client_id"],
+                  client_secret=info["client_secret"],
+                  scopes=["https://www.googleapis.com/auth/drive"],
+              )
+          )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          root_fid = retry(lambda: svc.files().list(
+              q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false",
+              fields="files(id)",
+          ).execute()["files"][0]["id"])
+          code_fid = retry(lambda: svc.files().list(
+              q=f"name='code' and '{root_fid}' in parents and trashed=false",
+              fields="files(id)",
+          ).execute()["files"][0]["id"])
+
+          code_dir = pathlib.Path("/tmp/uim_code")
+          code_dir.mkdir(parents=True, exist_ok=True)
+          c_files = retry(lambda: svc.files().list(
+              q=f"'{code_fid}' in parents and trashed=false",
+              orderBy="modifiedTime asc",
+              fields="files(id,name)",
+              pageSize=100,
+          ).execute()["files"])
+          for f in c_files:
+              if not f["name"].endswith((".py", ".json")):
+                  continue
+              def _dl_one(fid=f["id"]):
+                  req = svc.files().get_media(fileId=fid)
+                  fh = io.BytesIO()
+                  dl = MediaIoBaseDownload(fh, req)
+                  done = False
+                  while not done:
+                      _, done = dl.next_chunk()
+                  return fh.getvalue()
+              (code_dir / f["name"]).write_bytes(retry(_dl_one))
+
+          sys.path.insert(0, str(code_dir))
+          import kaggle_runner as kr
+          drv = kr.DriveClient()
+          projects_fid = retry(lambda: drv.ensure_folder("projects", root_fid))
+          job_fid = retry(lambda: drv.ensure_folder(job_id, projects_fid))
+          temp_fid = retry(lambda: drv.ensure_folder("temp_chapters", job_fid))
+
+          if kr.is_cancelled(drv, job_fid):
+              print(f"{cid}: cancelled", flush=True)
+              raise SystemExit(0)
+
+          chunk_name = f"chunk_{cid}.mp4"
+          existing = {f["name"]: f for f in retry(lambda: drv.list_files(temp_fid))}
+          if chunk_name in existing and int(existing[chunk_name].get("size", 0) or 0) > 20000:
+              print(f"{cid}: cached", flush=True)
+              raise SystemExit(0)
+
+          work = pathlib.Path("/tmp/uim_work")
+          work.mkdir(parents=True, exist_ok=True)
+          j_files = retry(lambda: drv.list_files(job_fid))
+          bf = next((f for f in j_files if f["name"] == "prep_bundle.tar.gz"), None)
+          if not bf:
+              print(f"{cid}: bundle missing", flush=True)
+              raise SystemExit(2)
+          b_local = work / "prep_bundle.tar.gz"
+          retry(lambda: drv.download_to_path(bf["id"], b_local))
+          with tarfile.open(b_local, "r:gz") as tar:
+              tar.extractall(work)
+          b_local.unlink(missing_ok=True)
+
+          ch_dir = work / f"ch{ch_idx:02d}"
+          shared_tex = work / "_shared_textures"
+          shared_tex.mkdir(parents=True, exist_ok=True)
+          kr.ensure_shared_fonts(work / "_shared_fonts", ch_dir)
+
+          rc_p = subprocess.run(
+              [sys.executable, str(code_dir / "prep_assets.py"), "--project", str(ch_dir), "--shared-textures", str(shared_tex)],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          ).returncode
+          if rc_p != 0:
+              print(f"{cid}: prep failed ({rc_p})", flush=True)
+              raise SystemExit(rc_p)
+
+          audio_in = ch_dir / "audio" / "mix.m4a"
+          if not audio_in.exists():
+              audio_in = ch_dir / "audio" / "narration.m4a"
+
+          out_mp4 = work / chunk_name
+          print(f"{cid}: rendering", flush=True)
+          rc_r = subprocess.run(
+              [
+                  sys.executable, str(code_dir / "cuda_renderer.py"),
+                  "--project", str(ch_dir),
+                  "--size", size,
+                  "--t0", f"{t0:.3f}",
+                  "--t1", f"{t1:.3f}",
+                  "--workers", "2",
+                  "--blur-cap", "1",
+                  "--caption-style", cap_style,
+                  "--audio", str(audio_in),
+                  "--out", str(out_mp4),
+              ],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          ).returncode
+          if rc_r != 0 or not out_mp4.exists():
+              print(f"{cid}: render failed ({rc_r})", flush=True)
+              raise SystemExit(rc_r or 1)
+
+          if kr.is_cancelled(drv, job_fid):
+              print(f"{cid}: cancelled before upload", flush=True)
+              raise SystemExit(0)
+
+          retry(lambda: drv.upload_or_update(out_mp4, temp_fid, "video/mp4"))
+          try:
+              done_files = [f for f in drv.list_files(temp_fid) if f["name"].startswith("chunk_") and f["name"].endswith(".mp4")]
+              done_cnt = len(done_files)
+              pct = min(80, max(8, 8 + int((done_cnt / total_chunks) * 72)))
+              meta = json.loads((work / "project_meta.json").read_text())
+              st_file = next((f for f in drv.list_files(job_fid) if f["name"] == "status.json"), None)
+              cur_st = json.loads(drv.download_text(st_file["id"])) if st_file else {}
+              cur_st.update({
+                  "job_id": job_id,
+                  "topic": meta.get("topic", cur_st.get("topic", "")),
+                  "stage": "render",
+                  "state": "running",
+                  "runner": "github_20x",
+                  "progress": pct,
+                  "done_chunks": done_cnt,
+                  "total_chunks": total_chunks,
+                  "message": f"20-Server Parallel Render: {done_cnt}/{total_chunks} chunks done",
+              })
+              kr.write_status(drv, job_fid, work / "status.json", cur_st)
+          except Exception:
+              pass
+          print(f"{cid}: done", flush=True)
+          PYEOF
+
+  stitch_and_finish:
+    needs: [plan, render_chunk]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+          key: uim-s2-deps-v1-${{ runner.os }}
+          restore-keys: |
+            uim-s2-deps-v1-
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+
+      - name: Install Python deps
+        run: |
+          pip install -q google-api-python-client google-auth pillow numpy scipy skia-python
+
+      - name: Stitch chunks and finalize
+        env:
+          JOB_JSON: ${{ inputs.job_json }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - << 'PYEOF'
+          import io, json, os, pathlib, subprocess, sys, tarfile
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          job = json.loads(os.environ.get("JOB_JSON", "{}"))
+          job_id = str(job.get("job_id", "")).strip()
+          if job.get("ntfy_topic"):
+              os.environ["NTFY_TOPIC"] = str(job["ntfy_topic"]).strip()
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = (
+              service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+              if info.get("type") == "service_account"
+              else Credentials(
+                  None,
+                  refresh_token=info["refresh_token"],
+                  token_uri="https://oauth2.googleapis.com/token",
+                  client_id=info["client_id"],
+                  client_secret=info["client_secret"],
+                  scopes=["https://www.googleapis.com/auth/drive"],
+              )
+          )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          root_fid = svc.files().list(
+              q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false",
+              fields="files(id)",
+          ).execute()["files"][0]["id"]
+          code_fid = svc.files().list(
+              q=f"name='code' and '{root_fid}' in parents and trashed=false",
+              fields="files(id)",
+          ).execute()["files"][0]["id"]
+          code_dir = pathlib.Path("/tmp/uim_code")
+          code_dir.mkdir(parents=True, exist_ok=True)
+          for f in svc.files().list(
+              q=f"'{code_fid}' in parents and trashed=false",
+              orderBy="modifiedTime asc",
+              fields="files(id,name)",
+              pageSize=100,
+          ).execute()["files"]:
+              if not f["name"].endswith((".py", ".json")):
+                  continue
+              req = svc.files().get_media(fileId=f["id"])
+              fh = io.BytesIO()
+              dl = MediaIoBaseDownload(fh, req)
+              done = False
+              while not done:
+                  _, done = dl.next_chunk()
+              (code_dir / f["name"]).write_bytes(fh.getvalue())
+
+          sys.path.insert(0, str(code_dir))
+          import kaggle_runner as kr
+          drv = kr.DriveClient()
+          projects_fid = drv.ensure_folder("projects", root_fid)
+          job_fid = drv.ensure_folder(job_id, projects_fid)
+          temp_fid = drv.ensure_folder("temp_chapters", job_fid)
+          work = pathlib.Path("/tmp/uim_work")
+          work.mkdir(parents=True, exist_ok=True)
+
+          if kr.is_cancelled(drv, job_fid):
+              print("stitch: cancelled", flush=True)
+              raise SystemExit(0)
+
+          j_files = {f["name"]: f for f in drv.list_files(job_fid)}
+          if "stage2_manifest.json" not in j_files:
+              print("stitch: manifest missing", flush=True)
+              raise SystemExit(2)
+          manifest = json.loads(drv.download_text(j_files["stage2_manifest.json"]["id"]))
+          chunks = manifest.get("chunks", [])
+          temp_files = {f["name"]: f for f in drv.list_files(temp_fid)}
+          missing = [c["id"] for c in chunks if f"chunk_{c['id']}.mp4" not in temp_files or int(temp_files[f"chunk_{c['id']}.mp4"].get("size", 0) or 0) < 20000]
+          if missing:
+              kr.write_status(drv, job_fid, work / "status.json", {
+                  "job_id": job_id,
+                  "stage": "render",
+                  "state": "error",
+                  "runner": "github_20x",
+                  "progress": 0,
+                  "eta_min": 0,
+                  "message": f"Render incomplete: missing {len(missing)} chunk(s) ({', '.join(missing[:4])}). Retry Stage 2 — done chunks are cached!",
+              })
+              print(f"stitch: missing {len(missing)} chunks", flush=True)
+              raise SystemExit(3)
+
+          total_ch = int(manifest.get("total_ch", 1))
+          is_vertical = bool(manifest.get("is_vertical", False))
+          badges = {f"CH{i:02d}": "done" for i in range(1, total_ch + 1)}
+
+          kr.write_status(drv, job_fid, work / "status.json", {
+              "job_id": job_id,
+              "stage": "render",
+              "state": "stitching",
+              "runner": "github_20x",
+              "progress": 82,
+              "eta_min": 1.0,
+              "is_vertical": is_vertical,
+              "chapters": badges,
+              "message": f"Stitching {len(chunks)} chunks losslessly into Full_Movie_1080p.mp4...",
+          })
+
+          chunk_dir = work / "chunks"
+          chunk_dir.mkdir(parents=True, exist_ok=True)
+          ordered_paths = []
+          for c in chunks:
+              fn = f"chunk_{c['id']}.mp4"
+              dst = chunk_dir / fn
+              drv.download_to_path(temp_files[fn]["id"], dst)
+              ordered_paths.append(dst)
+
+          lst = work / "concat_list.txt"
+          lst.write_text("".join(f"file '{p.resolve()}'\n" for p in ordered_paths))
+          final_mp4 = work / "Full_Movie_1080p.mp4"
+          subprocess.run([
+              "ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0",
+              "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(final_mp4)
+          ], check=True)
+
+          final_up = drv.upload_or_update(final_mp4, job_fid, "video/mp4")
+          drv.make_anyone_reader(final_up["id"])
+          direct_dl = kr.direct_dl_url(final_up["id"])
+
+          sliced_shorts = []
+          meta = {"chapters": total_ch, "duration_sec": manifest.get("total_dur", 60), "is_vertical": is_vertical}
+          if "prep_bundle.tar.gz" in j_files:
+              b_local = work / "prep_bundle.tar.gz"
+              drv.download_to_path(j_files["prep_bundle.tar.gz"]["id"], b_local)
+              with tarfile.open(b_local, "r:gz") as tar:
+                  tar.extractall(work)
+              b_local.unlink(missing_ok=True)
+              if (work / "project_meta.json").exists():
+                  meta = json.loads((work / "project_meta.json").read_text())
+
+          topic = meta.get("topic", job.get("topic", ""))
+          if not is_vertical and not kr.is_cancelled(drv, job_fid):
+              def on_short_prog(pct: int, eta: float, msg: str):
+                  kr.write_status(drv, job_fid, work / "status.json", {
+                      "job_id": job_id,
+                      "topic": topic,
+                      "stage": "render",
+                      "state": "slicing_shorts",
+                      "runner": "github_20x",
+                      "progress": pct,
+                      "eta_min": eta,
+                      "is_vertical": is_vertical,
+                      "chapters": badges,
+                      "message": msg,
+                  })
+              try:
+                  sliced_shorts = kr.slice_shorts_from_long_video(
+                      work, final_mp4, meta, drv, job_fid, False, on_short_progress=on_short_prog
+                  )
+              except Exception:
+                  print("stitch: shorts warn", flush=True)
+
+          for f in drv.list_files(temp_fid):
+              if f["name"].startswith("chunk_") and f["name"].endswith(".mp4"):
+                  try:
+                      drv.delete_file(f["id"])
+                  except Exception:
+                      pass
+          for fn in ("prep_bundle.tar.gz", "stage2_manifest.json"):
+              if fn in j_files:
+                  try:
+                      drv.delete_file(j_files[fn]["id"])
+                  except Exception:
+                      pass
+
+          kr.write_status(drv, job_fid, work / "status.json", {
+              "job_id": job_id,
+              "topic": topic,
+              "stage": "render",
+              "state": "completed",
+              "runner": "github_20x",
+              "progress": 100,
+              "eta_min": 0,
+              "is_vertical": is_vertical,
+              "chapters": badges,
+              "download_url": direct_dl,
+              "view_url": final_up.get("webViewLink", ""),
+              "shorts_count": len(sliced_shorts),
+              "message": f"20-Server Render 100% Complete! ({len(sliced_shorts)} Shorts ready in Tab 4 & 5)" if sliced_shorts else "20-Server Render 100% Complete! Ready to download in Tab 4.",
+          })
+          try:
+              kr.send_telegram(f"✅ '{topic}' Ready!\nDirect Download: {direct_dl}")
+          except Exception:
+              pass
+          print("stitch: done", flush=True)
+          PYEOF
