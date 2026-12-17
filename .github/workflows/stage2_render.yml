@@ -410,30 +410,36 @@ jobs:
 
           out_mp4 = work / chunk_name
           print(f"{cid}: rendering", flush=True)
+          err_f = work / f"err_{cid}.txt"
           try:
-              res_r = subprocess.run(
-                  [
-                      sys.executable, str(code_dir / "cuda_renderer.py"),
-                      "--project", str(ch_dir),
-                      "--size", size,
-                      "--t0", f"{t0:.3f}",
-                      "--t1", f"{t1:.3f}",
-                      "--workers", "1",
-                      "--blur-cap", "1",
-                      "--caption-style", cap_style,
-                      "--audio", str(audio_in),
-                      "--out", str(out_mp4),
-                  ],
-                  stdout=subprocess.DEVNULL,
-                  stderr=subprocess.DEVNULL,
-                  timeout=480,
-              )
+              with open(err_f, "w") as _ef:
+                  res_r = subprocess.run(
+                      [
+                          sys.executable, str(code_dir / "cuda_renderer.py"),
+                          "--project", str(ch_dir),
+                          "--size", size,
+                          "--t0", f"{t0:.3f}",
+                          "--t1", f"{t1:.3f}",
+                          "--workers", "1",
+                          "--blur-cap", "1",
+                          "--caption-style", cap_style,
+                          "--audio", str(audio_in),
+                          "--out", str(out_mp4),
+                      ],
+                      stdout=subprocess.DEVNULL,
+                      stderr=_ef,
+                      timeout=480,
+                  )
               rc_r = res_r.returncode
           except subprocess.TimeoutExpired:
               print(f"{cid}: render timeout (480s)", flush=True)
               raise SystemExit(124)
           if rc_r != 0 or not out_mp4.exists():
-              print(f"{cid}: render failed (exit {rc_r})", flush=True)
+              tail = ""
+              if err_f.exists():
+                  lines = [ln.strip() for ln in err_f.read_text(errors="replace").splitlines() if ln.strip()]
+                  tail = " | ".join(lines[-2:])[:160].replace("/tmp/uim_code/", "").replace("/tmp/uim_work/", "")
+              print(f"{cid}: render failed (exit {rc_r}) {tail}", flush=True)
               raise SystemExit(rc_r or 1)
 
           if kr.is_cancelled(drv, job_fid):
