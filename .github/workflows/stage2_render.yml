@@ -17,7 +17,7 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 8
     outputs:
       matrix: ${{ steps.build_plan.outputs.matrix }}
       total_chunks: ${{ steps.build_plan.outputs.total_chunks }}
@@ -48,7 +48,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 - << 'PYEOF'
-          import io, json, math, os, pathlib, sys, tarfile
+          import io, json, math, os, pathlib, socket, sys, tarfile
+socket.setdefaulttimeout(60)
           from google.oauth2 import service_account
           from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
@@ -103,6 +104,7 @@ jobs:
           )
           svc = build("drive", "v3", credentials=creds, cache_discovery=False)
           root_fid = _sync_code(svc, code_dir)
+          print("plan: synced", flush=True)
           sys.path.insert(0, str(code_dir))
 
           import kaggle_runner as kr
@@ -126,11 +128,13 @@ jobs:
           with tarfile.open(b_local, "r:gz") as tar:
               tar.extractall(work)
           b_local.unlink(missing_ok=True)
+          print("plan: bundle ok", flush=True)
 
           ok_pf, _ = kr.preflight_validate_prep(work)
           if not ok_pf:
               print("plan: preflight failed", flush=True)
               raise SystemExit(3)
+          print("plan: preflight ok", flush=True)
 
           meta = json.loads((work / "project_meta.json").read_text())
           total_ch = int(meta["chapters"])
@@ -279,7 +283,8 @@ jobs:
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
         run: |
           python3 - << 'PYEOF'
-          import io, json, os, pathlib, random, subprocess, sys, tarfile, time
+          import io, json, os, pathlib, random, socket, subprocess, sys, tarfile, time
+socket.setdefaulttimeout(60)
           from google.oauth2 import service_account
           from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
@@ -499,7 +504,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python3 - << 'PYEOF'
-          import io, json, os, pathlib, subprocess, sys, tarfile
+          import io, json, os, pathlib, socket, subprocess, sys, tarfile
+socket.setdefaulttimeout(60)
           from google.oauth2 import service_account
           from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
