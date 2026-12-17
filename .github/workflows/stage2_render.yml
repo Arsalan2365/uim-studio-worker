@@ -582,7 +582,10 @@ jobs:
           manifest = json.loads(drv.download_text(j_files["stage2_manifest.json"]["id"]))
           chunks = manifest.get("chunks", [])
           temp_files = {f["name"]: f for f in drv.list_files(temp_fid)}
-          missing = [c["id"] for c in chunks if f"chunk_{c['id']}.mp4" not in temp_files or int(temp_files[f"chunk_{c['id']}.mp4"].get("size", 0) or 0) < 20000]
+          missing = [c["id"] for c in chunks if f"chunk_{c['id']}.mp4" not in temp_files]
+          empty_tails = [c["id"] for c in chunks if f"chunk_{c['id']}.mp4" in temp_files and int(temp_files[f"chunk_{c['id']}.mp4"].get("size", 0) or 0) < 20000]
+          if empty_tails:
+              print(f"stitch: skipping {len(empty_tails)} past-EOF tail chunk(s): {empty_tails}", flush=True)
           if missing:
               kr.write_status(drv, job_fid, work / "status.json", {
                   "job_id": job_id,
@@ -617,9 +620,14 @@ jobs:
           ordered_paths = []
           for c in chunks:
               fn = f"chunk_{c['id']}.mp4"
+              if int(temp_files[fn].get("size", 0) or 0) < 20000:
+                  continue
               dst = chunk_dir / fn
               drv.download_to_path(temp_files[fn]["id"], dst)
               ordered_paths.append(dst)
+          if not ordered_paths:
+              print("stitch: zero valid chunks", flush=True)
+              raise SystemExit(4)
 
           lst = work / "concat_list.txt"
           lst.write_text("".join(f"file '{p.resolve()}'\n" for p in ordered_paths))
