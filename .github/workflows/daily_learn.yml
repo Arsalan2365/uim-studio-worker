@@ -119,7 +119,7 @@ jobs:
               if pb_path.exists() and (out_dir / "yt_transcript_learner.py").exists():
                   _pb = json.loads(pb_path.read_text(encoding="utf-8"))
                   _nname = _pb.get("niches", {}).get(niche_id, {}).get("name", f"Niche {niche_id}")
-                  _vids = [f"https://www.youtube.com/watch?v={v}" for v in _pb.get("seen_video_ids", [])[-5:]]
+                  _vids = [f"https://www.youtube.com/watch?v={v}" for v in _pb.get("accepted_video_ids", [])[-5:]]
                   if _vids:
                       _trc = subprocess.run(
                           [sys.executable, str(out_dir / "yt_transcript_learner.py"), "--playbook", str(pb_path), "--niche-id", niche_id, "--niche-name", _nname, "--videos"] + _vids,
