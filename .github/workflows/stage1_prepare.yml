@@ -20,6 +20,17 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
+
+      - name: Cache Whisper & HuggingFace models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/whisper
+          key: uim-models-v1-${{ runner.os }}
+          restore-keys: |
+            uim-models-v1-
 
       - name: Install system deps (ffmpeg + fonts)
         run: |
@@ -32,7 +43,7 @@ jobs:
           pip install -q skia-python faster-whisper edge-tts google-api-python-client google-auth scipy pillow numpy
           pip install -q kokoro soundfile || true
 
-      - name: Pull Studio code from Drive & run Stage 1
+      - name: Pre-flight check, pull Studio code from Drive & run Stage 1
         env:
           JOB_JSON: ${{ inputs.job_json }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
@@ -64,6 +75,17 @@ jobs:
               )
           )
           svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          # Pre-flight: check Google Drive free space (warn/fail if < 2 GB)
+          about = svc.about().get(fields="storageQuota").execute().get("storageQuota", {})
+          limit_b = int(about.get("limit", 0) or 0)
+          usage_b = int(about.get("usage", 0) or 0)
+          if limit_b > 0:
+              free_gb = (limit_b - usage_b) / (1024 ** 3)
+              print(f"[preflight] Drive free space: {free_gb:.1f} GB", flush=True)
+              if free_gb < 2.0:
+                  raise SystemExit(f"ERROR: Google Drive low space ({free_gb:.2f} GB free). Free up space first.")
+
           root = svc.files().list(
               q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false",
               fields="files(id)",
@@ -74,7 +96,15 @@ jobs:
           ).execute()["files"][0]["id"]
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
-          for f in svc.files().list(q=f"'{code_fid}' in parents and trashed=false", fields="files(id,name)").execute()["files"]:
+          # orderBy modifiedTime asc ensures newest copy wins if duplicates ever exist
+          files = svc.files().list(
+              q=f"'{code_fid}' in parents and trashed=false",
+              orderBy="modifiedTime asc",
+              fields="files(id,name,modifiedTime)",
+              pageSize=100,
+          ).execute()["files"]
+          downloaded = {}
+          for f in files:
               if not f["name"].endswith((".py", ".json")):
                   continue
               req = svc.files().get_media(fileId=f["id"])
@@ -84,6 +114,7 @@ jobs:
               while not done:
                   _, done = dl.next_chunk()
               (out_dir / f["name"]).write_bytes(fh.getvalue())
-          print(f"Downloaded {len(list(out_dir.iterdir()))} code files from Drive", flush=True)
+              downloaded[f["name"]] = f.get("modifiedTime", "")
+          print(f"[preflight] Synced {len(downloaded)} Studio code files from Drive", flush=True)
           subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], check=True)
           PYEOF
