@@ -108,16 +108,26 @@ jobs:
           ).execute()["files"][0]["id"]
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
-          files = svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false",
-              orderBy="modifiedTime asc",
-              fields="files(id,name,modifiedTime)",
-              pageSize=100,
-          ).execute()["files"]
+          files = []
+          _pt = None
+          while True:
+              _res = svc.files().list(
+                  q=f"'{code_fid}' in parents and trashed=false",
+                  orderBy="modifiedTime desc",
+                  fields="nextPageToken,files(id,name,modifiedTime)",
+                  pageSize=100,
+                  pageToken=_pt,
+              ).execute()
+              files.extend(_res.get("files") or [])
+              _pt = _res.get("nextPageToken")
+              if not _pt:
+                  break
           cnt = 0
+          _seen = set()
           for f in files:
-              if not f["name"].endswith((".py", ".json")):
+              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen:
                   continue
+              _seen.add(f["name"])
               req = svc.files().get_media(fileId=f["id"])
               fh = io.BytesIO()
               dl = MediaIoBaseDownload(fh, req)
@@ -129,8 +139,6 @@ jobs:
           print(f"stage1: synced {cnt} files", flush=True)
           rc = subprocess.run(
               [sys.executable, str(out_dir / "kaggle_runner.py")],
-              stdout=subprocess.DEVNULL,
-              stderr=subprocess.DEVNULL,
           ).returncode
           if rc != 0:
               print(f"stage1: failed (exit {rc})", flush=True)
