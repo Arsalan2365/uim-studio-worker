@@ -32,6 +32,7 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/whisper
             ~/.cache/uim_sfx_kit
+            ~/.cache/uim_kokoro
           key: uim-deps-v1-${{ runner.os }}
           restore-keys: |
             uim-deps-v1-
@@ -43,13 +44,19 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q skia-python faster-whisper edge-tts google-api-python-client google-auth scipy pillow numpy youtube-transcript-api
+          pip install -q skia-python faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api
 
       - name: Ensure CC0 SFX kit cache
         run: |
           if [ ! -d "$HOME/.cache/uim_sfx_kit/sounds" ]; then
             git clone --depth 1 -q https://github.com/wyzowl/sfx-kit.git "$HOME/.cache/uim_sfx_kit" || true
           fi
+
+      - name: Ensure Kokoro-82M ONNX cache
+        run: |
+          mkdir -p "$HOME/.cache/uim_kokoro"
+          [ -s "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx" -o "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx"
+          [ -s "$HOME/.cache/uim_kokoro/voices-v1.0.bin" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin" -o "$HOME/.cache/uim_kokoro/voices-v1.0.bin"
 
       - name: Execute Stage 1
         env:
