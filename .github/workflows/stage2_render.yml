@@ -70,15 +70,25 @@ jobs:
                   fields="files(id)",
               ).execute()["files"][0]["id"]
               out_dir.mkdir(parents=True, exist_ok=True)
-              files = svc.files().list(
-                  q=f"'{code_fid}' in parents and trashed=false",
-                  orderBy="modifiedTime asc",
-                  fields="files(id,name)",
-                  pageSize=100,
-              ).execute()["files"]
+              files = []
+              _pt = None
+              while True:
+                  _res = svc.files().list(
+                      q=f"'{code_fid}' in parents and trashed=false",
+                      orderBy="modifiedTime desc",
+                      fields="nextPageToken,files(id,name)",
+                      pageSize=100,
+                      pageToken=_pt,
+                  ).execute()
+                  files.extend(_res.get("files") or [])
+                  _pt = _res.get("nextPageToken")
+                  if not _pt:
+                      break
+              _seen = set()
               for f in files:
-                  if not f["name"].endswith((".py", ".json")):
+                  if not f["name"].endswith((".py", ".json")) or f["name"] in _seen:
                       continue
+                  _seen.add(f["name"])
                   req = svc.files().get_media(fileId=f["id"])
                   fh = io.BytesIO()
                   dl = MediaIoBaseDownload(fh, req)
@@ -334,15 +344,25 @@ jobs:
 
           code_dir = pathlib.Path("/tmp/uim_code")
           code_dir.mkdir(parents=True, exist_ok=True)
-          c_files = retry(lambda: svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false",
-              orderBy="modifiedTime asc",
-              fields="files(id,name)",
-              pageSize=100,
-          ).execute()["files"])
+          c_files = []
+          _pt = None
+          while True:
+              _res = retry(lambda pt=_pt: svc.files().list(
+                  q=f"'{code_fid}' in parents and trashed=false",
+                  orderBy="modifiedTime desc",
+                  fields="nextPageToken,files(id,name)",
+                  pageSize=100,
+                  pageToken=pt,
+              ).execute())
+              c_files.extend(_res.get("files") or [])
+              _pt = _res.get("nextPageToken")
+              if not _pt:
+                  break
+          _seen_c = set()
           for f in c_files:
-              if not f["name"].endswith((".py", ".json")):
+              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen_c:
                   continue
+              _seen_c.add(f["name"])
               def _dl_one(fid=f["id"]):
                   req = svc.files().get_media(fileId=fid)
                   fh = io.BytesIO()
@@ -446,7 +466,7 @@ jobs:
                           "--audio", str(audio_in),
                           "--out", str(out_mp4),
                       ],
-                      stdout=subprocess.DEVNULL,
+                      stdout=_ef,
                       stderr=_ef,
                       timeout=480,
                   )
@@ -566,14 +586,25 @@ jobs:
           ).execute()["files"][0]["id"]
           code_dir = pathlib.Path("/tmp/uim_code")
           code_dir.mkdir(parents=True, exist_ok=True)
-          for f in svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false",
-              orderBy="modifiedTime asc",
-              fields="files(id,name)",
-              pageSize=100,
-          ).execute()["files"]:
-              if not f["name"].endswith((".py", ".json")):
+          _f_all = []
+          _pt = None
+          while True:
+              _res = svc.files().list(
+                  q=f"'{code_fid}' in parents and trashed=false",
+                  orderBy="modifiedTime desc",
+                  fields="nextPageToken,files(id,name)",
+                  pageSize=100,
+                  pageToken=_pt,
+              ).execute()
+              _f_all.extend(_res.get("files") or [])
+              _pt = _res.get("nextPageToken")
+              if not _pt:
+                  break
+          _seen_f = set()
+          for f in _f_all:
+              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen_f:
                   continue
+              _seen_f.add(f["name"])
               req = svc.files().get_media(fileId=f["id"])
               fh = io.BytesIO()
               dl = MediaIoBaseDownload(fh, req)
