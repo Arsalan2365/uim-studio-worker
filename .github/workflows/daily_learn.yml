@@ -57,7 +57,7 @@ jobs:
                   token_uri="https://oauth2.googleapis.com/token",
                   client_id=info["client_id"],
                   client_secret=info["client_secret"],
-                  scopes=["https://www.googleapis.com/auth/drive"],
+                  scopes=["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/spreadsheets"],
               )
           )
           svc = build("drive", "v3", credentials=creds, cache_discovery=False)
