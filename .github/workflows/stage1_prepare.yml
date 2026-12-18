@@ -44,7 +44,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q skia-python faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api
+          pip install -q skia-python faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api pedalboard ffmpeg-normalize
 
       - name: Ensure CC0 SFX kit cache
         run: |
