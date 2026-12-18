@@ -162,7 +162,7 @@ jobs:
               dur = 0.0
               if tj.exists():
                   t_data = json.loads(tj.read_text())
-                  dur = float(t_data.get("duration") or 0.0)
+                  dur = float(t_data.get("total_duration") or t_data.get("duration") or 0.0)
                   if dur <= 0 and t_data.get("words"):
                       dur = float(t_data["words"][-1].get("end", 0.0) or 0.0)
               if dur <= 1.0:
@@ -386,6 +386,26 @@ jobs:
           ch_dir = work / f"ch{ch_idx:02d}"
           shared_tex = work / "_shared_textures"
           shared_tex.mkdir(parents=True, exist_ok=True)
+          cc0_dir = shared_tex / "cc0_pack"
+          if not (cc0_dir / "concrete_dark.png").exists():
+              try:
+                  import zipfile as _zf
+                  _assets_q = drv.svc.files().list(q="name='assets' and mimeType='application/vnd.google-apps.folder' and trashed=false", fields="files(id)").execute().get("files", [])
+                  for _af in _assets_q:
+                      _tq = drv.svc.files().list(q=f"name='textures' and '{_af['id']}' in parents and trashed=false", fields="files(id)").execute().get("files", [])
+                      if _tq:
+                          _zp = drv.svc.files().list(q=f"name='textures_1k_cc0_10pack.zip' and '{_tq[0]['id']}' in parents and trashed=false", fields="files(id)").execute().get("files", [])
+                          if _zp:
+                              _local_tz = work / "textures_1k_cc0_10pack.zip"
+                              drv.download_to_path(_zp[0]["id"], _local_tz)
+                              cc0_dir.mkdir(parents=True, exist_ok=True)
+                              with _zf.ZipFile(_local_tz) as _z:
+                                  _z.extractall(cc0_dir)
+                              _local_tz.unlink(missing_ok=True)
+                              print(f"{cid}: CC0 textures ready", flush=True)
+                              break
+              except Exception as _te:
+                  print(f"{cid}: CC0 textures skipped ({type(_te).__name__})", flush=True)
           # Remove dangling _shared_prep symlinks baked in from Stage 1 tar bundle
           prep_d = ch_dir / "assets" / "prep"
           if prep_d.exists():
@@ -634,11 +654,57 @@ jobs:
           import re as _re
           _raw_topic = str(job.get("topic", "") or manifest.get("topic", "") or "UniverseInMinute_Video")
           _slug = _re.sub(r"[^A-Za-z0-9]+", "_", _raw_topic).strip("_")[:60] or "UniverseInMinute_Video"
+          raw_mp4 = work / f"{_slug}_raw.mp4"
           final_mp4 = work / f"{_slug}.mp4"
           subprocess.run([
               "ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0",
-              "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(final_mp4)
+              "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(raw_mp4)
           ], check=True)
+          # Apply niche-matched MIT .cube LUT (subtle 0.42 blend, CPU-safe, non-blocking)
+          try:
+              import zipfile as _zf
+              import asset_picker as _ap
+              _lut_dir = work / "_luts"
+              _ledger_p = work / "asset_ledger.json"
+              _assets_q = drv.svc.files().list(q="name='assets' and mimeType='application/vnd.google-apps.folder' and trashed=false", fields="files(id)").execute().get("files", [])
+              _lut_zip_id = ""
+              _ledger_id = ""
+              for _af in _assets_q:
+                  _lq = drv.svc.files().list(q=f"name='luts' and '{_af['id']}' in parents and trashed=false", fields="files(id)").execute().get("files", [])
+                  if _lq:
+                      _lz = drv.svc.files().list(q=f"name='lumix_mit_10luts.zip' and '{_lq[0]['id']}' in parents and trashed=false", fields="files(id)").execute().get("files", [])
+                      if _lz:
+                          _lut_zip_id = _lz[0]["id"]
+                  _lg = drv.svc.files().list(q=f"name='asset_ledger.json' and '{_af['id']}' in parents and trashed=false", fields="files(id)").execute().get("files", [])
+                  if _lg:
+                      _ledger_id = _lg[0]["id"]
+              if _lut_zip_id:
+                  _lz_local = work / "lumix_mit_10luts.zip"
+                  drv.download_to_path(_lut_zip_id, _lz_local)
+                  _lut_dir.mkdir(parents=True, exist_ok=True)
+                  with _zf.ZipFile(_lz_local) as _z:
+                      _z.extractall(_lut_dir)
+                  _lz_local.unlink(missing_ok=True)
+                  if _ledger_id:
+                      drv.download_to_path(_ledger_id, _ledger_p)
+                  _niche_lbl = str(job.get("niche_name") or job.get("niche") or manifest.get("niche_name") or "general")
+                  _lut_cube = _ap.select_lut_file(_niche_lbl, _lut_dir, _ledger_p)
+                  if _lut_cube and _ap.apply_lut_ffmpeg(raw_mp4, _lut_cube, final_mp4, strength=0.42):
+                      print(f"stitch: LUT applied ({_lut_cube.name})", flush=True)
+                      if _ledger_id and _ledger_p.exists():
+                          try:
+                              drv.upload_or_update(_ledger_p, _assets_q[0]["id"], "application/json")
+                          except Exception:
+                              pass
+                      raw_mp4.unlink(missing_ok=True)
+                  else:
+                      raw_mp4.replace(final_mp4)
+              else:
+                  raw_mp4.replace(final_mp4)
+          except Exception as _le:
+              print(f"stitch: LUT fallback to raw ({type(_le).__name__}: {str(_le)[:80]})", flush=True)
+              if raw_mp4.exists() and not final_mp4.exists():
+                  raw_mp4.replace(final_mp4)
 
           final_up = drv.upload_or_update(final_mp4, job_fid, "video/mp4")
           drv.make_anyone_reader(final_up["id"])
