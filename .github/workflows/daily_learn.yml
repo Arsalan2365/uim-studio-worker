@@ -73,16 +73,18 @@ jobs:
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
           files = svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false",
-              orderBy="modifiedTime asc",
-              fields="files(id,name)",
-              pageSize=100,
+              q=f"'{code_fid}' in parents and trashed=false and (name='sb0_learner.py' or name='editing_learner.py' or name='yt_transcript_learner.py' or name='niche_playbooks.json' or name='editing_channels.json')",
+              orderBy="modifiedTime desc",
+              fields="files(id,name,modifiedTime)",
+              pageSize=50,
           ).execute()["files"]
           pb_fid = None
           want = ("sb0_learner.py", "editing_learner.py", "yt_transcript_learner.py", "niche_playbooks.json", "editing_channels.json")
+          got = set()
           for f in files:
-              if f["name"] not in want:
+              if f["name"] not in want or f["name"] in got:
                   continue
+              got.add(f["name"])
               if f["name"] == "niche_playbooks.json":
                   pb_fid = f["id"]
               req = svc.files().get_media(fileId=f["id"])
