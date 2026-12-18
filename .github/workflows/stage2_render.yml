@@ -737,6 +737,15 @@ jobs:
               if raw_mp4.exists() and not final_mp4.exists():
                   raw_mp4.replace(final_mp4)
 
+          try:
+              import audio_polish as _aup
+              _norm_mp4 = work / f"{_slug}_norm.mp4"
+              _ap_res = _aup.polish_file(final_mp4, _norm_mp4, target_lufs=-14.0, voice_eq=False)
+              if _norm_mp4.exists() and _norm_mp4.stat().st_size > 10000:
+                  _norm_mp4.replace(final_mp4)
+                  print(f"stitch: audio_polish OK ({_ap_res.get('normalizer')}, -14.0 LUFS)", flush=True)
+          except Exception as _ap_err:
+              print(f"stitch: audio_polish skipped: {_ap_err}", flush=True)
           final_up = drv.upload_or_update(final_mp4, job_fid, "video/mp4")
           drv.make_anyone_reader(final_up["id"])
           direct_dl = kr.direct_dl_url(final_up["id"])
