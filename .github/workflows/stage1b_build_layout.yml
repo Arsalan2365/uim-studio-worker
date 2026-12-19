@@ -215,7 +215,7 @@ jobs:
 
       - name: Install Python Drive deps
         run: |
-          pip install -q google-api-python-client google-auth
+          pip install -q google-api-python-client google-auth pillow numpy
 
       - name: Merge Built Chapters & Publish Probes
         env:
