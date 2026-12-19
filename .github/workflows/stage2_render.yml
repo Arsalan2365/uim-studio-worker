@@ -38,7 +38,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q google-api-python-client google-auth pillow numpy scipy skia-python
+          pip install -q google-api-python-client google-auth pillow numpy scipy
 
       - name: Plan parallel chunks
         id: build_plan
@@ -46,6 +46,8 @@ jobs:
           JOB_JSON: ${{ inputs.job_json }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           python3 - << 'PYEOF'
           import io, json, math, os, pathlib, socket, sys, tarfile
@@ -249,7 +251,7 @@ jobs:
   render_chunk:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     strategy:
       max-parallel: 20
       fail-fast: false
@@ -278,7 +280,8 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q skia-python google-api-python-client google-auth scipy pillow numpy
+          pip install -q playwright google-api-python-client google-auth scipy pillow numpy
+          python3 -m playwright install chromium
 
       - name: Render chunk
         env:
@@ -454,25 +457,39 @@ jobs:
           try:
               with open(err_f, "w") as _ef:
                   res_r = subprocess.run(
-                      [
-                          sys.executable, str(code_dir / "cuda_renderer.py"),
-                          "--project", str(ch_dir),
-                          "--size", size,
-                          "--t0", f"{t0:.3f}",
-                          "--t1", f"{t1:.3f}",
-                          "--workers", "2",
-                          "--blur-cap", "1",
-                          "--caption-style", cap_style,
-                          "--audio", str(audio_in),
-                          "--out", str(out_mp4),
-                      ],
+                      (
+                          [
+                              sys.executable, str(code_dir / "html_renderer.py"),
+                              "--project", str(ch_dir),
+                              "--size", size,
+                              "--t0", f"{t0:.3f}",
+                              "--t1", f"{t1:.3f}",
+                              "--workers", "4",
+                              "--caption-style", cap_style,
+                              "--audio", str(audio_in),
+                              "--out", str(out_mp4),
+                          ]
+                          if ((ch_dir / "scene.html").exists() and (code_dir / "html_renderer.py").exists())
+                          else [
+                              sys.executable, str(code_dir / "cuda_renderer.py"),
+                              "--project", str(ch_dir),
+                              "--size", size,
+                              "--t0", f"{t0:.3f}",
+                              "--t1", f"{t1:.3f}",
+                              "--workers", "1",
+                              "--blur-cap", "1",
+                              "--caption-style", cap_style,
+                              "--audio", str(audio_in),
+                              "--out", str(out_mp4),
+                          ]
+                      ),
                       stdout=_ef,
                       stderr=_ef,
-                      timeout=min(4800, max(1500, int((t1 - t0) * 20))),
+                      timeout=480,
                   )
               rc_r = res_r.returncode
           except subprocess.TimeoutExpired:
-              print(f"{cid}: render timeout", flush=True)
+              print(f"{cid}: render timeout (480s)", flush=True)
               raise SystemExit(124)
           if rc_r != 0 or not out_mp4.exists():
               tail = ""
@@ -516,7 +533,7 @@ jobs:
     needs: [plan, render_chunk]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -539,13 +556,15 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q google-api-python-client google-auth pillow numpy scipy skia-python
+          pip install -q google-api-python-client google-auth pillow numpy scipy
 
       - name: Stitch chunks and finalize
         env:
           JOB_JSON: ${{ inputs.job_json }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
@@ -691,13 +710,8 @@ jobs:
               "ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0",
               "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(raw_mp4)
           ], check=True)
-          # Apply niche-matched MIT .cube LUT only for short videos (<= 7 min); long videos keep lossless -c copy stitch
-          _total_dur_s = float(manifest.get("total_dur", 0) or 0)
-          if _total_dur_s > 420:
-              print(f"stitch: skipping full-video LUT re-encode for long video ({_total_dur_s:.0f}s) — keeping lossless stitch", flush=True)
-              raw_mp4.replace(final_mp4)
-          else:
-           try:
+          # Apply niche-matched MIT .cube LUT (subtle 0.42 blend, CPU-safe, non-blocking)
+          try:
               import zipfile as _zf
               import asset_picker as _ap
               _lut_dir = work / "_luts"
@@ -737,7 +751,7 @@ jobs:
                       raw_mp4.replace(final_mp4)
               else:
                   raw_mp4.replace(final_mp4)
-           except Exception as _le:
+          except Exception as _le:
               print(f"stitch: LUT fallback to raw ({type(_le).__name__}: {str(_le)[:80]})", flush=True)
               if raw_mp4.exists() and not final_mp4.exists():
                   raw_mp4.replace(final_mp4)
@@ -814,28 +828,6 @@ jobs:
                       drv.delete_file(j_files[fn]["id"])
                   except Exception:
                       pass
-
-          try:
-              if (code_dir / "sheet_logger.py").exists():
-                  import sheet_logger as _sl
-                  _niche_val = job.get("niche", (meta.get("niche") or {}).get("id", 1))
-                  _niche_lbl = str((meta.get("niche") or {}).get("name") or f"Niche {_niche_val}")
-                  _tier_val = int(job.get("tier") or (meta.get("tier") or {}).get("id") or 3)
-                  _sl.log_completed_video(
-                      drv, root_fid,
-                      job_id=job_id,
-                      topic=topic,
-                      niche_label=_niche_lbl,
-                      resolution=manifest.get("resolution", "1920x1080"),
-                      tier=_tier_val,
-                      video_url=final_up.get("webViewLink", "") or direct_dl,
-                      work_dir=work,
-                      voice_used=os.environ.get("UIM_VOICE", "en-US-AndrewMultilingualNeural"),
-                      notes=f"runner=github_20x; shorts={len(sliced_shorts)}",
-                  )
-                  print("stitch: sheet_logger OK", flush=True)
-          except Exception as _sl_err:
-              print(f"stitch: sheet_logger skipped ({type(_sl_err).__name__}: {str(_sl_err)[:80]})", flush=True)
 
           kr.write_status(drv, job_fid, work / "status.json", {
               "job_id": job_id,
