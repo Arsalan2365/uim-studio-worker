@@ -511,17 +511,19 @@ jobs:
               meta = json.loads((work / "project_meta.json").read_text())
               st_file = next((f for f in drv.list_files(job_fid) if f["name"] == "status.json"), None)
               cur_st = json.loads(drv.download_text(st_file["id"])) if st_file else {}
+              safe_done = max(int(cur_st.get("done_chunks") or 0), done_cnt)
+              safe_pct = max(int(cur_st.get("progress") or 0), pct)
               cur_st.update({
                   "job_id": job_id,
                   "topic": meta.get("topic", cur_st.get("topic", "")),
                   "stage": "render",
                   "state": "running",
                   "runner": "github_20x",
-                  "progress": pct,
-                  "eta_min": round(max(0.5, ((total_chunks - done_cnt) * 0.4) + 0.8), 1),
-                  "done_chunks": done_cnt,
+                  "progress": safe_pct,
+                  "eta_min": round(max(0.5, ((total_chunks - safe_done) * 0.4) + 0.8), 1),
+                  "done_chunks": safe_done,
                   "total_chunks": total_chunks,
-                  "message": f"20-Server Parallel Render: {done_cnt}/{total_chunks} chunks done",
+                  "message": f"20-Server Parallel Render: {safe_done}/{total_chunks} chunks done",
               })
               kr.write_status(drv, job_fid, work / "status.json", cur_st)
           except Exception:
