@@ -1,0 +1,266 @@
+name: UIM Stage 1B Parallel Audio & Layout (10 Servers)
+on:
+  workflow_dispatch:
+    inputs:
+      job_json:
+        description: "Job payload"
+        required: true
+        type: string
+      relayout:
+        description: "1 for relayout (keep audio), 0 for full audio+layout build"
+        required: false
+        default: "0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uim-stage1b-build
+  cancel-in-progress: false
+
+jobs:
+  plan_matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      chapters: ${{ steps.plan.outputs.chapters }}
+      relayout: ${{ steps.plan.outputs.relayout }}
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache deps and models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+            ~/.cache/whisper
+            ~/.cache/uim_sfx_kit
+            ~/.cache/uim_kokoro
+          key: uim-deps-v1-${{ runner.os }}
+          restore-keys: |
+            uim-deps-v1-
+
+      - name: Install Python Drive deps
+        run: |
+          pip install -q google-api-python-client google-auth pillow numpy
+
+      - name: Plan 10-Server Chapter Matrix
+        id: plan
+        env:
+          JOB_JSON: ${{ inputs.job_json }}
+          UIM_RELAYOUT: ${{ inputs.relayout }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - << 'PYEOF'
+          import io, json, os, pathlib, subprocess, sys
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = (
+              service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+              if info.get("type") == "service_account"
+              else Credentials(None, refresh_token=info["refresh_token"], token_uri="https://oauth2.googleapis.com/token",
+                               client_id=info["client_id"], client_secret=info["client_secret"], scopes=["https://www.googleapis.com/auth/drive"])
+          )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          root = svc.files().list(q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false", fields="files(id)").execute()["files"][0]["id"]
+          code_fid = svc.files().list(q=f"name='code' and '{root}' in parents and trashed=false", fields="files(id)").execute()["files"][0]["id"]
+          out_dir = pathlib.Path("/tmp/uim_code")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          _seen = set()
+          for f in svc.files().list(q=f"'{code_fid}' in parents and trashed=false", orderBy="modifiedTime desc", fields="files(id,name)", pageSize=100).execute().get("files", []):
+              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen:
+                  continue
+              _seen.add(f["name"])
+              fh = io.BytesIO()
+              dl = MediaIoBaseDownload(fh, svc.files().get_media(fileId=f["id"]))
+              done = False
+              while not done:
+                  _, done = dl.next_chunk()
+              (out_dir / f["name"]).write_bytes(fh.getvalue())
+
+          job = json.loads(os.environ["JOB_JSON"])
+          job["stage"] = "prep_layout_matrix"
+          env = dict(os.environ, JOB_JSON=json.dumps(job))
+          rc = subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], env=env).returncode
+          if rc != 0:
+              raise SystemExit(rc)
+          PYEOF
+
+  build_chapter:
+    needs: plan_matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        chapter: ${{ fromJson(needs.plan_matrix.outputs.chapters) }}
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache deps and models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+            ~/.cache/whisper
+            ~/.cache/uim_sfx_kit
+            ~/.cache/uim_kokoro
+          key: uim-deps-v1-${{ runner.os }}
+          restore-keys: |
+            uim-deps-v1-
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libegl1 libgl1 libglib2.0-0 libfontconfig1
+
+      - name: Install Python deps
+        run: |
+          pip install -q skia-python faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api pedalboard ffmpeg-normalize
+
+      - name: Ensure CC0 SFX kit & Kokoro cache
+        run: |
+          if [ ! -d "$HOME/.cache/uim_sfx_kit/sounds" ]; then
+            git clone --depth 1 -q https://github.com/wyzowl/sfx-kit.git "$HOME/.cache/uim_sfx_kit" || true
+          fi
+          mkdir -p "$HOME/.cache/uim_kokoro"
+          [ -s "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx" -o "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx"
+          [ -s "$HOME/.cache/uim_kokoro/voices-v1.0.bin" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin" -o "$HOME/.cache/uim_kokoro/voices-v1.0.bin"
+
+      - name: Build Chapter Audio, Layout & Probe (Parallel)
+        env:
+          JOB_JSON: ${{ inputs.job_json }}
+          UIM_CHAPTER_NUM: ${{ matrix.chapter }}
+          UIM_RELAYOUT: ${{ needs.plan_matrix.outputs.relayout }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          UIM_SFX_KIT_DIR: /home/runner/.cache/uim_sfx_kit
+        run: |
+          python3 - << 'PYEOF'
+          import io, json, os, pathlib, subprocess, sys
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = (
+              service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+              if info.get("type") == "service_account"
+              else Credentials(None, refresh_token=info["refresh_token"], token_uri="https://oauth2.googleapis.com/token",
+                               client_id=info["client_id"], client_secret=info["client_secret"], scopes=["https://www.googleapis.com/auth/drive"])
+          )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          root = svc.files().list(q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false", fields="files(id)").execute()["files"][0]["id"]
+          code_fid = svc.files().list(q=f"name='code' and '{root}' in parents and trashed=false", fields="files(id)").execute()["files"][0]["id"]
+          out_dir = pathlib.Path("/tmp/uim_code")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          _seen = set()
+          for f in svc.files().list(q=f"'{code_fid}' in parents and trashed=false", orderBy="modifiedTime desc", fields="files(id,name)", pageSize=100).execute().get("files", []):
+              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen:
+                  continue
+              _seen.add(f["name"])
+              fh = io.BytesIO()
+              dl = MediaIoBaseDownload(fh, svc.files().get_media(fileId=f["id"]))
+              done = False
+              while not done:
+                  _, done = dl.next_chunk()
+              (out_dir / f["name"]).write_bytes(fh.getvalue())
+
+          job = json.loads(os.environ["JOB_JSON"])
+          job["stage"] = "build_chapter"
+          env = dict(os.environ, JOB_JSON=json.dumps(job))
+          rc = subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], env=env).returncode
+          if rc != 0:
+              raise SystemExit(rc)
+          PYEOF
+
+  merge_layout:
+    needs: [plan_matrix, build_chapter]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache deps and models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+          key: uim-deps-v1-${{ runner.os }}
+          restore-keys: |
+            uim-deps-v1-
+
+      - name: Install Python Drive deps
+        run: |
+          pip install -q google-api-python-client google-auth
+
+      - name: Merge Built Chapters & Publish Probes
+        env:
+          JOB_JSON: ${{ inputs.job_json }}
+          UIM_RELAYOUT: ${{ needs.plan_matrix.outputs.relayout }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - << 'PYEOF'
+          import io, json, os, pathlib, subprocess, sys
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = (
+              service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+              if info.get("type") == "service_account"
+              else Credentials(None, refresh_token=info["refresh_token"], token_uri="https://oauth2.googleapis.com/token",
+                               client_id=info["client_id"], client_secret=info["client_secret"], scopes=["https://www.googleapis.com/auth/drive"])
+          )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          root = svc.files().list(q="name='UniverseInMinute_Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false", fields="files(id)").execute()["files"][0]["id"]
+          code_fid = svc.files().list(q=f"name='code' and '{root}' in parents and trashed=false", fields="files(id)").execute()["files"][0]["id"]
+          out_dir = pathlib.Path("/tmp/uim_code")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          _seen = set()
+          for f in svc.files().list(q=f"'{code_fid}' in parents and trashed=false", orderBy="modifiedTime desc", fields="files(id,name)", pageSize=100).execute().get("files", []):
+              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen:
+                  continue
+              _seen.add(f["name"])
+              fh = io.BytesIO()
+              dl = MediaIoBaseDownload(fh, svc.files().get_media(fileId=f["id"]))
+              done = False
+              while not done:
+                  _, done = dl.next_chunk()
+              (out_dir / f["name"]).write_bytes(fh.getvalue())
+
+          job = json.loads(os.environ["JOB_JSON"])
+          job["stage"] = "merge_layout"
+          env = dict(os.environ, JOB_JSON=json.dumps(job))
+          rc = subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], env=env).returncode
+          if rc != 0:
+              raise SystemExit(rc)
+          PYEOF
