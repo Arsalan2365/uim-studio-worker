@@ -28,9 +28,9 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q google-api-python-client google-auth youtube-transcript-api yt-dlp
+          pip install -q google-api-python-client google-auth yt-dlp
 
-      - name: Run daily YouTube editing + transcript learning
+      - name: Run daily YouTube editing + script rhythm learning (v7.8 Gemini Native — 0 Bot-Block)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -75,14 +75,14 @@ jobs:
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
           files = svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false and (name='sb0_learner.py' or name='editing_learner.py' or name='yt_transcript_learner.py' or name='niche_playbooks.json' or name='editing_channels.json' or name='motion_library.json')",
+              q=f"'{code_fid}' in parents and trashed=false and (name='editing_learner.py' or name='niche_playbooks.json' or name='editing_channels.json' or name='motion_library.json')",
               orderBy="modifiedTime desc",
               fields="files(id,name,modifiedTime)",
               pageSize=50,
           ).execute()["files"]
           pb_fid = None
           ml_fid = None
-          want = ("sb0_learner.py", "editing_learner.py", "yt_transcript_learner.py", "niche_playbooks.json", "editing_channels.json", "motion_library.json")
+          want = ("editing_learner.py", "niche_playbooks.json", "editing_channels.json", "motion_library.json")
           got = set()
           for f in files:
               if f["name"] not in want or f["name"] in got:
@@ -102,15 +102,14 @@ jobs:
               dest.write_bytes(fh.getvalue())
               print(f"sync: {f['name']} ({len(fh.getvalue())} B, id={f['id'][:8]})", flush=True)
 
-          # Rotate across all 7 niches daily (or target override)
           queries = {
-              "1": "space universe documentary short",
+              "1": "space universe documentary",
               "2": "history documentary storytelling",
               "3": "unsolved mystery documentary",
               "4": "deep ocean mystery documentary",
               "5": "ancient civilization documentary",
               "6": "inventions engineering documentary",
-              "7": "crazy facts documentary short",
+              "7": "crazy facts documentary",
           }
           override = (os.environ.get("TARGET_NICHE") or "").strip()
           niche_id = override if override in queries else str((datetime.datetime.utcnow().timetuple().tm_yday % 7) + 1)
@@ -119,99 +118,13 @@ jobs:
           ch_path = out_dir / "editing_channels.json"
           ml_path = out_dir / "motion_library.json"
 
-          # Primary path: zero-download YouTube Storyboard Grid (sb0) -> Gemini Image API
-          sb0_ok = 0
-          sb0_script = out_dir / "sb0_learner.py"
-          print(f"learn_sb0: script_exists={sb0_script.exists()} niche={niche_id}", flush=True)
-          if sb0_script.exists():
-              try:
-                  pb_cur = json.loads(pb_path.read_text(encoding="utf-8")) if pb_path.exists() else {}
-                  seen = set(pb_cur.get("seen_video_ids") or []) | set(pb_cur.get("accepted_video_ids") or [])
-                  cand_urls = []
-                  if ch_path.exists() and (out_dir / "editing_learner.py").exists():
-                      sys.path.insert(0, str(out_dir))
-                      import editing_learner as _el
-                      cand_urls = _el.collect_allowlist_candidates(niche_id, ch_path, pb_cur, seen, max_pool=6)[:3]
-                      print(f"learn_sb0: rss_candidates={len(cand_urls)}", flush=True)
-                  if not cand_urls:
-                      sr = subprocess.run(
-                          [sys.executable, "-m", "yt_dlp", "--flat-playlist", "--dump-single-json", "--no-warnings", f"ytsearch6:{query}"],
-                          capture_output=True, text=True, timeout=60,
-                      )
-                      if sr.returncode == 0 and sr.stdout.strip():
-                          entries = (json.loads(sr.stdout).get("entries") or [])
-                          for ent in entries:
-                              vid = ent.get("id") or ""
-                              if vid and vid not in seen:
-                                  cand_urls.append(f"https://www.youtube.com/watch?v={vid}")
-                              if len(cand_urls) >= 3:
-                                  break
-                          print(f"learn_sb0: search_candidates={len(cand_urls)}", flush=True)
-                      else:
-                          print(f"learn_sb0: search rc={sr.returncode} err={(sr.stderr or '').strip()[:180]}", flush=True)
-                  for cu in cand_urls:
-                      srun = subprocess.run(
-                          [sys.executable, str(sb0_script), "--url", cu, "--niche-id", niche_id, "--playbook", str(pb_path), "--max-grids", "5"],
-                          capture_output=True, text=True, timeout=120,
-                      )
-                      print(f"learn_sb0: url={cu} rc={srun.returncode}", flush=True)
-                      if srun.stdout.strip():
-                          print(srun.stdout.strip()[-400:], flush=True)
-                      if srun.returncode != 0 and srun.stderr.strip():
-                          print("learn_sb0_err:", srun.stderr.strip()[-400:], flush=True)
-                      if srun.returncode == 0:
-                          sb0_ok += 1
-                          try:
-                              if (out_dir / "editing_learner.py").exists():
-                                  sys.path.insert(0, str(out_dir))
-                                  import editing_learner as _el_sync
-                                  _pb_now = json.loads(pb_path.read_text(encoding="utf-8")) if pb_path.exists() else {}
-                                  _vid_now = _el_sync.extract_video_id(cu)
-                                  _cd_list = (_pb_now.get("niches", {}).get(niche_id, {}).get("creator_dna") or [])
-                                  _sb0_dna = {"quality_score": 8.5, "camera_energy": "steady"}
-                                  for _c in _cd_list:
-                                      for _v in (_c.get("videos") or []):
-                                          if _v.get("video_id") == _vid_now:
-                                              _sb0_dna = {
-                                                  "quality_score": 8.5,
-                                                  "camera_energy": _c.get("camera_energy", "steady"),
-                                                  "hook_visual_style": _v.get("hook_type", ""),
-                                                  "preferred_tx": _c.get("preferred_tx", []),
-                                              }
-                                  _el_sync.sync_motion_recipe_to_library(ml_path, niche_id, cu, _sb0_dna, source="sb0_learner")
-                          except Exception as _sbe:
-                              print(f"learn_sb0: motion_lib sync skip ({_sbe})", flush=True)
-              except Exception as _sb_err:
-                  print(f"learn_sb0: error ({_sb_err})", flush=True)
+          rc = subprocess.run(
+              [sys.executable, str(out_dir / "editing_learner.py"), "--niche", niche_id, "--playbook", str(pb_path), "--channels", str(ch_path), "--motion-lib", str(ml_path), "--query", query, "--limit", "3"],
+              timeout=600,
+          ).returncode
+          print(f"learn_v78: niche={niche_id} rc={rc}", flush=True)
 
-          # Fallback: direct YouTube Video API learner only if sb0 yielded 0 learned videos
-          if sb0_ok == 0:
-              print(f"learn: sb0_ok=0 -> falling back to editing_learner.py for niche={niche_id}", flush=True)
-              rc = subprocess.run(
-                  [sys.executable, str(out_dir / "editing_learner.py"), "--niche", niche_id, "--playbook", str(pb_path), "--channels", str(ch_path), "--motion-lib", str(ml_path), "--query", query, "--limit", "3"],
-                  timeout=600,
-              ).returncode
-              print(f"learn_fallback: niche={niche_id} rc={rc}", flush=True)
-          else:
-              print(f"learn: sb0_ok={sb0_ok} (video token quota bypassed!)", flush=True)
-
-          # Also run zero-quota transcript rhythm learner on newly learned videos (non-fatal)
-          try:
-              if pb_path.exists() and (out_dir / "yt_transcript_learner.py").exists():
-                  _pb = json.loads(pb_path.read_text(encoding="utf-8"))
-                  _nname = _pb.get("niches", {}).get(niche_id, {}).get("name", f"Niche {niche_id}")
-                  _recent_ids = list(_pb.get("seen_video_ids", [])[-5:]) or list(_pb.get("accepted_video_ids", [])[-5:])
-                  _vids = [f"https://www.youtube.com/watch?v={v}" for v in _recent_ids]
-                  if _vids:
-                      _trc = subprocess.run(
-                          [sys.executable, str(out_dir / "yt_transcript_learner.py"), "--playbook", str(pb_path), "--niche-id", niche_id, "--niche-name", _nname, "--videos"] + _vids,
-                          timeout=120,
-                      ).returncode
-                      print(f"learn_tx: niche={niche_id} rc={_trc}", flush=True)
-          except Exception as _tx_err:
-              print(f"learn_tx: skip ({_tx_err})", flush=True)
-
-          if pb_path.exists() and pb_path.stat().st_size < 200 * 1024:
+          if pb_path.exists() and pb_path.stat().st_size < 250 * 1024:
               media = MediaFileUpload(str(pb_path), mimetype="application/json", resumable=False)
               if pb_fid:
                   svc.files().update(fileId=pb_fid, media_body=media).execute()
