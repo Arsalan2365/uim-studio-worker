@@ -249,7 +249,7 @@ jobs:
   render_chunk:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     strategy:
       max-parallel: 20
       fail-fast: false
@@ -460,7 +460,7 @@ jobs:
                           "--size", size,
                           "--t0", f"{t0:.3f}",
                           "--t1", f"{t1:.3f}",
-                          "--workers", "1",
+                          "--workers", "2",
                           "--blur-cap", "1",
                           "--caption-style", cap_style,
                           "--audio", str(audio_in),
@@ -468,11 +468,11 @@ jobs:
                       ],
                       stdout=_ef,
                       stderr=_ef,
-                      timeout=480,
+                      timeout=min(4800, max(1500, int((t1 - t0) * 20))),
                   )
               rc_r = res_r.returncode
           except subprocess.TimeoutExpired:
-              print(f"{cid}: render timeout (480s)", flush=True)
+              print(f"{cid}: render timeout", flush=True)
               raise SystemExit(124)
           if rc_r != 0 or not out_mp4.exists():
               tail = ""
@@ -809,6 +809,28 @@ jobs:
                       drv.delete_file(j_files[fn]["id"])
                   except Exception:
                       pass
+
+          try:
+              if (code_dir / "sheet_logger.py").exists():
+                  import sheet_logger as _sl
+                  _niche_val = job.get("niche", (meta.get("niche") or {}).get("id", 1))
+                  _niche_lbl = str((meta.get("niche") or {}).get("name") or f"Niche {_niche_val}")
+                  _tier_val = int(job.get("tier") or (meta.get("tier") or {}).get("id") or 3)
+                  _sl.log_completed_video(
+                      drv, root_fid,
+                      job_id=job_id,
+                      topic=topic,
+                      niche_label=_niche_lbl,
+                      resolution=manifest.get("resolution", "1920x1080"),
+                      tier=_tier_val,
+                      video_url=final_up.get("webViewLink", "") or direct_dl,
+                      work_dir=work,
+                      voice_used=os.environ.get("UIM_VOICE", "en-US-AndrewMultilingualNeural"),
+                      notes=f"runner=github_20x; shorts={len(sliced_shorts)}",
+                  )
+                  print("stitch: sheet_logger OK", flush=True)
+          except Exception as _sl_err:
+              print(f"stitch: sheet_logger skipped ({type(_sl_err).__name__}: {str(_sl_err)[:80]})", flush=True)
 
           kr.write_status(drv, job_fid, work / "status.json", {
               "job_id": job_id,
