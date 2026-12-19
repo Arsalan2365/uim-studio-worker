@@ -81,6 +81,7 @@ jobs:
               pageSize=50,
           ).execute()["files"]
           pb_fid = None
+          ml_fid = None
           want = ("sb0_learner.py", "editing_learner.py", "yt_transcript_learner.py", "niche_playbooks.json", "editing_channels.json", "motion_library.json")
           got = set()
           for f in files:
@@ -89,6 +90,8 @@ jobs:
               got.add(f["name"])
               if f["name"] == "niche_playbooks.json":
                   pb_fid = f["id"]
+              elif f["name"] == "motion_library.json":
+                  ml_fid = f["id"]
               req = svc.files().get_media(fileId=f["id"])
               fh = io.BytesIO()
               dl = MediaIoBaseDownload(fh, req)
@@ -114,6 +117,7 @@ jobs:
           query = queries[niche_id]
           pb_path = out_dir / "niche_playbooks.json"
           ch_path = out_dir / "editing_channels.json"
+          ml_path = out_dir / "motion_library.json"
 
           # Primary path: zero-download YouTube Storyboard Grid (sb0) -> Gemini Image API
           sb0_ok = 0
@@ -157,6 +161,26 @@ jobs:
                           print("learn_sb0_err:", srun.stderr.strip()[-400:], flush=True)
                       if srun.returncode == 0:
                           sb0_ok += 1
+                          try:
+                              if (out_dir / "editing_learner.py").exists():
+                                  sys.path.insert(0, str(out_dir))
+                                  import editing_learner as _el_sync
+                                  _pb_now = json.loads(pb_path.read_text(encoding="utf-8")) if pb_path.exists() else {}
+                                  _vid_now = _el_sync.extract_video_id(cu)
+                                  _cd_list = (_pb_now.get("niches", {}).get(niche_id, {}).get("creator_dna") or [])
+                                  _sb0_dna = {"quality_score": 8.5, "camera_energy": "steady"}
+                                  for _c in _cd_list:
+                                      for _v in (_c.get("videos") or []):
+                                          if _v.get("video_id") == _vid_now:
+                                              _sb0_dna = {
+                                                  "quality_score": 8.5,
+                                                  "camera_energy": _c.get("camera_energy", "steady"),
+                                                  "hook_visual_style": _v.get("hook_type", ""),
+                                                  "preferred_tx": _c.get("preferred_tx", []),
+                                              }
+                                  _el_sync.sync_motion_recipe_to_library(ml_path, niche_id, cu, _sb0_dna, source="sb0_learner")
+                          except Exception as _sbe:
+                              print(f"learn_sb0: motion_lib sync skip ({_sbe})", flush=True)
               except Exception as _sb_err:
                   print(f"learn_sb0: error ({_sb_err})", flush=True)
 
@@ -164,7 +188,7 @@ jobs:
           if sb0_ok == 0:
               print(f"learn: sb0_ok=0 -> falling back to editing_learner.py for niche={niche_id}", flush=True)
               rc = subprocess.run(
-                  [sys.executable, str(out_dir / "editing_learner.py"), "--niche", niche_id, "--playbook", str(pb_path), "--channels", str(ch_path), "--query", query, "--limit", "3"],
+                  [sys.executable, str(out_dir / "editing_learner.py"), "--niche", niche_id, "--playbook", str(pb_path), "--channels", str(ch_path), "--motion-lib", str(ml_path), "--query", query, "--limit", "3"],
                   timeout=600,
               ).returncode
               print(f"learn_fallback: niche={niche_id} rc={rc}", flush=True)
@@ -194,4 +218,11 @@ jobs:
               else:
                   svc.files().create(body={"name": "niche_playbooks.json", "parents": [code_fid]}, media_body=media).execute()
               print(f"learn: playbook synced ({pb_path.stat().st_size} B, id={pb_fid})", flush=True)
+          if ml_path.exists() and ml_path.stat().st_size < 300 * 1024:
+              ml_media = MediaFileUpload(str(ml_path), mimetype="application/json", resumable=False)
+              if ml_fid:
+                  svc.files().update(fileId=ml_fid, media_body=ml_media).execute()
+              else:
+                  svc.files().create(body={"name": "motion_library.json", "parents": [code_fid]}, media_body=ml_media).execute()
+              print(f"learn: motion_library synced ({ml_path.stat().st_size} B, id={ml_fid})", flush=True)
           PYEOF
