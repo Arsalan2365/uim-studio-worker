@@ -516,7 +516,7 @@ jobs:
     needs: [plan, render_chunk]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -691,8 +691,13 @@ jobs:
               "ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0",
               "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(raw_mp4)
           ], check=True)
-          # Apply niche-matched MIT .cube LUT (subtle 0.42 blend, CPU-safe, non-blocking)
-          try:
+          # Apply niche-matched MIT .cube LUT only for short videos (<= 7 min); long videos keep lossless -c copy stitch
+          _total_dur_s = float(manifest.get("total_dur", 0) or 0)
+          if _total_dur_s > 420:
+              print(f"stitch: skipping full-video LUT re-encode for long video ({_total_dur_s:.0f}s) — keeping lossless stitch", flush=True)
+              raw_mp4.replace(final_mp4)
+          else:
+           try:
               import zipfile as _zf
               import asset_picker as _ap
               _lut_dir = work / "_luts"
@@ -732,7 +737,7 @@ jobs:
                       raw_mp4.replace(final_mp4)
               else:
                   raw_mp4.replace(final_mp4)
-          except Exception as _le:
+           except Exception as _le:
               print(f"stitch: LUT fallback to raw ({type(_le).__name__}: {str(_le)[:80]})", flush=True)
               if raw_mp4.exists() and not final_mp4.exists():
                   raw_mp4.replace(final_mp4)
