@@ -56,6 +56,8 @@ jobs:
           UIM_RELAYOUT: ${{ inputs.relayout }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
@@ -133,7 +135,8 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q skia-python faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api pedalboard ffmpeg-normalize
+          pip install -q playwright faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api pedalboard ffmpeg-normalize
+          python3 -m playwright install chromium
 
       - name: Ensure CC0 SFX kit & Kokoro cache
         run: |
@@ -151,6 +154,8 @@ jobs:
           UIM_RELAYOUT: ${{ needs.plan_matrix.outputs.relayout }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           UIM_SFX_KIT_DIR: /home/runner/.cache/uim_sfx_kit
@@ -223,6 +228,8 @@ jobs:
           UIM_RELAYOUT: ${{ needs.plan_matrix.outputs.relayout }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
