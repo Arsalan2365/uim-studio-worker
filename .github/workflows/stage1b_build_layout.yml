@@ -95,7 +95,7 @@ jobs:
           job = json.loads(os.environ["JOB_JSON"])
           job["stage"] = "prep_layout_matrix"
           env = dict(os.environ, JOB_JSON=json.dumps(job))
-          rc = subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], env=env).returncode
+          rc = subprocess.run([sys.executable, str(out_dir / "github_runner.py")], env=env).returncode
           if rc != 0:
               raise SystemExit(rc)
           PYEOF
@@ -194,7 +194,7 @@ jobs:
           job = json.loads(os.environ["JOB_JSON"])
           job["stage"] = "build_chapter"
           env = dict(os.environ, JOB_JSON=json.dumps(job))
-          rc = subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], env=env).returncode
+          rc = subprocess.run([sys.executable, str(out_dir / "github_runner.py")], env=env).returncode
           if rc != 0:
               raise SystemExit(rc)
           PYEOF
@@ -267,7 +267,7 @@ jobs:
           job = json.loads(os.environ["JOB_JSON"])
           job["stage"] = "merge_layout"
           env = dict(os.environ, JOB_JSON=json.dumps(job))
-          rc = subprocess.run([sys.executable, str(out_dir / "kaggle_runner.py")], env=env).returncode
+          rc = subprocess.run([sys.executable, str(out_dir / "github_runner.py")], env=env).returncode
           if rc != 0:
               raise SystemExit(rc)
           PYEOF
