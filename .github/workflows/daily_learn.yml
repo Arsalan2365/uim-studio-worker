@@ -75,17 +75,17 @@ jobs:
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
           files = svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false and (name='creative_engine.py' or name='niche_playbooks.json' or name='editing_channels.json' or name='motion_library.json')",
+              q=f"'{code_fid}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'",
               orderBy="modifiedTime desc",
               fields="files(id,name,modifiedTime)",
               pageSize=50,
           ).execute()["files"]
           pb_fid = None
           ml_fid = None
-          want = ("creative_engine.py", "niche_playbooks.json", "editing_channels.json", "motion_library.json")
+          want_ext = (".py", ".json", ".md")
           got = set()
           for f in files:
-              if f["name"] not in want or f["name"] in got:
+              if not f["name"].endswith(want_ext) or f["name"] in got:
                   continue
               got.add(f["name"])
               if f["name"] == "niche_playbooks.json":
@@ -119,7 +119,7 @@ jobs:
           ml_path = out_dir / "motion_library.json"
 
           rc = subprocess.run(
-              [sys.executable, str(out_dir / "creative_engine.py"), "auto-learn", "--include-seeded", "--limit", "10"],
+              [sys.executable, str(out_dir / "github_runner.py")], env={**os.environ, "JOB_JSON": json.dumps({"job_id": "daily_auto_learn", "stage": "auto_learn", "learn_limit": 10, "include_seeded": True})}, cwd=str(out_dir),
               timeout=600,
           ).returncode
           print(f"learn_v78: niche={niche_id} rc={rc}", flush=True)
