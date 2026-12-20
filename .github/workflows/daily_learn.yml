@@ -1,7 +1,7 @@
 name: UIM Daily Editing & Script Learner
 on:
   schedule:
-    - cron: "0 16 * * *"
+    - cron: "17 16 * * *"
   workflow_dispatch:
     inputs:
       niche:
