@@ -19,7 +19,7 @@ concurrency:
 jobs:
   learn:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -120,22 +120,29 @@ jobs:
 
           rc = subprocess.run(
               [sys.executable, str(out_dir / "github_runner.py")], env={**os.environ, "JOB_JSON": json.dumps({"job_id": "daily_auto_learn", "stage": "auto_learn", "learn_limit": 10, "include_seeded": True})}, cwd=str(out_dir),
-              timeout=600,
+              timeout=900,
           ).returncode
           print(f"learn_v78: niche={niche_id} rc={rc}", flush=True)
 
-          if pb_path.exists() and pb_path.stat().st_size < 250 * 1024:
-              media = MediaFileUpload(str(pb_path), mimetype="application/json", resumable=False)
-              if pb_fid:
-                  svc.files().update(fileId=pb_fid, media_body=media).execute()
-              else:
-                  svc.files().create(body={"name": "niche_playbooks.json", "parents": [code_fid]}, media_body=media).execute()
-              print(f"learn: playbook synced ({pb_path.stat().st_size} B, id={pb_fid})", flush=True)
-          if ml_path.exists() and ml_path.stat().st_size < 300 * 1024:
-              ml_media = MediaFileUpload(str(ml_path), mimetype="application/json", resumable=False)
-              if ml_fid:
-                  svc.files().update(fileId=ml_fid, media_body=ml_media).execute()
-              else:
-                  svc.files().create(body={"name": "motion_library.json", "parents": [code_fid]}, media_body=ml_media).execute()
-              print(f"learn: motion_library synced ({ml_path.stat().st_size} B, id={ml_fid})", flush=True)
+          try:
+              svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+              if pb_path.exists() and pb_path.stat().st_size < 250 * 1024:
+                  media = MediaFileUpload(str(pb_path), mimetype="application/json", resumable=False)
+                  if pb_fid:
+                      svc.files().update(fileId=pb_fid, media_body=media).execute()
+                  else:
+                      svc.files().create(body={"name": "niche_playbooks.json", "parents": [code_fid]}, media_body=media).execute()
+                  print(f"learn: playbook synced ({pb_path.stat().st_size} B, id={pb_fid})", flush=True)
+              if ml_path.exists() and ml_path.stat().st_size < 300 * 1024:
+                  ml_media = MediaFileUpload(str(ml_path), mimetype="application/json", resumable=False)
+                  if ml_fid:
+                      svc.files().update(fileId=ml_fid, media_body=ml_media).execute()
+                  else:
+                      svc.files().create(body={"name": "motion_library.json", "parents": [code_fid]}, media_body=ml_media).execute()
+                  print(f"learn: motion_library synced ({ml_path.stat().st_size} B, id={ml_fid})", flush=True)
+          except Exception as sync_err:
+              print(f"learn: post-sync warn: {sync_err}", flush=True)
+
+          if rc != 0:
+              raise SystemExit(rc)
           PYEOF
