@@ -28,7 +28,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q google-api-python-client google-auth yt-dlp youtube-transcript-api Pillow requests
+          pip install -q google-api-python-client google-auth yt-dlp youtube-transcript-api Pillow requests numpy
 
       - name: Run daily YouTube editing + script rhythm learning (v7.8 Gemini Native — 0 Bot-Block)
         env:
