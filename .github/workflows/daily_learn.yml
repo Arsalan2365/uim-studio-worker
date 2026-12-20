@@ -29,6 +29,7 @@ jobs:
       - name: Install Python deps
         run: |
           pip install -q google-api-python-client google-auth yt-dlp youtube-transcript-api Pillow requests numpy
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
 
       - name: Run daily YouTube editing + script rhythm learning (v7.8 Gemini Native — 0 Bot-Block)
         env:
@@ -36,6 +37,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          YOUTUBE_COOKIES_B64: ${{ secrets.YOUTUBE_COOKIES_B64 }}
           TARGET_NICHE: ${{ inputs.niche }}
         run: |
           python3 - << 'PYEOF'
