@@ -135,7 +135,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q playwright faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api pedalboard ffmpeg-normalize rembg onnxruntime
+          pip install -q playwright faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api pedalboard ffmpeg-normalize rembg onnxruntime opencv-python-headless
           python3 -m playwright install chromium
 
       - name: Ensure CC0 SFX kit & Kokoro cache
@@ -190,7 +190,11 @@ jobs:
               while not done:
                   _, done = dl.next_chunk()
               (out_dir / f["name"]).write_bytes(fh.getvalue())
-
+          vendor_dir = pathlib.Path("/tmp/uim_vendor")
+          vendor_dir.mkdir(parents=True, exist_ok=True)
+          if (out_dir / "ensure_vendor_pack.py").exists():
+              subprocess.run([sys.executable, str(out_dir / "ensure_vendor_pack.py"), "--vendor-dir", str(vendor_dir)], check=False)
+          
           job = json.loads(os.environ["JOB_JSON"])
           job["stage"] = "build_chapter"
           env = dict(os.environ, JOB_JSON=json.dumps(job))
