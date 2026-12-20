@@ -119,7 +119,7 @@ jobs:
           print("plan: synced", flush=True)
           sys.path.insert(0, str(code_dir))
 
-          import kaggle_runner as kr
+          import github_runner as kr
           drv = kr.DriveClient()
           projects_fid = drv.ensure_folder("projects", root_fid)
           job_fid = drv.ensure_folder(job_id, projects_fid)
@@ -377,7 +377,7 @@ jobs:
               (code_dir / f["name"]).write_bytes(retry(_dl_one))
 
           sys.path.insert(0, str(code_dir))
-          import kaggle_runner as kr
+          import github_runner as kr
           drv = kr.DriveClient()
           projects_fid = retry(lambda: drv.ensure_folder("projects", root_fid))
           job_fid = retry(lambda: drv.ensure_folder(job_id, projects_fid))
@@ -635,7 +635,7 @@ jobs:
               (code_dir / f["name"]).write_bytes(fh.getvalue())
 
           sys.path.insert(0, str(code_dir))
-          import kaggle_runner as kr
+          import github_runner as kr
           drv = kr.DriveClient()
           projects_fid = drv.ensure_folder("projects", root_fid)
           job_fid = drv.ensure_folder(job_id, projects_fid)
