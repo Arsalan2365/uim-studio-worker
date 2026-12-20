@@ -75,14 +75,14 @@ jobs:
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
           files = svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false and (name='editing_learner.py' or name='niche_playbooks.json' or name='editing_channels.json' or name='motion_library.json')",
+              q=f"'{code_fid}' in parents and trashed=false and (name='creative_engine.py' or name='niche_playbooks.json' or name='editing_channels.json' or name='motion_library.json')",
               orderBy="modifiedTime desc",
               fields="files(id,name,modifiedTime)",
               pageSize=50,
           ).execute()["files"]
           pb_fid = None
           ml_fid = None
-          want = ("editing_learner.py", "niche_playbooks.json", "editing_channels.json", "motion_library.json")
+          want = ("creative_engine.py", "niche_playbooks.json", "editing_channels.json", "motion_library.json")
           got = set()
           for f in files:
               if f["name"] not in want or f["name"] in got:
@@ -119,7 +119,7 @@ jobs:
           ml_path = out_dir / "motion_library.json"
 
           rc = subprocess.run(
-              [sys.executable, str(out_dir / "editing_learner.py"), "--niche", niche_id, "--playbook", str(pb_path), "--channels", str(ch_path), "--motion-lib", str(ml_path), "--query", query, "--limit", "3"],
+              [sys.executable, str(out_dir / "creative_engine.py"), "auto-learn", "--include-seeded", "--limit", "10"],
               timeout=600,
           ).returncode
           print(f"learn_v78: niche={niche_id} rc={rc}", flush=True)
