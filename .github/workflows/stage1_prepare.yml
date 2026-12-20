@@ -140,7 +140,7 @@ jobs:
               cnt += 1
           print(f"stage1: synced {cnt} files", flush=True)
           rc = subprocess.run(
-              [sys.executable, str(out_dir / "kaggle_runner.py")],
+              [sys.executable, str(out_dir / "github_runner.py")],
           ).returncode
           if rc != 0:
               print(f"stage1: failed (exit {rc})", flush=True)
