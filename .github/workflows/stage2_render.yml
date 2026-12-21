@@ -38,7 +38,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q google-api-python-client google-auth pillow numpy scipy
+          pip install -q onnxruntime google-api-python-client google-auth pillow numpy scipy
 
       - name: Plan parallel chunks
         id: build_plan
