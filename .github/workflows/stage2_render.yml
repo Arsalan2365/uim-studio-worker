@@ -252,7 +252,7 @@ jobs:
   render_chunk:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       max-parallel: 20
       fail-fast: false
@@ -269,9 +269,10 @@ jobs:
         with:
           path: |
             ~/.cache/pip
-          key: uim-s2-deps-v1-${{ runner.os }}
+            ~/.cache/ms-playwright
+          key: uim-s2-deps-v2-${{ runner.os }}
           restore-keys: |
-            uim-s2-deps-v1-
+            uim-s2-deps-v2-
 
       - name: Install system deps
         run: |
@@ -281,7 +282,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install -q playwright google-api-python-client google-auth scipy pillow numpy
+          pip install -q playwright onnxruntime google-api-python-client google-auth scipy pillow numpy
           python3 -m playwright install chromium
 
       - name: Render chunk
