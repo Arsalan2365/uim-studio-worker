@@ -1,0 +1,71 @@
+name: UIM Weekly Analytics Learner (Zero-OAuth)
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  learn_winning_dna:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install -q yt-dlp google-api-python-client google-auth
+
+      - name: Sync & run analytics_learner.py
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          UIM_CHANNEL_URL: "https://www.youtube.com/@universeinminute-us2lx"
+        run: |
+          python3 - << 'PY'
+          import io, json, os, pathlib, subprocess, sys
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+
+          creds_data = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = Credentials.from_authorized_user_info(creds_data)
+          svc = build("drive", "v3", credentials=creds)
+
+          def find_folder(name, parent=None):
+              q = f"name='{name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+              if parent:
+                  q += f" and '{parent}' in parents"
+              r = svc.files().list(q=q, fields="files(id,name)").execute().get("files", [])
+              return r[0]["id"] if r else None
+
+          root_id = find_folder("UniverseInMinute_Studio")
+          code_id = find_folder("code", root_id)
+          work = pathlib.Path("work_analytics")
+          work.mkdir(exist_ok=True)
+
+          for fn in ("analytics_learner.py", "used_recipes.json"):
+              res = svc.files().list(q=f"name='{fn}' and '{code_id}' in parents and trashed=false", fields="files(id,name)").execute().get("files", [])
+              if res:
+                  fh = io.BytesIO()
+                  dl = MediaIoBaseDownload(fh, svc.files().get_media(fileId=res[0]["id"]))
+                  done = False
+                  while not done:
+                      _, done = dl.next_chunk()
+                  (work / fn).write_bytes(fh.getvalue())
+
+          subprocess.run([sys.executable, str(work / "analytics_learner.py"), "--code-dir", str(work), "--channel", os.environ["UIM_CHANNEL_URL"], "--max-videos", "25"], check=True)
+          out_f = work / "winning_dna.json"
+          if out_f.exists():
+              res = svc.files().list(q=f"name='winning_dna.json' and '{code_id}' in parents and trashed=false", fields="files(id,name)").execute().get("files", [])
+              media = MediaFileUpload(str(out_f), mimetype="application/json")
+              if res:
+                  svc.files().update(fileId=res[0]["id"], media_body=media).execute()
+              else:
+                  svc.files().create(body={"name": "winning_dna.json", "parents": [code_id]}, media_body=media, fields="id").execute()
+              print("Uploaded winning_dna.json to Drive code/", flush=True)
+          PY
+          
