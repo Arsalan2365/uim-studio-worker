@@ -90,7 +90,7 @@ jobs:
                       break
               _seen = set()
               for f in files:
-                  if not f["name"].endswith((".py", ".json")) or f["name"] in _seen:
+                  if not f["name"].endswith((".py", ".json", ".js")) or f["name"] in _seen:
                       continue
                   _seen.add(f["name"])
                   req = svc.files().get_media(fileId=f["id"])
@@ -368,7 +368,7 @@ jobs:
                   break
           _seen_c = set()
           for f in c_files:
-              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen_c:
+              if not f["name"].endswith((".py", ".json", ".js")) or f["name"] in _seen_c:
                   continue
               _seen_c.add(f["name"])
               def _dl_one(fid=f["id"]):
@@ -628,7 +628,7 @@ jobs:
                   break
           _seen_f = set()
           for f in _f_all:
-              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen_f:
+              if not f["name"].endswith((".py", ".json", ".js")) or f["name"] in _seen_f:
                   continue
               _seen_f.add(f["name"])
               req = svc.files().get_media(fileId=f["id"])
