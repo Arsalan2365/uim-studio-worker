@@ -79,8 +79,8 @@ jobs:
           files = svc.files().list(
               q=f"'{code_fid}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'",
               orderBy="modifiedTime desc",
-              fields="files(id,name,modifiedTime)",
-              pageSize=50,
+              fields="nextPageToken,files(id,name,modifiedTime)",
+              pageSize=100,
           ).execute()["files"]
           pb_fid = None
           ml_fid = None
