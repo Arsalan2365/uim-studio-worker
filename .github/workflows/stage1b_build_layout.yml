@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: uim-stage1b-build
@@ -22,33 +23,16 @@ concurrency:
 jobs:
   plan_matrix:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 15
     outputs:
       chapters: ${{ steps.plan.outputs.chapters }}
       relayout: ${{ steps.plan.outputs.relayout }}
     steps:
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Cache deps and models
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.cache/huggingface
-            ~/.cache/whisper
-            ~/.cache/uim_sfx_kit
-            ~/.cache/uim_kokoro
-          key: uim-deps-v1-${{ runner.os }}
-          restore-keys: |
-            uim-deps-v1-
-
-      - name: Install Python Drive deps
-        run: |
-          pip install -q google-api-python-client google-auth pillow numpy
-
       - name: Plan 10-Server Chapter Matrix
         id: plan
         env:
@@ -103,6 +87,11 @@ jobs:
   build_chapter:
     needs: plan_matrix
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -110,11 +99,6 @@ jobs:
       matrix:
         chapter: ${{ fromJson(needs.plan_matrix.outputs.chapters) }}
     steps:
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Cache deps and models
         uses: actions/cache@v4
         with:
@@ -128,15 +112,9 @@ jobs:
           restore-keys: |
             uim-deps-v1-
 
-      - name: Install system deps
+      - name: Install extra audio/cutout Python deps
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libegl1 libgl1 libglib2.0-0 libfontconfig1
-
-      - name: Install Python deps
-        run: |
-          pip install -q playwright faster-whisper edge-tts kokoro-onnx soundfile google-api-python-client google-auth scipy pillow numpy youtube-transcript-api pedalboard ffmpeg-normalize rembg onnxruntime opencv-python-headless
-          python3 -m playwright install chromium
+          pip install -q faster-whisper edge-tts kokoro-onnx soundfile youtube-transcript-api pedalboard ffmpeg-normalize rembg opencv-python-headless
 
       - name: Ensure CC0 SFX kit & Kokoro cache
         run: |
@@ -206,26 +184,13 @@ jobs:
   merge_layout:
     needs: [plan_matrix, build_chapter]
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 20
     steps:
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Cache deps and models
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-          key: uim-deps-v1-${{ runner.os }}
-          restore-keys: |
-            uim-deps-v1-
-
-      - name: Install Python Drive deps
-        run: |
-          pip install -q google-api-python-client google-auth pillow numpy
-
       - name: Merge Built Chapters & Publish Probes
         env:
           JOB_JSON: ${{ inputs.job_json }}
