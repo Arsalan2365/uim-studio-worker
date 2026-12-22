@@ -1,0 +1,32 @@
+# UniverseInMinute Studio — 100% CPU-only runtime requirements
+# Zero paid packages, zero API-key-locked SDKs, zero CUDA/GPU wheels.
+
+playwright==1.50.0
+google-api-python-client
+google-auth
+
+# Core image, math & video array utilities
+pillow==11.1.0
+numpy==2.1.3
+scipy==1.15.2
+opencv-python-headless==4.11.0.86
+
+# Real subject cutout (rembg + CPU ONNX Runtime)
+rembg==2.0.91
+onnxruntime==1.32.0
+scikit-image==0.26.0
+PyMatting==1.1.16
+pooch==1.9.0
+lazy-loader==0.6
+imageio==2.37.0
+tifffile==2026.3.3
+networkx==3.6.1
+packaging>=24.0
+jsonschema>=4.23.0
+
+# Word-level alignment fallback (imported in brain_agent.py:2016)
+faster-whisper==1.2.1
+ctranslate2==4.9.2
+av==18.1.1
+huggingface_hub==2.7.0
+tokenizers==0.23.3
