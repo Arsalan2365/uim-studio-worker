@@ -7,7 +7,7 @@ google-auth
 
 # Core image, math & video array utilities
 pillow==11.1.0
-numpy==2.1.3
+numpy>=2.3.0,<2.5
 scipy==1.15.2
 opencv-python-headless==4.11.0.86
 
