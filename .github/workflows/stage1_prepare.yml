@@ -127,7 +127,7 @@ jobs:
           cnt = 0
           _seen = set()
           for f in files:
-              if not f["name"].endswith((".py", ".json")) or f["name"] in _seen:
+              if not f["name"].endswith((".py", ".json", ".js")) or f["name"] in _seen:
                   continue
               _seen.add(f["name"])
               req = svc.files().get_media(fileId=f["id"])
