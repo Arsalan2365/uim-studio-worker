@@ -1,10 +1,17 @@
-name: Build UIM Pre-baked GHCR Runner
+name: Build UIM Pre-baked GHCR Runner (TEST tag)
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Docker tag to push (keep 'test' until verified!)"
+        required: false
+        default: "test"
+        type: string
   push:
     paths:
       - "Dockerfile"
+      - "requirements.txt"
       - ".github/workflows/build_runner.yml"
 
 permissions:
@@ -25,4 +32,4 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/arsalan2365/uim-runner:latest
+          tags: ghcr.io/arsalan2365/uim-runner:${{ inputs.tag || 'test' }}
