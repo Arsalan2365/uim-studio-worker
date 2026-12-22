@@ -245,6 +245,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      options: --shm-size=2g
     timeout-minutes: 35
     strategy:
       max-parallel: 20
@@ -433,7 +434,7 @@ jobs:
                               "--size", size,
                               "--t0", f"{t0:.3f}",
                               "--t1", f"{t1:.3f}",
-                              "--workers", "4",
+                              "--workers", "2",
                               "--caption-style", cap_style,
                               "--audio", str(audio_in),
                               "--out", str(out_mp4),
@@ -464,7 +465,7 @@ jobs:
               tail = ""
               if err_f.exists():
                   lines = [ln.strip() for ln in err_f.read_text(errors="replace").splitlines() if ln.strip()]
-                  tail = " | ".join(lines[-2:])[:160].replace("/tmp/uim_code/", "").replace("/tmp/uim_work/", "")
+                  tail = " | ".join(lines[-12:])[:1200].replace("/tmp/uim_code/", "").replace("/tmp/uim_work/", "")
               print(f"{cid}: render failed (exit {rc_r}) {tail}", flush=True)
               raise SystemExit(rc_r or 1)
 
