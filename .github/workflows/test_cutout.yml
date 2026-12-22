@@ -91,41 +91,54 @@ jobs:
           card_t = int(round((H - card_h) / 2.0))
           perim = 2 * (card_w + card_h)
 
-          cut_html = f'<div id="cutout-wrap"><img id="cutout-shadow" src="data:image/png;base64,{cutout_b64}"/><img id="cutout-img" src="data:image/png;base64,{cutout_b64}"/></div>' if cutout_ok else ""
-          html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
-          *{{box-sizing:border-box;margin:0;padding:0}}
-          html,body{{width:{W}px;height:{H}px;overflow:hidden;background:#100e0c;font-family:Georgia,serif}}
-          #stage{{position:relative;width:{W}px;height:{H}px;overflow:hidden;transform-origin:58% 50%;background:radial-gradient(ellipse 960px 760px at 74% 50%,rgba(168,126,68,.16),transparent 68%),linear-gradient(135deg,#171411,#100e0c 52%,#0c0a09)}}
-          #copy{{position:absolute;left:118px;top:50%;transform:translateY(-50%);width:{max(460,card_l-220)}px;z-index:5}}
-          #kicker{{font-family:Arial,sans-serif;font-size:19px;font-weight:700;letter-spacing:.22em;color:#d9b26f;margin-bottom:24px}}
-          #headline{{font-size:90px;line-height:1.05;font-weight:700;color:#f4ece0}}
-          #credit{{font-family:Arial,sans-serif;font-size:18px;color:rgba(235,224,206,.62);margin-top:24px}}
-          #card-wrap{{position:absolute;left:{card_l}px;top:{card_t}px;width:{card_w}px;height:{card_h}px;z-index:10}}
-          #bg-clip{{position:absolute;inset:0;border-radius:8px;overflow:hidden;box-shadow:0 34px 90px rgba(0,0,0,.72)}}
-          #bg-img,#cutout-img,#cutout-shadow{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:50% 42%}}
-          #dim-veil{{position:absolute;inset:0;background:radial-gradient(ellipse 90% 80% at 48% 36%,rgba(16,13,10,.1),rgba(10,8,6,.64));opacity:0}}
-          #border-svg{{position:absolute;inset:-14px;width:{card_w+28}px;height:{card_h+28}px;overflow:visible;z-index:12}}
-          #cutout-wrap{{position:absolute;inset:0;z-index:15}}
-          #cutout-shadow{{filter:brightness(0) blur(18px);opacity:0}}
+          cut_html = '<div id="cutout-wrap"><img id="cutout-shadow" src="data:image/png;base64,' + cutout_b64 + '"/><img id="cutout-img" src="data:image/png;base64,' + cutout_b64 + '"/></div>' if cutout_ok else ""
+          html = """<!doctype html><html><head><meta charset="utf-8"><style>
+          *{box-sizing:border-box;margin:0;padding:0}
+          html,body{width:__W__px;height:__H__px;overflow:hidden;background:#100e0c;font-family:Georgia,serif}
+          #stage{position:relative;width:__W__px;height:__H__px;overflow:hidden;transform-origin:58% 50%;background:radial-gradient(ellipse 960px 760px at 74% 50%,rgba(168,126,68,.16),transparent 68%),linear-gradient(135deg,#171411,#100e0c 52%,#0c0a09)}
+          #copy{position:absolute;left:118px;top:50%;transform:translateY(-50%);width:__CW__px;z-index:5}
+          #kicker{font-family:Arial,sans-serif;font-size:19px;font-weight:700;letter-spacing:.22em;color:#d9b26f;margin-bottom:24px}
+          #headline{font-size:90px;line-height:1.05;font-weight:700;color:#f4ece0}
+          #credit{font-family:Arial,sans-serif;font-size:18px;color:rgba(235,224,206,.62);margin-top:24px}
+          #card-wrap{position:absolute;left:__CL__px;top:__CT__px;width:__KW__px;height:__KH__px;z-index:10}
+          #bg-clip{position:absolute;inset:0;border-radius:8px;overflow:hidden;box-shadow:0 34px 90px rgba(0,0,0,.72)}
+          #bg-img,#cutout-img,#cutout-shadow{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:50% 42%}
+          #dim-veil{position:absolute;inset:0;background:radial-gradient(ellipse 90% 80% at 48% 36%,rgba(16,13,10,.1),rgba(10,8,6,.64));opacity:0}
+          #border-svg{position:absolute;inset:-14px;width:__SW__px;height:__SH__px;overflow:visible;z-index:12}
+          #cutout-wrap{position:absolute;inset:0;z-index:15}
+          #cutout-shadow{filter:brightness(0) blur(18px);opacity:0}
           </style></head><body><div id="stage">
           <div id="copy"><div id="kicker">PARIS · c. 1920</div><h1 id="headline">Curie Unlocked<br/>Radioactivity</h1><div id="credit">Wikimedia Commons Archive</div></div>
-          <div id="card-wrap"><div id="bg-clip"><img id="bg-img" src="data:image/jpeg;base64,{bg_b64}"/><div id="dim-veil"></div></div>
-          <svg id="border-svg" viewBox="0 0 {card_w+28} {card_h+28}"><rect id="trim" x="14" y="14" width="{card_w}" height="{card_h}" rx="8" fill="none" stroke="#f0d295" stroke-width="3" stroke-dasharray="{perim}" stroke-dashoffset="{perim}"/></svg>
-          {cut_html}</div></div>
+          <div id="card-wrap"><div id="bg-clip"><img id="bg-img" src="data:image/jpeg;base64,__BG__"/><div id="dim-veil"></div></div>
+          <svg id="border-svg" viewBox="0 0 __SW__ __SH__"><rect id="trim" x="14" y="14" width="__KW__" height="__KH__" rx="8" fill="none" stroke="#f0d295" stroke-width="3" stroke-dasharray="__PERIM__" stroke-dashoffset="__PERIM__"/></svg>
+          __CUT__</div></div>
           <script>
-          const PERIM={perim},DUR={DUR},HAS={"true" if cutout_ok else "false"};
+          const PERIM=__PERIM__,DUR=__DUR__,HAS=__HAS__;
           const st=document.getElementById("stage"),bg=document.getElementById("bg-img"),dv=document.getElementById("dim-veil"),ci=document.getElementById("cutout-img"),cs=document.getElementById("cutout-shadow"),tr=document.getElementById("trim");
           const cl=(v,a,b)=>Math.max(a,Math.min(b,v)),eio=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
-          window.__setTime=t=>{{
+          window.__setTime=function(t){
             const tt=cl(t,0,DUR),fp=tt/DUR,lp=eio(cl((tt-.55)/2.5,0,1)),tp=eio(cl((tt-.5)/2.35,0,1));
-            st.style.transform=`translate3d(${{-8*fp}}px,${{-4*fp}}px,0) scale(${{1+.034*fp}})`;
-            bg.style.filter=`blur(${{HAS?10.5*lp:0}}px) brightness(${{HAS?1-.6*lp:1}})`;
-            bg.style.transform=`translate3d(${{-10*fp}}px,${{9*fp}}px,0) scale(${{1+.042*fp}})`;
+            st.style.transform="translate3d("+(-8*fp)+"px,"+(-4*fp)+"px,0) scale("+(1+.034*fp)+")";
+            bg.style.filter="blur("+(HAS?10.5*lp:0)+"px) brightness("+(HAS?1-.6*lp:1)+")";
+            bg.style.transform="translate3d("+(-10*fp)+"px,"+(9*fp)+"px,0) scale("+(1+.042*fp)+")";
             dv.style.opacity=(HAS?.8*lp:0).toFixed(3);
-            if(HAS&&ci){{const cy=-24*lp-18*fp,sc=1+.072*lp+.048*fp;ci.style.transform=`translate3d(${{11*fp}}px,${{cy}}px,0) scale(${{sc}})`;cs.style.opacity=(.58*lp).toFixed(3);cs.style.transform=`translate3d(${{12*lp+4*fp}}px,${{cy+18*lp+6*fp}}px,0) scale(${{sc*1.02}})`;}}
+            if(HAS&&ci){
+              const cy=-24*lp-18*fp,sc=1+.072*lp+.048*fp;
+              ci.style.transform="translate3d("+(11*fp)+"px,"+cy+"px,0) scale("+sc+")";
+              cs.style.opacity=(.58*lp).toFixed(3);
+              cs.style.transform="translate3d("+(12*lp+4*fp)+"px,"+(cy+18*lp+6*fp)+"px,0) scale("+(sc*1.02)+")";
+            }
             tr.setAttribute("stroke-dashoffset",(PERIM*(1-tp)).toFixed(2));
-          }};window.__setTime(0);
+          };window.__setTime(0);
           </script></body></html>"""
+          for k, v in {
+              "__W__": str(W), "__H__": str(H), "__CW__": str(max(460, card_l - 220)),
+              "__CL__": str(card_l), "__CT__": str(card_t), "__KW__": str(card_w), "__KH__": str(card_h),
+              "__SW__": str(card_w + 28), "__SH__": str(card_h + 28), "__PERIM__": str(perim),
+              "__DUR__": str(DUR), "__HAS__": "true" if cutout_ok else "false",
+              "__BG__": bg_b64, "__CUT__": cut_html,
+          }.items():
+              html = html.replace(k, v)
           hp = work / "curie.html"
           hp.write_text(html, encoding="utf-8")
           out_mp4 = work / "curie_cutout_test_8s.mp4"
