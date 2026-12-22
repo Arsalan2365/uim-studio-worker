@@ -1,0 +1,161 @@
+name: Test Cutout on GHCR :test Runner
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/test_cutout.yml"
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  test_cutout_8s:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:test
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --shm-size=2g
+    timeout-minutes: 10
+    steps:
+      - name: Verify pre-baked model & runtime imports
+        run: |
+          python3 - << 'PY'
+          import os, pathlib
+          mp = pathlib.Path(os.environ.get("UIM_REMBG_MODEL_PATH", "/opt/uim_models/rembg/models/u2netp/u2netp.onnx"))
+          assert mp.exists() and mp.stat().st_size > 1_000_000, f"[CUTOUT FALLBACK] missing model at {mp}"
+          print(f"[CACHE HIT OK] pre-baked model: {mp} ({mp.stat().st_size} bytes)", flush=True)
+          import rembg, onnxruntime, skimage, cv2, faster_whisper, playwright, PIL, numpy, scipy
+          print(f"[IMPORTS OK] rembg={rembg.__version__} ort={onnxruntime.__version__} skimage={skimage.__version__} cv2={cv2.__version__} fw={faster_whisper.__version__} pillow={PIL.__version__} numpy={numpy.__version__}", flush=True)
+          PY
+
+      - name: Render 8s 1080p elevated cutout (Marie Curie) on :test image
+        run: |
+          python3 - << 'PY'
+          import base64, io, pathlib, subprocess, time, urllib.request
+          import cv2, numpy as np
+          from PIL import Image
+          from playwright.sync_api import sync_playwright
+
+          work = pathlib.Path("/tmp/cutout_smoke")
+          work.mkdir(parents=True, exist_ok=True)
+          photo = work / "curie.jpg"
+          url = "https://upload.wikimedia.org/wikipedia/commons/c/c8/Marie_Curie_c._1920s.jpg"
+          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; UIM-Test/1.0)"})
+          photo.write_bytes(urllib.request.urlopen(req, timeout=30).read())
+          img = Image.open(photo).convert("RGB")
+          rgb = np.array(img)
+          print(f"[PHOTO OK] {photo.name} {img.size}", flush=True)
+
+          cutout_ok = False
+          cutout_b64 = ""
+          try:
+              from rembg import new_session, remove
+              t_m = time.time()
+              sess = new_session("u2netp")
+              cut = remove(img, session=sess, post_process_mask=True)
+              alpha = np.array(cut.convert("RGBA"))[:, :, 3]
+              trans = (alpha < 128).astype(np.uint8)
+              n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(trans, connectivity=8)
+              h, w = alpha.shape
+              border = set(np.unique(labels[0,:])) | set(np.unique(labels[h-1,:])) | set(np.unique(labels[:,0])) | set(np.unique(labels[:,w-1]))
+              for lbl in range(1, n_lbl):
+                  if lbl not in border and stats[lbl, cv2.CC_STAT_AREA] < int(h * w * 0.03):
+                      alpha[labels == lbl] = 255
+              pct = float((alpha > 200).mean() * 100.0)
+              if 3.0 <= pct <= 97.0:
+                  buf = io.BytesIO()
+                  Image.fromarray(np.dstack([rgb, alpha]), "RGBA").save(buf, format="PNG")
+                  cutout_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                  cutout_ok = True
+                  print(f"[CUTOUT OK] rembg u2netp opaque={pct:.1f}% in {time.time()-t_m:.2f}s (cached)", flush=True)
+              else:
+                  print(f"[CUTOUT FALLBACK] degenerate mask opaque={pct:.1f}%", flush=True)
+          except Exception as e:
+              print(f"[CUTOUT FALLBACK] {type(e).__name__}: {e}", flush=True)
+
+          buf_bg = io.BytesIO()
+          img.save(buf_bg, format="JPEG", quality=92)
+          bg_b64 = base64.b64encode(buf_bg.getvalue()).decode("ascii")
+
+          W, H, FPS, DUR = 1920, 1080, 24, 8.0
+          iw, ih = img.size
+          ar = iw / max(1.0, float(ih))
+          card_h = int(H * 0.805)
+          card_w = min(int(W * 0.44), int(round(card_h * ar)))
+          card_h = int(round(card_w / ar))
+          card_l = W - card_w - int(W * 0.088)
+          card_t = int(round((H - card_h) / 2.0))
+          perim = 2 * (card_w + card_h)
+
+          cut_html = f'<div id="cutout-wrap"><img id="cutout-shadow" src="data:image/png;base64,{cutout_b64}"/><img id="cutout-img" src="data:image/png;base64,{cutout_b64}"/></div>' if cutout_ok else ""
+          html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+          *{{box-sizing:border-box;margin:0;padding:0}}
+          html,body{{width:{W}px;height:{H}px;overflow:hidden;background:#100e0c;font-family:Georgia,serif}}
+          #stage{{position:relative;width:{W}px;height:{H}px;overflow:hidden;transform-origin:58% 50%;background:radial-gradient(ellipse 960px 760px at 74% 50%,rgba(168,126,68,.16),transparent 68%),linear-gradient(135deg,#171411,#100e0c 52%,#0c0a09)}}
+          #copy{{position:absolute;left:118px;top:50%;transform:translateY(-50%);width:{max(460,card_l-220)}px;z-index:5}}
+          #kicker{{font-family:Arial,sans-serif;font-size:19px;font-weight:700;letter-spacing:.22em;color:#d9b26f;margin-bottom:24px}}
+          #headline{{font-size:90px;line-height:1.05;font-weight:700;color:#f4ece0}}
+          #credit{{font-family:Arial,sans-serif;font-size:18px;color:rgba(235,224,206,.62);margin-top:24px}}
+          #card-wrap{{position:absolute;left:{card_l}px;top:{card_t}px;width:{card_w}px;height:{card_h}px;z-index:10}}
+          #bg-clip{{position:absolute;inset:0;border-radius:8px;overflow:hidden;box-shadow:0 34px 90px rgba(0,0,0,.72)}}
+          #bg-img,#cutout-img,#cutout-shadow{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:50% 42%}}
+          #dim-veil{{position:absolute;inset:0;background:radial-gradient(ellipse 90% 80% at 48% 36%,rgba(16,13,10,.1),rgba(10,8,6,.64));opacity:0}}
+          #border-svg{{position:absolute;inset:-14px;width:{card_w+28}px;height:{card_h+28}px;overflow:visible;z-index:12}}
+          #cutout-wrap{{position:absolute;inset:0;z-index:15}}
+          #cutout-shadow{{filter:brightness(0) blur(18px);opacity:0}}
+          </style></head><body><div id="stage">
+          <div id="copy"><div id="kicker">PARIS · c. 1920</div><h1 id="headline">Curie Unlocked<br/>Radioactivity</h1><div id="credit">Wikimedia Commons Archive</div></div>
+          <div id="card-wrap"><div id="bg-clip"><img id="bg-img" src="data:image/jpeg;base64,{bg_b64}"/><div id="dim-veil"></div></div>
+          <svg id="border-svg" viewBox="0 0 {card_w+28} {card_h+28}"><rect id="trim" x="14" y="14" width="{card_w}" height="{card_h}" rx="8" fill="none" stroke="#f0d295" stroke-width="3" stroke-dasharray="{perim}" stroke-dashoffset="{perim}"/></svg>
+          {cut_html}</div></div>
+          <script>
+          const PERIM={perim},DUR={DUR},HAS={"true" if cutout_ok else "false"};
+          const st=document.getElementById("stage"),bg=document.getElementById("bg-img"),dv=document.getElementById("dim-veil"),ci=document.getElementById("cutout-img"),cs=document.getElementById("cutout-shadow"),tr=document.getElementById("trim");
+          const cl=(v,a,b)=>Math.max(a,Math.min(b,v)),eio=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+          window.__setTime=t=>{{
+            const tt=cl(t,0,DUR),fp=tt/DUR,lp=eio(cl((tt-.55)/2.5,0,1)),tp=eio(cl((tt-.5)/2.35,0,1));
+            st.style.transform=`translate3d(${{-8*fp}}px,${{-4*fp}}px,0) scale(${{1+.034*fp}})`;
+            bg.style.filter=`blur(${{HAS?10.5*lp:0}}px) brightness(${{HAS?1-.6*lp:1}})`;
+            bg.style.transform=`translate3d(${{-10*fp}}px,${{9*fp}}px,0) scale(${{1+.042*fp}})`;
+            dv.style.opacity=(HAS?.8*lp:0).toFixed(3);
+            if(HAS&&ci){{const cy=-24*lp-18*fp,sc=1+.072*lp+.048*fp;ci.style.transform=`translate3d(${{11*fp}}px,${{cy}}px,0) scale(${{sc}})`;cs.style.opacity=(.58*lp).toFixed(3);cs.style.transform=`translate3d(${{12*lp+4*fp}}px,${{cy+18*lp+6*fp}}px,0) scale(${{sc*1.02}})`;}}
+            tr.setAttribute("stroke-dashoffset",(PERIM*(1-tp)).toFixed(2));
+          }};window.__setTime(0);
+          </script></body></html>"""
+          hp = work / "curie.html"
+          hp.write_text(html, encoding="utf-8")
+          out_mp4 = work / "curie_cutout_test_8s.mp4"
+
+          proc = subprocess.Popen(
+              ["ffmpeg","-y","-f","image2pipe","-vcodec","mjpeg","-framerate",str(FPS),"-i","-","-c:v","libx264","-preset","medium","-crf","18","-pix_fmt","yuv420p","-movflags","+faststart","-s",f"{W}x{H}",str(out_mp4)],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+          )
+          t0 = time.time()
+          with sync_playwright() as p:
+              br = p.chromium.launch(headless=True, args=["--no-sandbox","--disable-dev-shm-usage"])
+              ctx = br.new_context(viewport={"width":W,"height":H}, device_scale_factor=1)
+              pg = ctx.new_page()
+              pg.goto(hp.resolve().as_uri(), wait_until="load")
+              pg.wait_for_function("() => typeof window.__setTime === 'function'", timeout=10000)
+              cdp = ctx.new_cdp_session(pg)
+              for i in range(int(FPS * DUR)):
+                  pg.evaluate(f"window.__setTime({i/FPS:.6f})")
+                  proc.stdin.write(base64.b64decode(cdp.send("Page.captureScreenshot",{"format":"jpeg","quality":92})["data"]))
+              br.close()
+          proc.stdin.close()
+          rc = proc.wait()
+          assert rc == 0 and out_mp4.exists(), f"ffmpeg failed rc={rc}"
+          print(f"[RENDER OK] {out_mp4.name} ({out_mp4.stat().st_size:,} B) in {time.time()-t0:.1f}s", flush=True)
+          PY
+          ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,duration,nb_frames -of default=noprint_wrappers=1 /tmp/cutout_smoke/curie_cutout_test_8s.mp4
+
+      - name: Upload 8s MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: curie-cutout-test-8s
+          path: /tmp/cutout_smoke/curie_cutout_test_8s.mp4
+          retention-days: 7
