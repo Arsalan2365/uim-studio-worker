@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: uim-stage2-render
@@ -17,31 +18,16 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 8
     outputs:
       matrix: ${{ steps.build_plan.outputs.matrix }}
       total_chunks: ${{ steps.build_plan.outputs.total_chunks }}
     steps:
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.cache/ms-playwright
-            ~/.cache/huggingface
-          key: uim-s2-deps-v3-${{ runner.os }}
-          restore-keys: |
-            uim-s2-deps-v3-
-
-      - name: Install Python deps
-        run: |
-          pip install -q onnxruntime google-api-python-client google-auth pillow numpy scipy
-
       - name: Plan parallel chunks
         id: build_plan
         env:
@@ -254,6 +240,11 @@ jobs:
   render_chunk:
     needs: plan
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 35
     strategy:
       max-parallel: 20
@@ -261,33 +252,6 @@ jobs:
       matrix:
         chunk: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.cache/huggingface
-            ~/.cache/ms-playwright
-          key: uim-s2-deps-v3-${{ runner.os }}
-          restore-keys: |
-            uim-s2-deps-v3-
-
-      - name: Install system deps
-        run: |
-          sleep $(( (RANDOM % 8) + 1 ))
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libgl1 libegl1 libopengl0 libglib2.0-0 libfontconfig1 libx11-6 libxext6 libxrender1 libsm6
-
-      - name: Install Python deps
-        run: |
-          pip install -q playwright onnxruntime google-api-python-client google-auth scipy pillow numpy
-          python3 -m playwright install chromium
-
       - name: Render chunk
         env:
           JOB_JSON: ${{ inputs.job_json }}
@@ -540,31 +504,13 @@ jobs:
     needs: [plan, render_chunk]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 45
     steps:
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-          key: uim-s2-deps-v1-${{ runner.os }}
-          restore-keys: |
-            uim-s2-deps-v1-
-
-      - name: Install system deps
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
-
-      - name: Install Python deps
-        run: |
-          pip install -q google-api-python-client google-auth pillow numpy scipy
-
       - name: Stitch chunks and finalize
         env:
           JOB_JSON: ${{ inputs.job_json }}
