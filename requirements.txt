@@ -6,9 +6,9 @@ google-api-python-client
 google-auth
 
 # Core image, math & video array utilities
-pillow==11.1.0
-numpy>=2.3.0,<2.5
-scipy==1.15.2
+pillow>=13.0.0,<14.0.0
+numpy>=2.3.0,<3.0.0
+scipy>=1.16.3,<2.0.0
 opencv-python-headless==4.11.0.86
 
 # Real subject cutout (rembg + CPU ONNX Runtime)
@@ -22,7 +22,7 @@ imageio==2.37.0
 tifffile==2026.3.3
 networkx==3.6.1
 packaging>=24.0
-jsonschema>=4.23.0
+jsonschema>=4.25.1,<5.0.0
 
 # Word-level alignment fallback (imported in brain_agent.py:2016)
 faster-whisper==1.2.1
