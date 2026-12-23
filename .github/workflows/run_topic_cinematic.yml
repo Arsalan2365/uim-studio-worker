@@ -56,6 +56,7 @@ jobs:
           wanted = {
               "cutout_benchmark_15s.py",
               "topic_cinematic_pipeline.py",
+              "brain_agent.py",
               "creative_engine.py",
               "uim_dna_mixer.py",
               "zero_template_director.py",
