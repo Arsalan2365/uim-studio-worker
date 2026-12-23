@@ -803,9 +803,6 @@ jobs:
               "shorts_count": len(sliced_shorts),
               "message": f"20-Server Render 100% Complete! ({len(sliced_shorts)} Shorts ready in Tab 4 & 5)" if sliced_shorts else "20-Server Render 100% Complete! Ready to download in Tab 4.",
           })
-          try:
-              kr.send_telegram(f"✅ '{topic}' Ready!\nDirect Download: {direct_dl}")
-          except Exception:
-              pass
+          # Telegram notifications disabled per user preference (no TELEGRAM_* secrets required).
           print("stitch: done", flush=True)
           PYEOF
