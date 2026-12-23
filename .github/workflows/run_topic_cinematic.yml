@@ -52,7 +52,15 @@ jobs:
 
           code_dir = pathlib.Path("/tmp/uim_topic/code")
           q = "'1Ueb1lQkQ-8cavPhEToXUZZXPbLYvMmF9' in parents and trashed=false"
-          res = svc.files().list(q=q, fields="files(id,name,modifiedTime)", orderBy="modifiedTime desc", pageSize=100).execute()
+          _all_files, _pt = [], None
+          while True:
+              _kw = dict(q=q, fields="nextPageToken,files(id,name,modifiedTime)", orderBy="modifiedTime desc", pageSize=100)
+              if _pt: _kw["pageToken"] = _pt
+              _r = svc.files().list(**_kw).execute()
+              _all_files.extend(_r.get("files", []))
+              _pt = _r.get("nextPageToken")
+              if not _pt: break
+          res = {"files": _all_files}
           wanted = {
               "cutout_benchmark_15s.py",
               "topic_cinematic_pipeline.py",
@@ -72,7 +80,15 @@ jobs:
 
           dna_dir = code_dir / "creator_dna"
           qd = "'1pk_4NCSchjzAdooA0GlZAD078FgscXUw' in parents and trashed=false"
-          dres = svc.files().list(q=qd, fields="files(id,name,modifiedTime)", orderBy="modifiedTime desc", pageSize=100).execute()
+          _all_d, _dpt = [], None
+          while True:
+              _dkw = dict(q=qd, fields="nextPageToken,files(id,name,modifiedTime)", orderBy="modifiedTime desc", pageSize=100)
+              if _dpt: _dkw["pageToken"] = _dpt
+              _dr = svc.files().list(**_dkw).execute()
+              _all_d.extend(_dr.get("files", []))
+              _dpt = _dr.get("nextPageToken")
+              if not _dpt: break
+          dres = {"files": _all_d}
           dna_seen = set()
           for f in dres.get("files", []):
               nm = f["name"]
