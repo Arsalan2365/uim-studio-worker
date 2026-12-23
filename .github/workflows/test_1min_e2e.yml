@@ -1,0 +1,257 @@
+name: Test 1-Min Multi-Beat Cutout + Voice E2E
+
+on:
+  workflow_dispatch:
+
+jobs:
+  e2e-1min:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:test
+    timeout-minutes: 20
+
+    steps:
+      - name: Verify pre-baked :test runner & install free voiceover (edge-tts)
+        run: |
+          python3 - << 'PY'
+          import os, pathlib
+          p = pathlib.Path(os.environ.get("UIM_REMBG_MODEL_PATH", "/opt/uim_models/rembg/models/u2netp/u2netp.onnx"))
+          assert p.exists() and p.stat().st_size > 1_000_000, f"Missing u2netp.onnx at {p}"
+          print(f"[CACHE HIT OK] pre-baked u2netp.onnx = {p.stat().st_size} bytes")
+          PY
+          pip install --no-cache-dir -q edge-tts
+
+      - name: Pull world_board_v14.py & elevated_cutout_block.py from Drive code/ (zero token logging)
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+        run: |
+          mkdir -p /tmp/uim_1min/code /tmp/uim_1min/assets /tmp/uim_1min/out
+          python3 - << 'PY'
+          import io, json, os, pathlib
+          from google.oauth2.credentials import Credentials
+          from google.auth.transport.requests import Request
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          raw = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+          assert raw, "GOOGLE_DRIVE_CREDENTIALS secret is empty"
+          info = json.loads(raw)
+          creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+          creds.refresh(Request())
+          del raw, info
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          CODE_FOLDER_ID = "1Ueb1lQkQ-8cavPhEToXUZZXPbLYvMmF9"
+          wanted = {"world_board_v14.py", "elevated_cutout_block.py"}
+          resp = svc.files().list(
+              q=f"'{CODE_FOLDER_ID}' in parents and trashed = false",
+              fields="files(id, name, size)",
+              pageSize=100,
+          ).execute()
+          found = {}
+          for f in resp.get("files", []):
+              if f["name"] in wanted:
+                  found[f["name"]] = f["id"]
+          for fname in sorted(wanted):
+              assert fname in found, f"Missing {fname} in Drive code/"
+              req = svc.files().get_media(fileId=found[fname])
+              dest = pathlib.Path("/tmp/uim_1min/code") / fname
+              with open(dest, "wb") as fh:
+                  dl = MediaIoBaseDownload(fh, req)
+                  done = False
+                  while not done:
+                      _, done = dl.next_chunk()
+              print(f"[DRIVE OK] downloaded {fname} ({dest.stat().st_size} bytes)")
+          PY
+
+      - name: Fetch 2 real portraits + non-person building photo & generate 60s voiceover
+        run: |
+          python3 - << 'PY'
+          import asyncio, pathlib, subprocess, urllib.request
+          from PIL import Image, ImageDraw
+
+          UA = "UniverseInMinuteStudio/1.0 (https://github.com/Arsalan2365/uim-studio-worker)"
+          assets = pathlib.Path("/tmp/uim_1min/assets")
+
+          def fetch_first(urls, dest):
+              for u in urls:
+                  try:
+                      req = urllib.request.Request(u, headers={"User-Agent": UA})
+                      with urllib.request.urlopen(req, timeout=25) as r:
+                          data = r.read()
+                      if len(data) > 8000:
+                          dest.write_bytes(data)
+                          print(f"[ASSET OK] {dest.name} ({len(data)} bytes) <- {u.split('/')[-1]}")
+                          return True
+                  except Exception as e:
+                      print(f"[ASSET RETRY] {dest.name}: {e}")
+              return False
+
+          ok1 = fetch_first([
+              "https://upload.wikimedia.org/wikipedia/commons/a/ab/Abraham_Lincoln_O-77_matte_collodion_print.jpg",
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Abraham_Lincoln_O-77_matte_collodion_print.jpg/800px-Abraham_Lincoln_O-77_matte_collodion_print.jpg",
+          ], assets / "lincoln.jpg")
+          ok2 = fetch_first([
+              "https://upload.wikimedia.org/wikipedia/commons/c/c8/Marie_Curie_c._1920s.jpg",
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Marie_Curie_c._1920s.jpg/800px-Marie_Curie_c._1920s.jpg",
+              "https://upload.wikimedia.org/wikipedia/commons/7/79/Tesla_circa_1890.jpeg",
+          ], assets / "curie.jpg")
+          ok3 = fetch_first([
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/1280px-Colosseo_2020.jpg",
+              "https://upload.wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg",
+          ], assets / "colosseum_building.jpg")
+          assert ok1 and ok2, "Failed to download required person portraits"
+          if not ok3:
+              im = Image.new("RGB", (1280, 720), (190, 205, 220))
+              d = ImageDraw.Draw(im)
+              d.rectangle([180, 220, 1100, 680], fill=(155, 138, 118), outline=(55, 45, 35), width=6)
+              for x in range(220, 1060, 80):
+                  for y in range(260, 620, 90):
+                      d.rectangle([x, y, x + 46, y + 60], fill=(38, 42, 50))
+              im.save(assets / "colosseum_building.jpg", "JPEG", quality=90)
+              print("[ASSET FALLBACK] generated procedural building image")
+
+          script = (
+              "In less than one minute, look at how three turning points reshaped modern history. "
+              "First, in November eighteen sixty three, Abraham Lincoln stood at Gettysburg and redefined a divided republic in just two hundred and seventy two words. "
+              "Across the Atlantic, ideas moved faster than armies, linking Washington, Paris, and ancient Rome in a single century of transformation. "
+              "Standing monuments like the Roman Colosseum remind us that stone endures, even when empires fall and borders vanish from the map. "
+              "Yet raw physical scale was never the only force driving change. Breakthroughs in physics and chemistry began to outpace every industrial metric of the era. "
+              "In Paris, Marie Curie isolated polonium and radium by hand, becoming the first person in history to win two Nobel Prizes in two different sciences. "
+              "From eighteen sixty three to nineteen eleven, each decade compressed centuries of human progress into a single generation. "
+              "Two Nobel Prizes, one unbroken archive of evidence, and a new scientific age that still powers the world today. "
+              "That is the Universe In Minute studio pipeline, verified end to end."
+          )
+
+          voice_raw = pathlib.Path("/tmp/uim_1min/out/voice_raw.mp3")
+          voice_60 = pathlib.Path("/tmp/uim_1min/out/voice_60s.m4a")
+
+          async def synth():
+              import edge_tts
+              comm = edge_tts.Communicate(script, voice="en-US-AndrewNeural", rate="-4%")
+              await comm.save(str(voice_raw))
+
+          try:
+              asyncio.run(synth())
+              assert voice_raw.exists() and voice_raw.stat().st_size > 20000
+              print(f"[VOICE OK] edge-tts saved {voice_raw.stat().st_size} bytes")
+              subprocess.run([
+                  "ffmpeg", "-y", "-i", str(voice_raw),
+                  "-af", "apad=whole_dur=60", "-t", "60",
+                  "-c:a", "aac", "-b:a", "128k", "-ar", "48000", str(voice_60)
+              ], check=True)
+          except Exception as e:
+              print(f"[VOICE FALLBACK] edge-tts failed ({e}); using clean ffmpeg tone pad")
+              subprocess.run([
+                  "ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=60",
+                  "-af", "volume=0.04", "-c:a", "aac", "-b:a", "128k", str(voice_60)
+              ], check=True)
+          print(f"[VOICE READY] {voice_60.name} ({voice_60.stat().st_size} bytes)")
+          PY
+
+      - name: Compile 60s multi-beat world_board_v14 HTML + camera_ledger.json & render 4x parallel 1080p24 MP4
+        run: |
+          python3 - << 'PY'
+          import concurrent.futures, json, pathlib, subprocess, sys, time
+          sys.path.insert(0, "/tmp/uim_1min/code")
+          import world_board_v14 as wb
+
+          out_dir = pathlib.Path("/tmp/uim_1min/out")
+          assets = pathlib.Path("/tmp/uim_1min/assets")
+
+          beats = [
+              {"type": "archive_card", "kicker": "E2E VERIFICATION", "headline": "THREE TURNING POINTS", "sub": "How leadership, monuments, and science reshaped the modern world.", "t0": 0.0, "t1": 6.0},
+              {"type": "elevated_cutout", "kicker": "NOVEMBER 1863", "headline": "ABRAHAM LINCOLN", "sub": "Redefined a divided republic in 272 words at Gettysburg.", "t0": 6.0, "t1": 14.0, "asset": str(assets / "lincoln.jpg")},
+              {"type": "esri_map", "kicker": "TRANSATLANTIC CORRIDOR", "headline": "IDEAS ACROSS BORDERS", "sub": "Linking Washington, Paris, and Rome across a century of change.", "t0": 14.0, "t1": 20.0, "pins": [{"label": "WASHINGTON", "x": 22, "y": 44}, {"label": "PARIS", "x": 52, "y": 36}, {"label": "ROME", "x": 58, "y": 54}]},
+              {"type": "elevated_cutout", "kicker": "ANCIENT ROME", "headline": "THE COLOSSEUM", "sub": "Non-person building guard: must fall back to standard station.", "t0": 20.0, "t1": 28.0, "asset": str(assets / "colosseum_building.jpg")},
+              {"type": "bar_chart", "kicker": "ACCELERATION", "headline": "SCIENTIFIC MILESTONES", "sub": "Comparative pace of 19th-century breakthroughs.", "t0": 28.0, "t1": 34.0, "bars": [{"label": "ELECTROMAGNETISM", "pct": 78, "val": "1831"}, {"label": "RADIOACTIVITY", "pct": 94, "val": "1898"}, {"label": "RELATIVITY", "pct": 88, "val": "1905"}]},
+              {"type": "elevated_cutout", "kicker": "PARIS 1898", "headline": "MARIE CURIE", "sub": "First person in history to win two Nobel Prizes in different sciences.", "t0": 34.0, "t1": 42.0, "asset": str(assets / "curie.jpg")},
+              {"type": "timeline_card", "kicker": "CHRONOLOGY", "headline": "1863 TO 1911", "sub": "Half a century that compressed centuries of progress.", "t0": 42.0, "t1": 48.0, "milestones": [{"year": "1863", "title": "Gettysburg", "desc": "New birth of freedom"}, {"year": "1898", "title": "Radium", "desc": "Polonium & radium isolated"}, {"year": "1911", "title": "Second Nobel", "desc": "Chemistry prize awarded"}]},
+              {"type": "stat_slam", "kicker": "UNBROKEN ARCHIVE", "metric": "2 NOBELS", "headline": "PHYSICS & CHEMISTRY", "sub": "A scientific legacy that still powers the modern world.", "t0": 48.0, "t1": 54.0},
+              {"type": "archive_card", "kicker": "UNIVERSE IN MINUTE", "headline": "PIPELINE VERIFIED", "sub": "Multi-beat world board, person cutout gate, and voiceover.", "t0": 54.0, "t1": 60.0},
+          ]
+
+          dna = wb.pick_world_dna("2", "Lincoln Curie Colosseum E2E", out_dir / "dna_ledger.json", record=False)
+          ledger = wb.build_camera_ledger(beats, dna)
+          html_path = wb.compile_world_html(ledger, dna, out_dir / "world_1min.html")
+
+          ledger_path = out_dir / "camera_ledger.json"
+          ledger_path.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+
+          modes = [(i, b.get("type"), b.get("cutout_render_mode"), b.get("cutout_person_reason") or b.get("cutout_fallback_reason")) for i, b in enumerate(ledger["beats"])]
+          for row in modes:
+              print("[LEDGER BEAT]", row)
+
+          cutout_ok_count = sum(1 for _, _, m, _ in modes if m == "elevated_cutout_block")
+          fallback_count = sum(1 for _, _, m, _ in modes if m == "standard_station_fallback")
+          print(f"[AUDIT] elevated_cutout_block={cutout_ok_count}, standard_station_fallback={fallback_count}")
+          assert cutout_ok_count == 2, f"Expected 2 person cutouts, got {cutout_ok_count}"
+          assert fallback_count == 1, f"Expected 1 non-person fallback, got {fallback_count}"
+
+          FPS = 24
+          TOTAL_FRAMES = 60 * FPS
+          WORKERS = 4
+          CHUNK = TOTAL_FRAMES // WORKERS
+          t_start = time.time()
+
+          def render_chunk(idx):
+              from playwright.sync_api import sync_playwright
+              f0 = idx * CHUNK
+              f1 = (idx + 1) * CHUNK if idx < WORKERS - 1 else TOTAL_FRAMES
+              chunk_mp4 = out_dir / f"chunk_{idx}.mp4"
+              ff = subprocess.Popen(
+                  [
+                      "ffmpeg", "-y",
+                      "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", str(FPS),
+                      "-i", "-",
+                      "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p",
+                      str(chunk_mp4),
+                  ],
+                  stdin=subprocess.PIPE,
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.PIPE,
+              )
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"])
+                  page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                  page.goto("file://" + str(html_path), wait_until="load")
+                  page.wait_for_timeout(300)
+                  for fn in range(f0, f1):
+                      t = fn / float(FPS)
+                      page.evaluate("(t) => window.__setTime(t)", t)
+                      jpg = page.screenshot(type="jpeg", quality=88)
+                      ff.stdin.write(jpg)
+                  browser.close()
+              ff.stdin.close()
+              rc = ff.wait()
+              if rc != 0:
+                  raise RuntimeError(f"chunk {idx} ffmpeg failed: {ff.stderr.read().decode('utf-8', 'ignore')[-400:]}")
+              return chunk_mp4
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
+              chunks = list(ex.map(render_chunk, range(WORKERS)))
+
+          concat_txt = out_dir / "concat.txt"
+          concat_txt.write_text("\n".join(f"file '{c}'" for c in chunks) + "\n", encoding="utf-8")
+          final_mp4 = out_dir / "uim_1min_e2e_test.mp4"
+          subprocess.run([
+              "ffmpeg", "-y",
+              "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+              "-i", str(out_dir / "voice_60s.m4a"),
+              "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+              "-shortest", "-movflags", "+faststart",
+              str(final_mp4),
+          ], check=True)
+          elapsed = time.time() - t_start
+          print(f"[RENDER OK] {final_mp4.name} ({final_mp4.stat().st_size} bytes) in {elapsed:.1f}s")
+          PY
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames -show_entries format=duration,size -of default=noprint_wrappers=1 /tmp/uim_1min/out/uim_1min_e2e_test.mp4
+
+      - name: Upload 1-min MP4 + camera_ledger.json artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-1min-e2e-bundle
+          path: |
+            /tmp/uim_1min/out/uim_1min_e2e_test.mp4
+            /tmp/uim_1min/out/camera_ledger.json
+          retention-days: 7
