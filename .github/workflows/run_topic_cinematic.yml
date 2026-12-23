@@ -68,6 +68,7 @@ jobs:
               "creative_engine.py",
               "uim_dna_mixer.py",
               "zero_template_director.py",
+              "audit_logger.py",
           }
           seen = set()
           for f in res.get("files", []):
