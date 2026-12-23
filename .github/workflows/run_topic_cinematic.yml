@@ -1,0 +1,116 @@
+name: Run Topic-Driven 45s Cinematic Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Video topic (zero hardcode)"
+        required: true
+        default: "Apollo 11 moon landing"
+      target_sec:
+        description: "Target duration in seconds"
+        required: false
+        default: "45"
+
+jobs:
+  topic-cinematic-45s:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:test
+    steps:
+      - name: Pull pipeline modules from Drive code/
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+        run: |
+          mkdir -p /tmp/uim_topic/code /tmp/uim_topic/assets /tmp/uim_topic/out
+          python3 - << 'PYEOF'
+          import io, json, os, pathlib
+          from google.oauth2.credentials import Credentials
+          from google.auth.transport.requests import Request
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = Credentials.from_authorized_user_info(info)
+          if not creds.valid and creds.refresh_token:
+              creds.refresh(Request())
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          code_dir = pathlib.Path("/tmp/uim_topic/code")
+          q = "'1Ueb1lQkQ-8cavPhEToXUZZXPbLYvMmF9' in parents and trashed=false"
+          res = svc.files().list(q=q, fields="files(id,name,modifiedTime)", orderBy="modifiedTime desc", pageSize=50).execute()
+          wanted = {"cutout_benchmark_15s.py", "topic_cinematic_pipeline.py"}
+          seen = set()
+          for f in res.get("files", []):
+              nm = f["name"]
+              if nm in wanted and nm not in seen:
+                  seen.add(nm)
+                  req = svc.files().get_media(fileId=f["id"])
+                  buf = io.BytesIO()
+                  dl = MediaIoBaseDownload(buf, req)
+                  done = False
+                  while not done:
+                      _, done = dl.next_chunk()
+                  (code_dir / nm).write_bytes(buf.getvalue())
+                  print(f"[DRIVE OK] {nm} ({len(buf.getvalue())}B)", flush=True)
+          assert wanted.issubset(seen), f"Missing Drive files: {wanted - seen}"
+          PYEOF
+
+      - name: Ensure tesseract-ocr + rembg birefnet-portrait + pymatting
+        run: |
+          which tesseract || (apt-get update -qq && apt-get install -y -qq tesseract-ocr)
+          tesseract --version | head -n 1
+          python3 -c "import pymatting; from rembg.sessions import sessions_names; assert 'birefnet-portrait' in sessions_names; print('[REMBG OK]')" || pip install --no-cache-dir -q -U "rembg[cpu]" pymatting
+
+      - name: Run Topic-Driven 45s Cinematic Pipeline (Charon)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TOPIC_IN: ${{ inputs.topic || 'Apollo 11 moon landing' }}
+          TARGET_SEC: ${{ inputs.target_sec || '45' }}
+        run: |
+          python3 /tmp/uim_topic/code/topic_cinematic_pipeline.py --topic "$TOPIC_IN" --target-sec "$TARGET_SEC"
+          ffprobe -v error -show_entries stream=codec_name,codec_type,width,height,r_frame_rate,nb_frames -show_entries format=duration,size -of default=noprint_wrappers=1 /tmp/uim_topic/out/uim_topic_45s.mp4
+
+      - name: Upload outputs to Drive e2e_tests/
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          python3 - << 'PYEOF'
+          import json, os, pathlib
+          from google.oauth2.credentials import Credentials
+          from google.auth.transport.requests import Request
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload
+
+          info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"])
+          creds = Credentials.from_authorized_user_info(info)
+          if not creds.valid and creds.refresh_token:
+              creds.refresh(Request())
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+          parent = "1nWKs4B2l4R03m2xPfBGOanmlHAZK6S_8"
+          rn = os.environ["RUN_NUM"]
+          uploads = [
+              ("probe_topic_10frames.png", "image/png"),
+              ("cutout_comparison_sheet.png", "image/png"),
+              ("pipeline_manifest.json", "application/json"),
+              ("uim_topic_45s.mp4", "video/mp4"),
+          ]
+          for fname, mime in uploads:
+              fp = pathlib.Path("/tmp/uim_topic/out") / fname
+              if not fp.exists():
+                  continue
+              meta = {"name": f"topic_r{rn}_{fname}", "parents": [parent]}
+              media = MediaFileUpload(str(fp), mimetype=mime, resumable=True)
+              up = svc.files().create(body=meta, media_body=media, fields="id,webViewLink").execute()
+              print(f"[DRIVE UPLOAD OK] {meta['name']} ({fp.stat().st_size}B) -> {up.get('webViewLink')}", flush=True)
+          PYEOF
+
+      - name: Upload GitHub Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-topic-cinematic-bundle
+          path: |
+            /tmp/uim_topic/out/uim_topic_45s.mp4
+            /tmp/uim_topic/out/probe_topic_10frames.png
+            /tmp/uim_topic/out/cutout_comparison_sheet.png
+            /tmp/uim_topic/out/pipeline_manifest.json
