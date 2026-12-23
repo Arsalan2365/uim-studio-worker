@@ -11,15 +11,15 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Verify pre-baked :test runner & install free voiceover (edge-tts)
+      - name: Verify pre-baked :test runner (u2netp.onnx + faster-whisper + ffmpeg)
         run: |
           python3 - << 'PY'
           import os, pathlib
           p = pathlib.Path(os.environ.get("UIM_REMBG_MODEL_PATH", "/opt/uim_models/rembg/models/u2netp/u2netp.onnx"))
           assert p.exists() and p.stat().st_size > 1_000_000, f"Missing u2netp.onnx at {p}"
-          print(f"[CACHE HIT OK] pre-baked u2netp.onnx = {p.stat().st_size} bytes")
+          import faster_whisper, cv2, rembg
+          print(f"[CACHE HIT OK] pre-baked u2netp.onnx = {p.stat().st_size} bytes | fw={faster_whisper.__version__} cv2={cv2.__version__}")
           PY
-          pip install --no-cache-dir -q edge-tts
 
       - name: Pull world_board_v14.py & elevated_cutout_block.py from Drive code/ (zero token logging)
         env:
@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir -p /tmp/uim_1min/code /tmp/uim_1min/assets /tmp/uim_1min/out
           python3 - << 'PY'
-          import io, json, os, pathlib
+          import json, os, pathlib
           from google.oauth2.credentials import Credentials
           from google.auth.transport.requests import Request
           from googleapiclient.discovery import build
@@ -48,10 +48,7 @@ jobs:
               fields="files(id, name, size)",
               pageSize=100,
           ).execute()
-          found = {}
-          for f in resp.get("files", []):
-              if f["name"] in wanted:
-                  found[f["name"]] = f["id"]
+          found = {f["name"]: f["id"] for f in resp.get("files", []) if f["name"] in wanted}
           for fname in sorted(wanted):
               assert fname in found, f"Missing {fname} in Drive code/"
               req = svc.files().get_media(fileId=found[fname])
@@ -64,14 +61,16 @@ jobs:
               print(f"[DRIVE OK] downloaded {fname} ({dest.stat().st_size} bytes)")
           PY
 
-      - name: Fetch 2 real portraits + non-person building photo & generate 60s voiceover
+      - name: Fetch 2 real portraits + non-person building photo & synthesize Gemini TTS (Charon) + Whisper timestamps
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 - << 'PY'
-          import asyncio, pathlib, subprocess, urllib.request
-          from PIL import Image, ImageDraw
+          import base64, json, os, pathlib, re, subprocess, time, urllib.error, urllib.request, wave
 
           UA = "UniverseInMinuteStudio/1.0 (https://github.com/Arsalan2365/uim-studio-worker)"
           assets = pathlib.Path("/tmp/uim_1min/assets")
+          out_dir = pathlib.Path("/tmp/uim_1min/out")
 
           def fetch_first(urls, dest):
               for u in urls:
@@ -100,96 +99,240 @@ jobs:
               "https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/1280px-Colosseo_2020.jpg",
               "https://upload.wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg",
           ], assets / "colosseum_building.jpg")
-          assert ok1 and ok2, "Failed to download required person portraits"
-          if not ok3:
-              im = Image.new("RGB", (1280, 720), (190, 205, 220))
-              d = ImageDraw.Draw(im)
-              d.rectangle([180, 220, 1100, 680], fill=(155, 138, 118), outline=(55, 45, 35), width=6)
-              for x in range(220, 1060, 80):
-                  for y in range(260, 620, 90):
-                      d.rectangle([x, y, x + 46, y + 60], fill=(38, 42, 50))
-              im.save(assets / "colosseum_building.jpg", "JPEG", quality=90)
-              print("[ASSET FALLBACK] generated procedural building image")
+          assert ok1 and ok2 and ok3, f"Required Wikimedia assets missing: ok1={ok1} ok2={ok2} ok3={ok3}"
 
-          script = (
-              "In less than one minute, look at how three turning points reshaped modern history. "
-              "First, in November eighteen sixty three, Abraham Lincoln stood at Gettysburg and redefined a divided republic in just two hundred and seventy two words. "
-              "Across the Atlantic, ideas moved faster than armies, linking Washington, Paris, and ancient Rome in a single century of transformation. "
-              "Standing monuments like the Roman Colosseum remind us that stone endures, even when empires fall and borders vanish from the map. "
-              "Yet raw physical scale was never the only force driving change. Breakthroughs in physics and chemistry began to outpace every industrial metric of the era. "
-              "In Paris, Marie Curie isolated polonium and radium by hand, becoming the first person in history to win two Nobel Prizes in two different sciences. "
-              "From eighteen sixty three to nineteen eleven, each decade compressed centuries of human progress into a single generation. "
-              "Two Nobel Prizes, one unbroken archive of evidence, and a new scientific age that still powers the world today. "
-              "That is the Universe In Minute studio pipeline, verified end to end."
-          )
+          beat_lines = [
+              "In less than one minute, look at how three turning points reshaped modern history.",
+              "First, in November eighteen sixty three, Abraham Lincoln stood at Gettysburg and redefined a divided republic in just two hundred and seventy two words.",
+              "Across the Atlantic, ideas moved faster than armies, linking Washington, Paris, and ancient Rome in a single century of transformation.",
+              "Standing monuments like the Roman Colosseum remind us that stone endures, even when empires fall and borders vanish from the map.",
+              "Yet physical scale was never the only force driving change. Breakthroughs in physics and chemistry began to outpace every industrial metric of the era.",
+              "In Paris, Marie Curie isolated polonium and radium by hand, becoming the first person in history to win two Nobel Prizes in two different sciences.",
+              "From eighteen sixty three to nineteen eleven, each decade compressed centuries of human progress into a single generation.",
+              "Two Nobel Prizes, one unbroken archive of evidence, and a new scientific age that still powers the world today.",
+              "That is the Universe In Minute studio pipeline, verified end to end.",
+          ]
+          full_script = " ".join(beat_lines)
 
-          voice_raw = pathlib.Path("/tmp/uim_1min/out/voice_raw.mp3")
-          voice_60 = pathlib.Path("/tmp/uim_1min/out/voice_60s.m4a")
+          api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+          assert api_key, "GEMINI_API_KEY secret is empty (no fallback allowed)"
+          voice_name = "Charon"
+          style_desc = "Calm, crisp, authoritative documentary narration with natural breathing and measured pacing."
+          tts_models = [
+              "gemini-3.8-flash-tts",
+              "gemini-3.8-flash-lite-tts",
+              "gemini-3.1-flash-tts",
+              "gemini-2.5-flash-tts",
+              "gemini-2.5-flash-preview-tts",
+          ]
 
-          async def synth():
-              import edge_tts
-              comm = edge_tts.Communicate(script, voice="en-US-AndrewNeural", rate="-4%")
-              await comm.save(str(voice_raw))
+          def write_pcm_or_wav(raw_bytes: bytes, mime: str, out_wav: pathlib.Path):
+              if raw_bytes[:4] == b"RIFF":
+                  out_wav.write_bytes(raw_bytes)
+                  return
+              m = re.search(r"rate=(\d+)", mime or "")
+              rate = int(m.group(1)) if m else 24000
+              with wave.open(str(out_wav), "wb") as wf:
+                  wf.setnchannels(1)
+                  wf.setsampwidth(2)
+                  wf.setframerate(rate)
+                  wf.writeframes(raw_bytes)
 
-          try:
-              asyncio.run(synth())
-              assert voice_raw.exists() and voice_raw.stat().st_size > 20000
-              print(f"[VOICE OK] edge-tts saved {voice_raw.stat().st_size} bytes")
-              subprocess.run([
-                  "ffmpeg", "-y", "-i", str(voice_raw),
-                  "-af", "apad=whole_dur=60", "-t", "60",
-                  "-c:a", "aac", "-b:a", "128k", "-ar", "48000", str(voice_60)
-              ], check=True)
-          except Exception as e:
-              print(f"[VOICE FALLBACK] edge-tts failed ({e}); using clean ffmpeg tone pad")
-              subprocess.run([
-                  "ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=60",
-                  "-af", "volume=0.04", "-c:a", "aac", "-b:a", "128k", str(voice_60)
-              ], check=True)
-          print(f"[VOICE READY] {voice_60.name} ({voice_60.stat().st_size} bytes)")
+          voice_wav = out_dir / "voice_charon.wav"
+          voice_m4a = out_dir / "voice_charon.m4a"
+          errors = []
+          succeeded_model = None
+
+          for m_name in tts_models:
+              url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={api_key}"
+              for with_meta in (True, False):
+                  part_obj = {"text": full_script}
+                  if with_meta:
+                      part_obj["speech_metadata"] = {"speaker": voice_name, "style": style_desc}
+                  payload = {
+                      "contents": [{"role": "user", "parts": [part_obj]}],
+                      "generationConfig": {
+                          "responseModalities": ["AUDIO"],
+                          "speechConfig": {
+                              "voiceConfig": {
+                                  "prebuiltVoiceConfig": {"voiceName": voice_name}
+                              }
+                          },
+                      },
+                  }
+                  req = urllib.request.Request(
+                      url,
+                      data=json.dumps(payload).encode("utf-8"),
+                      headers={"Content-Type": "application/json", "User-Agent": UA},
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=180) as resp:
+                          obj = json.loads(resp.read().decode("utf-8"))
+                      cands = obj.get("candidates") or []
+                      parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+                      for pt in parts:
+                          inline = pt.get("inlineData") or pt.get("inline_data") or {}
+                          b64 = inline.get("data") or ""
+                          mime = inline.get("mimeType") or inline.get("mime_type") or "audio/l16;rate=24000"
+                          if b64:
+                              raw = base64.b64decode(b64)
+                              if len(raw) > 2000:
+                                  write_pcm_or_wav(raw, mime, voice_wav)
+                                  succeeded_model = m_name
+                                  break
+                      if succeeded_model:
+                          break
+                      errors.append(f"{m_name}(meta={with_meta}): empty audio parts")
+                  except urllib.error.HTTPError as exc:
+                      body = ""
+                      try:
+                          body = exc.read().decode("utf-8", "ignore")[:320].replace(api_key, "[REDACTED]")
+                      except Exception:
+                          pass
+                      msg = f"{m_name}(meta={with_meta}): HTTP {exc.code} -> {body}"
+                      errors.append(msg)
+                      print(f"[GEMINI TTS ERR] {msg}", flush=True)
+                      if exc.code in (404, 429):
+                          break
+                  except Exception as exc:
+                      msg = f"{m_name}(meta={with_meta}): {type(exc).__name__}: {str(exc).replace(api_key, '[REDACTED]')}"
+                      errors.append(msg)
+                      print(f"[GEMINI TTS ERR] {msg}", flush=True)
+                      break
+              if succeeded_model:
+                  break
+
+          if not succeeded_model or not voice_wav.exists():
+              raise RuntimeError("GEMINI TTS (Charon) FAILED ON ALL MODELS (no fallback allowed):\n" + "\n".join(errors))
+
+          subprocess.run([
+              "ffmpeg", "-v", "error", "-y", "-i", str(voice_wav),
+              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(voice_m4a)
+          ], check=True)
+          dur_str = subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_entries", "format=duration",
+              "-of", "default=noprint_wrappers=1:nokey=1", str(voice_wav)
+          ], text=True).strip()
+          total_dur = round(float(dur_str), 2)
+          print(f"[GEMINI TTS OK] model={succeeded_model} voice={voice_name} duration={total_dur}s wav={voice_wav.stat().st_size}B")
+
+          from faster_whisper import WhisperModel
+          wm = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+          segments, _ = wm.transcribe(str(voice_wav), word_timestamps=True, beam_size=1)
+          words = []
+          for seg in segments:
+              for w in (seg.words or []):
+                  tok = (w.word or "").strip()
+                  if tok:
+                      words.append({"w": tok, "s": round(float(w.start), 3), "e": round(float(w.end), 3)})
+          print(f"[WHISPER OK] aligned {len(words)} words across {total_dur}s")
+          assert len(words) >= 40, f"Too few Whisper words ({len(words)})"
+
+          line_word_counts = [len(re.findall(r"[A-Za-z0-9']+", ln)) for ln in beat_lines]
+          total_script_words = sum(line_word_counts)
+          beat_times = []
+          cum = 0
+          prev_t = 0.0
+          for i, cnt in enumerate(line_word_counts):
+              cum += cnt
+              if i == len(line_word_counts) - 1:
+                  t1 = total_dur
+              else:
+                  w_idx = min(len(words) - 1, max(0, int(round(cum / total_script_words * len(words))) - 1))
+                  t1 = round(max(prev_t + 2.5, min(total_dur - 2.0, words[w_idx]["e"])), 2)
+              beat_times.append((round(prev_t, 2), t1))
+              prev_t = t1
+          print("[BEAT TIMINGS]", beat_times)
+
+          def fmt_ass(sec: float) -> str:
+              h = int(sec // 3600)
+              m = int((sec % 3600) // 60)
+              s = sec % 60.0
+              return f"{h}:{m:02d}:{s:05.2f}"
+
+          ass_header = """[Script Info]
+          ScriptType: v4.00+
+          PlayResX: 1920
+          PlayResY: 1080
+          WrapStyle: 2
+          ScaledBorderAndShadow: yes
+
+          [V4+ Styles]
+          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+          Style: DocCap,DejaVu Sans,42,&H00FFFFFF,&H0000FFFF,&H0010141C,&H96080B10,-1,0,0,0,100,100,0,0,3,10,0,2,140,140,42,1
+
+          [Events]
+          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+          """.replace("          ", "")
+
+          events = []
+          chunk_size = 6
+          for i in range(0, len(words), chunk_size):
+              grp = words[i:i + chunk_size]
+              st = grp[0]["s"]
+              en = max(grp[-1]["e"], st + 0.35)
+              txt = " ".join(g["w"] for g in grp).replace("{", "").replace("}", "")
+              events.append(f"Dialogue: 0,{fmt_ass(st)},{fmt_ass(en)},DocCap,,0,0,0,,{txt}")
+
+          (out_dir / "captions.ass").write_text(ass_header + "\n".join(events) + "\n", encoding="utf-8")
+          (out_dir / "timing_meta.json").write_text(json.dumps({
+              "tts_model": succeeded_model,
+              "voice": voice_name,
+              "total_duration": total_dur,
+              "word_count": len(words),
+              "caption_count": len(events),
+              "beat_times": beat_times,
+          }, indent=2), encoding="utf-8")
+          print(f"[CAPTIONS OK] wrote {len(events)} synced ASS cues")
           PY
 
-      - name: Compile 60s multi-beat world_board_v14 HTML + camera_ledger.json & render 4x parallel 1080p24 MP4
+      - name: Compile synced world_board_v14 HTML + camera_ledger.json & render 4x parallel 1080p24 MP4 with captions
         run: |
           python3 - << 'PY'
           import concurrent.futures, json, pathlib, subprocess, sys, time
+          import numpy as np
+          from PIL import Image
           sys.path.insert(0, "/tmp/uim_1min/code")
           import world_board_v14 as wb
 
           out_dir = pathlib.Path("/tmp/uim_1min/out")
           assets = pathlib.Path("/tmp/uim_1min/assets")
+          tmeta = json.loads((out_dir / "timing_meta.json").read_text(encoding="utf-8"))
+          bt = tmeta["beat_times"]
+          total_dur = float(tmeta["total_duration"])
 
           beats = [
-              {"type": "archive_card", "kicker": "E2E VERIFICATION", "headline": "THREE TURNING POINTS", "sub": "How leadership, monuments, and science reshaped the modern world.", "t0": 0.0, "t1": 6.0},
-              {"type": "elevated_cutout", "kicker": "NOVEMBER 1863", "headline": "ABRAHAM LINCOLN", "sub": "Redefined a divided republic in 272 words at Gettysburg.", "t0": 6.0, "t1": 14.0, "asset": str(assets / "lincoln.jpg")},
-              {"type": "esri_map", "kicker": "TRANSATLANTIC CORRIDOR", "headline": "IDEAS ACROSS BORDERS", "sub": "Linking Washington, Paris, and Rome across a century of change.", "t0": 14.0, "t1": 20.0, "pins": [{"label": "WASHINGTON", "x": 22, "y": 44}, {"label": "PARIS", "x": 52, "y": 36}, {"label": "ROME", "x": 58, "y": 54}]},
-              {"type": "elevated_cutout", "kicker": "ANCIENT ROME", "headline": "THE COLOSSEUM", "sub": "Non-person building guard: must fall back to standard station.", "t0": 20.0, "t1": 28.0, "asset": str(assets / "colosseum_building.jpg")},
-              {"type": "bar_chart", "kicker": "ACCELERATION", "headline": "SCIENTIFIC MILESTONES", "sub": "Comparative pace of 19th-century breakthroughs.", "t0": 28.0, "t1": 34.0, "bars": [{"label": "ELECTROMAGNETISM", "pct": 78, "val": "1831"}, {"label": "RADIOACTIVITY", "pct": 94, "val": "1898"}, {"label": "RELATIVITY", "pct": 88, "val": "1905"}]},
-              {"type": "elevated_cutout", "kicker": "PARIS 1898", "headline": "MARIE CURIE", "sub": "First person in history to win two Nobel Prizes in different sciences.", "t0": 34.0, "t1": 42.0, "asset": str(assets / "curie.jpg")},
-              {"type": "timeline_card", "kicker": "CHRONOLOGY", "headline": "1863 TO 1911", "sub": "Half a century that compressed centuries of progress.", "t0": 42.0, "t1": 48.0, "milestones": [{"year": "1863", "title": "Gettysburg", "desc": "New birth of freedom"}, {"year": "1898", "title": "Radium", "desc": "Polonium & radium isolated"}, {"year": "1911", "title": "Second Nobel", "desc": "Chemistry prize awarded"}]},
-              {"type": "stat_slam", "kicker": "UNBROKEN ARCHIVE", "metric": "2 NOBELS", "headline": "PHYSICS & CHEMISTRY", "sub": "A scientific legacy that still powers the modern world.", "t0": 48.0, "t1": 54.0},
-              {"type": "archive_card", "kicker": "UNIVERSE IN MINUTE", "headline": "PIPELINE VERIFIED", "sub": "Multi-beat world board, person cutout gate, and voiceover.", "t0": 54.0, "t1": 60.0},
+              {"type": "archive_card", "kicker": "E2E VERIFICATION", "headline": "THREE TURNING POINTS", "sub": "How leadership, monuments, and science reshaped the modern world.", "t0": bt[0][0], "t1": bt[0][1]},
+              {"type": "elevated_cutout", "kicker": "NOVEMBER 1863", "headline": "ABRAHAM LINCOLN", "sub": "Redefined a divided republic in 272 words at Gettysburg.", "t0": bt[1][0], "t1": bt[1][1], "asset": str(assets / "lincoln.jpg")},
+              {"type": "esri_map", "kicker": "TRANSATLANTIC CORRIDOR", "headline": "IDEAS ACROSS BORDERS", "sub": "Linking Washington, Paris, and Rome across a century of change.", "t0": bt[2][0], "t1": bt[2][1], "pins": [{"label": "WASHINGTON", "x": 22, "y": 44}, {"label": "PARIS", "x": 52, "y": 36}, {"label": "ROME", "x": 58, "y": 54}]},
+              {"type": "elevated_cutout", "kicker": "ANCIENT ROME", "headline": "THE COLOSSEUM", "sub": "Standing stone monuments endure even when empires vanish.", "t0": bt[3][0], "t1": bt[3][1], "asset": str(assets / "colosseum_building.jpg")},
+              {"type": "bar_chart", "kicker": "ACCELERATION", "headline": "SCIENTIFIC MILESTONES", "sub": "Comparative pace of 19th-century breakthroughs.", "t0": bt[4][0], "t1": bt[4][1], "bars": [{"label": "ELECTROMAGNETISM", "pct": 78, "val": "1831"}, {"label": "RADIOACTIVITY", "pct": 94, "val": "1898"}, {"label": "RELATIVITY", "pct": 88, "val": "1905"}]},
+              {"type": "elevated_cutout", "kicker": "PARIS 1898", "headline": "MARIE CURIE", "sub": "First person in history to win two Nobel Prizes in different sciences.", "t0": bt[5][0], "t1": bt[5][1], "asset": str(assets / "curie.jpg")},
+              {"type": "timeline_card", "kicker": "CHRONOLOGY", "headline": "1863 TO 1911", "sub": "Half a century that compressed centuries of progress.", "t0": bt[6][0], "t1": bt[6][1], "milestones": [{"year": "1863", "title": "Gettysburg", "desc": "New birth of freedom"}, {"year": "1898", "title": "Radium", "desc": "Polonium & radium isolated"}, {"year": "1911", "title": "Second Nobel", "desc": "Chemistry prize awarded"}]},
+              {"type": "stat_slam", "kicker": "UNBROKEN ARCHIVE", "metric": "2 NOBELS", "headline": "PHYSICS & CHEMISTRY", "sub": "A scientific legacy that still powers the modern world.", "t0": bt[7][0], "t1": bt[7][1]},
+              {"type": "archive_card", "kicker": "UNIVERSE IN MINUTE", "headline": "PIPELINE VERIFIED", "sub": "Multi-beat world board, person cutout gate, and Charon voiceover.", "t0": bt[8][0], "t1": bt[8][1]},
           ]
 
-          dna = wb.pick_world_dna("2", "Lincoln Curie Colosseum E2E", out_dir / "dna_ledger.json", record=False)
+          dna = wb.pick_world_dna("2", "Lincoln Curie Colosseum Charon Sync", out_dir / "dna_ledger.json", record=False)
           ledger = wb.build_camera_ledger(beats, dna)
           html_path = wb.compile_world_html(ledger, dna, out_dir / "world_1min.html")
 
+          ledger["voice_sync"] = tmeta
           ledger_path = out_dir / "camera_ledger.json"
           ledger_path.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
 
-          modes = [(i, b.get("type"), b.get("cutout_render_mode"), b.get("cutout_person_reason") or b.get("cutout_fallback_reason")) for i, b in enumerate(ledger["beats"])]
+          modes = [(i, b.get("type"), b.get("t0"), b.get("t1"), b.get("cutout_render_mode"), b.get("cutout_person_reason") or b.get("cutout_fallback_reason")) for i, b in enumerate(ledger["beats"])]
           for row in modes:
               print("[LEDGER BEAT]", row)
 
-          cutout_ok_count = sum(1 for _, _, m, _ in modes if m == "elevated_cutout_block")
-          fallback_count = sum(1 for _, _, m, _ in modes if m == "standard_station_fallback")
+          cutout_ok_count = sum(1 for _, _, _, _, m, _ in modes if m == "elevated_cutout_block")
+          fallback_count = sum(1 for _, _, _, _, m, _ in modes if m == "standard_station_fallback")
           print(f"[AUDIT] elevated_cutout_block={cutout_ok_count}, standard_station_fallback={fallback_count}")
           assert cutout_ok_count == 2, f"Expected 2 person cutouts, got {cutout_ok_count}"
           assert fallback_count == 1, f"Expected 1 non-person fallback, got {fallback_count}"
 
           FPS = 24
-          TOTAL_FRAMES = 60 * FPS
+          TOTAL_FRAMES = max(240, int(round(total_dur * FPS)))
           WORKERS = 4
           CHUNK = TOTAL_FRAMES // WORKERS
           t_start = time.time()
@@ -237,21 +380,82 @@ jobs:
           subprocess.run([
               "ffmpeg", "-y",
               "-f", "concat", "-safe", "0", "-i", str(concat_txt),
-              "-i", str(out_dir / "voice_60s.m4a"),
-              "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+              "-i", str(out_dir / "voice_charon.m4a"),
+              "-vf", f"ass={out_dir / 'captions.ass'}",
+              "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p",
+              "-c:a", "aac", "-b:a", "192k",
               "-shortest", "-movflags", "+faststart",
               str(final_mp4),
           ], check=True)
           elapsed = time.time() - t_start
           print(f"[RENDER OK] {final_mp4.name} ({final_mp4.stat().st_size} bytes) in {elapsed:.1f}s")
+
+          sheet = Image.new("RGB", (1920, 1080), (10, 12, 16))
+          prev_arr = None
+          for i, (t0, t1) in enumerate(bt):
+              mid = round((t0 + t1) / 2.0, 2)
+              fp = out_dir / f"beat_frame_{i}.png"
+              subprocess.run([
+                  "ffmpeg", "-v", "error", "-y", "-ss", str(mid),
+                  "-i", str(final_mp4), "-frames:v", "1", str(fp)
+              ], check=True)
+              im = Image.open(fp).convert("RGB")
+              arr = np.array(im, dtype=np.float32)
+              std_val = float(arr.std())
+              diff_val = float(np.abs(arr - prev_arr).mean()) if prev_arr is not None else 99.0
+              print(f"[FRAME CHECK] beat={i} t={mid}s std={std_val:.1f} diff_prev={diff_val:.1f}")
+              assert std_val > 12.0, f"Blank/flat frame detected at beat {i} (std={std_val:.1f})"
+              assert diff_val > 2.5, f"Frozen/duplicate frame detected at beat {i} (diff={diff_val:.1f})"
+              prev_arr = arr
+              tile = im.resize((640, 360), Image.Resampling.LANCZOS)
+              sheet.paste(tile, ((i % 3) * 640, (i // 3) * 360))
+          probe_path = out_dir / "probe_9beats.png"
+          sheet.save(probe_path, "PNG")
+          print(f"[PROBE OK] saved {probe_path.name} ({probe_path.stat().st_size} bytes)")
           PY
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames -show_entries format=duration,size -of default=noprint_wrappers=1 /tmp/uim_1min/out/uim_1min_e2e_test.mp4
 
-      - name: Upload 1-min MP4 + camera_ledger.json artifacts
+      - name: Upload probe_9beats.png + camera_ledger.json + MP4 to Drive e2e_tests/ (zero token logging)
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+        run: |
+          python3 - << 'PY'
+          import json, os, pathlib
+          from google.oauth2.credentials import Credentials
+          from google.auth.transport.requests import Request
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload
+
+          raw = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+          info = json.loads(raw)
+          creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+          creds.refresh(Request())
+          del raw, info
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          FOLDER_ID = "1nWKs4B2l4R03m2xPfBGOanmlHAZK6S_8"
+          run_num = os.environ.get("GITHUB_RUN_NUMBER", "2")
+          uploads = [
+              (f"run{run_num}_probe_9beats.png", "/tmp/uim_1min/out/probe_9beats.png", "image/png"),
+              (f"run{run_num}_camera_ledger.json", "/tmp/uim_1min/out/camera_ledger.json", "application/json"),
+              (f"run{run_num}_uim_1min_e2e_test.mp4", "/tmp/uim_1min/out/uim_1min_e2e_test.mp4", "video/mp4"),
+          ]
+          for title, fpath, mime in uploads:
+              media = MediaFileUpload(fpath, mimetype=mime, resumable=True)
+              created = svc.files().create(
+                  body={"name": title, "parents": [FOLDER_ID]},
+                  media_body=media,
+                  fields="id, name, webViewLink, size",
+              ).execute()
+              print(f"[DRIVE UPLOAD OK] {created['name']} ({created.get('size')} bytes) -> {created.get('webViewLink')}")
+          PY
+
+      - name: Upload 1-min MP4 + camera_ledger.json + probe sheet artifacts
         uses: actions/upload-artifact@v4
         with:
           name: uim-1min-e2e-bundle
           path: |
             /tmp/uim_1min/out/uim_1min_e2e_test.mp4
             /tmp/uim_1min/out/camera_ledger.json
+            /tmp/uim_1min/out/probe_9beats.png
           retention-days: 7
