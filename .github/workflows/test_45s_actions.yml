@@ -1,0 +1,106 @@
+name: Test 45s 5-Station Action Timeline + Charon E2E
+
+on:
+  workflow_dispatch:
+
+jobs:
+  e2e-45s-actions:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:test
+    timeout-minutes: 20
+
+    steps:
+      - name: Pull pipeline + action_timeline + run_45s_actions from Drive code/
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+        run: |
+          mkdir -p /tmp/uim_45s/code /tmp/uim_45s/assets /tmp/uim_45s/out
+          python3 - << 'PY'
+          import json, os, pathlib
+          from google.oauth2.credentials import Credentials
+          from google.auth.transport.requests import Request
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          raw = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+          assert raw, "GOOGLE_DRIVE_CREDENTIALS secret is empty"
+          info = json.loads(raw)
+          creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+          creds.refresh(Request())
+          del raw, info
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          CODE_FOLDER_ID = "1Ueb1lQkQ-8cavPhEToXUZZXPbLYvMmF9"
+          wanted = {"world_board_v14.py", "elevated_cutout_block.py", "action_timeline.py", "run_45s_actions.py"}
+          resp = svc.files().list(
+              q=f"'{CODE_FOLDER_ID}' in parents and trashed = false",
+              fields="files(id, name, size)",
+              pageSize=100,
+          ).execute()
+          found = {f["name"]: f["id"] for f in resp.get("files", []) if f["name"] in wanted}
+          for fname in sorted(wanted):
+              assert fname in found, f"Missing {fname} in Drive code/"
+              req = svc.files().get_media(fileId=found[fname])
+              dest = pathlib.Path("/tmp/uim_45s/code") / fname
+              with open(dest, "wb") as fh:
+                  dl = MediaIoBaseDownload(fh, req)
+                  done = False
+                  while not done:
+                      _, done = dl.next_chunk()
+              print(f"[DRIVE OK] downloaded {fname} ({dest.stat().st_size} bytes)")
+          PY
+
+      - name: Run 45s 5-Station Action Timeline + Charon E2E
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 /tmp/uim_45s/code/run_45s_actions.py
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames -show_entries format=duration,size -of default=noprint_wrappers=1 /tmp/uim_45s/out/uim_45s_actions.mp4
+
+      - name: Upload 45s MP4 + action_timeline.json + probe sheet to Drive e2e_tests/
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+        run: |
+          python3 - << 'PY'
+          import json, os
+          from google.oauth2.credentials import Credentials
+          from google.auth.transport.requests import Request
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload
+
+          raw = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+          info = json.loads(raw)
+          creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+          creds.refresh(Request())
+          del raw, info
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          FOLDER_ID = "1nWKs4B2l4R03m2xPfBGOanmlHAZK6S_8"
+          run_num = os.environ.get("GITHUB_RUN_NUMBER", "1")
+          uploads = [
+              (f"run45s_r{run_num}_probe_10frames.png", "/tmp/uim_45s/out/probe_10frames.png", "image/png"),
+              (f"run45s_r{run_num}_action_timeline.json", "/tmp/uim_45s/out/action_timeline.json", "application/json"),
+              (f"run45s_r{run_num}_camera_ledger.json", "/tmp/uim_45s/out/camera_ledger.json", "application/json"),
+              (f"run45s_r{run_num}_uim_45s_actions.mp4", "/tmp/uim_45s/out/uim_45s_actions.mp4", "video/mp4"),
+          ]
+          for title, fpath, mime in uploads:
+              media = MediaFileUpload(fpath, mimetype=mime, resumable=True)
+              created = svc.files().create(
+                  body={"name": title, "parents": [FOLDER_ID]},
+                  media_body=media,
+                  fields="id, name, webViewLink, size",
+              ).execute()
+              print(f"[DRIVE UPLOAD OK] {created['name']} ({created.get('size')} bytes) -> {created.get('webViewLink')}")
+          PY
+
+      - name: Upload 45s MP4 + action_timeline.json + probe sheet artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-45s-actions-bundle
+          path: |
+            /tmp/uim_45s/out/uim_45s_actions.mp4
+            /tmp/uim_45s/out/action_timeline.json
+            /tmp/uim_45s/out/camera_ledger.json
+            /tmp/uim_45s/out/probe_10frames.png
+          retention-days: 7
