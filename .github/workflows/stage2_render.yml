@@ -170,17 +170,9 @@ jobs:
               ch_durs.append((i, max(2.0, dur)))
 
           total_dur = sum(d for _, d in ch_durs)
-          target_total_chunks = min(20, max(1, math.ceil(total_dur / 12.0)))
-
-          raw_alloc = [max(1, round((d / max(total_dur, 1.0)) * target_total_chunks)) for _, d in ch_durs]
-          while sum(raw_alloc) > 20:
-              idx_max = max(range(len(raw_alloc)), key=lambda k: raw_alloc[k])
-              if raw_alloc[idx_max] <= 1:
-                  break
-              raw_alloc[idx_max] -= 1
-          while sum(raw_alloc) < target_total_chunks:
-              idx_max = max(range(len(raw_alloc)), key=lambda k: ch_durs[k][1] / raw_alloc[k])
-              raw_alloc[idx_max] += 1
+          target_max_chunk_sec = 20.0
+          raw_alloc = [max(1, math.ceil(d / target_max_chunk_sec)) for _, d in ch_durs]
+          target_total_chunks = sum(raw_alloc)
 
           chunks = []
           for (ch_idx, dur), n_parts in zip(ch_durs, raw_alloc):
@@ -424,7 +416,7 @@ jobs:
 
           out_mp4 = work / chunk_name
           _chunk_dur = max(1.0, float(t1) - float(t0))
-          _render_timeout = min(1800, max(900, int(_chunk_dur * 35)))
+          _render_timeout = min(1800, max(1200, int(_chunk_dur * 55)))
           _t_render_start = __import__("time").time()
           print(f"{cid}: rendering {_chunk_dur:.1f}s (timeout={_render_timeout}s)", flush=True)
           err_f = work / f"err_{cid}.txt"
