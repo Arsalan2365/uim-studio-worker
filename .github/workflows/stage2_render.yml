@@ -423,7 +423,10 @@ jobs:
               audio_in = ch_dir / "audio" / "narration.m4a"
 
           out_mp4 = work / chunk_name
-          print(f"{cid}: rendering", flush=True)
+          _chunk_dur = max(1.0, float(t1) - float(t0))
+          _render_timeout = min(1800, max(900, int(_chunk_dur * 35)))
+          _t_render_start = __import__("time").time()
+          print(f"{cid}: rendering {_chunk_dur:.1f}s (timeout={_render_timeout}s)", flush=True)
           err_f = work / f"err_{cid}.txt"
           try:
               with open(err_f, "w") as _ef:
@@ -456,11 +459,13 @@ jobs:
                       ),
                       stdout=_ef,
                       stderr=_ef,
-                      timeout=480,
+                      timeout=_render_timeout,
                   )
               rc_r = res_r.returncode
+              _elapsed = __import__("time").time() - _t_render_start
+              print(f"{cid}: done rc={rc_r} in {_elapsed:.1f}s ({_elapsed / _chunk_dur:.2f}s/vid-sec, {_elapsed / (_chunk_dur * 24.0):.3f}s/frame)", flush=True)
           except subprocess.TimeoutExpired:
-              print(f"{cid}: render timeout (480s)", flush=True)
+              print(f"{cid}: render timeout ({_render_timeout}s)", flush=True)
               raise SystemExit(124)
           if rc_r != 0 or not out_mp4.exists():
               tail = ""
