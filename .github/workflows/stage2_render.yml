@@ -430,7 +430,7 @@ jobs:
                               "--size", size,
                               "--t0", f"{t0:.3f}",
                               "--t1", f"{t1:.3f}",
-                              "--workers", "2",
+                              "--workers", "1",
                               "--caption-style", cap_style,
                               "--audio", str(audio_in),
                               "--out", str(out_mp4),
@@ -458,6 +458,9 @@ jobs:
               print(f"{cid}: done rc={rc_r} in {_elapsed:.1f}s ({_elapsed / _chunk_dur:.2f}s/vid-sec, {_elapsed / (_chunk_dur * 24.0):.3f}s/frame)", flush=True)
           except subprocess.TimeoutExpired:
               print(f"{cid}: render timeout ({_render_timeout}s)", flush=True)
+              if err_f.exists():
+                  lines = [ln.strip() for ln in err_f.read_text(errors="replace").splitlines() if ln.strip()]
+                  print("\n".join(lines[-25:])[:2500], flush=True)
               raise SystemExit(124)
           if rc_r != 0 or not out_mp4.exists():
               tail = ""
