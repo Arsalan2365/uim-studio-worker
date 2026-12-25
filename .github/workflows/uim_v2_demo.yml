@@ -1,0 +1,72 @@
+name: UIM v2 Live Demo (45-60s)
+
+on:
+  workflow_dispatch:
+    inputs:
+      render_mp4:
+        description: "Render full 1080p MP4 clip (takes ~4-6 min on CPU)"
+        type: boolean
+        default: true
+      use_llm:
+        description: "Use Gemini free-tier LLM for cue sheet"
+        type: boolean
+        default: true
+
+jobs:
+  demo-v2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies (CPU-only, ₹0)
+        run: |
+          pip install --no-cache-dir \
+            playwright pillow numpy fastembed rembg onnxruntime
+
+      - name: Install Playwright Chromium
+        run: playwright install chromium && playwright install-deps chromium
+
+      - name: Run UIM v2 Live Demo
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          FLAGS="--live --out ./demo_v2_out"
+          if [ "${{ inputs.use_llm }}" = "true" ]; then FLAGS="$FLAGS --use-llm"; fi
+          if [ "${{ inputs.render_mp4 }}" = "true" ]; then FLAGS="$FLAGS --render-mp4"; fi
+          python3 uim_v2/07_pipeline_runner.py $FLAGS
+
+      - name: Upload Demo Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v2-live-demo
+          path: |
+            demo_v2_out/probe_sheet.jpg
+            demo_v2_out/scene_v2.html
+            demo_v2_out/qa_report.json
+            demo_v2_out/asset_log.json
+            demo_v2_out/seo_pack.json
+            demo_v2_out/demo_v2.mp4
+          retention-days: 14
+
+      - name: Notify via ntfy (optional)
+        if: always() && env.NTFY_TOPIC != ''
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          curl -fsS -d "UIM v2 Live Demo finished: ${{ job.status }}" "https://ntfy.sh/${NTFY_TOPIC}" || true
