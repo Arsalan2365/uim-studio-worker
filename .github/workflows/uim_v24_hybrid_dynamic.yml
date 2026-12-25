@@ -1,0 +1,62 @@
+name: UIM v2.4 Full Hybrid Dynamic Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Documentary topic"
+        required: true
+        default: "Why Voyager 1 Still Sends Signals From Interstellar Space"
+      niche:
+        description: "Niche (universe, history, mystery, ocean, ancient, inventions, general_facts)"
+        required: true
+        default: "universe"
+      duration:
+        description: "Target duration seconds"
+        required: true
+        default: "45"
+
+jobs:
+  hybrid-v24-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg (libass) & deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-liberation
+          pip install -q pillow numpy scipy requests
+
+      - name: Run full v2.4 hybrid pipeline (16:9 + native 9:16 Short)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          python3 uim_v2/11_hybrid_v24_dynamic.py \
+            --topic "${{ github.event.inputs.topic }}" \
+            --niche "${{ github.event.inputs.niche }}" \
+            --duration "${{ github.event.inputs.duration }}" \
+            --out-dir v24_out
+
+      - name: Upload v2.4 output artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v24-hybrid-dynamic
+          path: |
+            v24_out/uim_v24_16x9.mp4
+            v24_out/uim_v24_16x9_probe.jpg
+            v24_out/uim_v24_short_9x16.mp4
+            v24_out/uim_v24_short_probe.jpg
+            v24_out/check_16x9_burned.jpg
+            v24_out/check_9x16_burned_f1.jpg
+            v24_out/check_9x16_burned_f2.jpg
+            v24_out/v24_report.json
+          retention-days: 7
