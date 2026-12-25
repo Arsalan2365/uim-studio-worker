@@ -1,0 +1,33 @@
+name: UIM v2.3 Integrated Live MP4 Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render-v23:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg & deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q pillow numpy
+
+      - name: Run integrated v2.3 live demo render
+        run: python3 uim_v2/07_v23_live_demo.py
+
+      - name: Upload live MP4 + probe + report
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v23-live-demo
+          path: |
+            v23_live_out/uim_v23_live_demo.mp4
+            v23_live_out/uim_v23_live_probe.jpg
+            v23_live_out/v23_report.json
