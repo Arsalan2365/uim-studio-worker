@@ -17,7 +17,9 @@ concurrency:
 env:
   APPLY_SLOW_LUT: '0'
   SAFE_EVEN_CROP_VF: 'crop=trunc(ih*9/16/2)*2:ih:(iw-ow)/2:0,scale=1080:1920'
-  
+  U2NET_HOME: '/opt/uim_models/rembg'
+  REMBG_HOME: '/opt/uim_models/rembg'
+  UIM_REMBG_MODEL_PATH: '/opt/uim_models/rembg/models/u2netp/u2netp.onnx'
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -249,6 +251,13 @@ jobs:
       matrix:
         chunk: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
+      - name: Cache rembg models
+        uses: actions/cache@v4
+        with:
+          path: /opt/uim_models/rembg
+          key: uim-rembg-v1-isnet-birefnet-u2netp
+          restore-keys: |
+            uim-rembg-v1-
       - name: Render chunk
         env:
           JOB_JSON: ${{ inputs.job_json }}
