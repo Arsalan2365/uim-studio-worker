@@ -15,7 +15,7 @@ import math
 import pathlib
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 
 def _clamp(x: float, a: float = 0.0, b: float = 1.0) -> float:
@@ -187,7 +187,34 @@ def render_map_extrude_layer(
         ed.polygon(scr, fill=(accent[0], accent[1], accent[2], int(88 * t)))
     base = Image.alpha_composite(base, ext_layer)
 
-    # Animated glowing border draw-in
+    # True SCREEN-BLEND inner glow radiating INSIDE the extruded territory (clipped strictly to polygon mask)
+    poly_mask = Image.new("L", (w, h), 0)
+    pmd = ImageDraw.Draw(poly_mask)
+    inner_edge = Image.new("RGB", (w, h), (0, 0, 0))
+    ied = ImageDraw.Draw(inner_edge)
+    for ring in rings:
+        scr = [_project_lonlat(lon, lat, bbox, rect) for lon, lat in ring]
+        if len(scr) < 3:
+            continue
+        pmd.polygon(scr, fill=255)
+        # Bright inner rim stroke that blurs inward
+        ied.line(scr, fill=accent, width=18, joint="curve")
+        # Soft radial core bloom from polygon centroid
+        cx = sum(pt[0] for pt in scr) / len(scr)
+        cy = sum(pt[1] for pt in scr) / len(scr)
+        rr = max(24, int(max(max(pt[0] for pt in scr) - min(pt[0] for pt in scr), max(pt[1] for pt in scr) - min(pt[1] for pt in scr)) * 0.42))
+        ied.ellipse([(cx - rr, cy - rr), (cx + rr, cy + rr)], fill=(int(accent[0] * 0.45), int(accent[1] * 0.45), int(accent[2] * 0.45)))
+    inner_blur = inner_edge.filter(ImageFilter.GaussianBlur(radius=18))
+    # Screen-blend inner glow clipped strictly inside polygon mask
+    base_rgb = base.convert("RGB")
+    screened = ImageChops.screen(base_rgb, inner_blur)
+    # Scale mask opacity by animation progress so inner glow blooms alive as territory extrudes
+    glow_strength = _clamp(t * 0.88)
+    scaled_mask = poly_mask.point(lambda px: int(px * glow_strength))
+    base_rgb = Image.composite(screened, base_rgb, scaled_mask)
+    base = base_rgb.convert("RGBA")
+
+    # Animated glowing border draw-in (screen-blended outer aura)
     glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     gld = ImageDraw.Draw(glow)
     for ring in rings:
