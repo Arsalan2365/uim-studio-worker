@@ -14,7 +14,10 @@ permissions:
 concurrency:
   group: uim-stage2-render
   cancel-in-progress: false
-
+env:
+  APPLY_SLOW_LUT: '0'
+  SAFE_EVEN_CROP_VF: 'crop=trunc(ih*9/16/2)*2:ih:(iw-ow)/2:0,scale=1080:1920'
+  
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -687,7 +690,7 @@ jobs:
                   _lg = drv.svc.files().list(q=f"name='asset_ledger.json' and '{_af['id']}' in parents and trashed=false", fields="files(id)").execute().get("files", [])
                   if _lg:
                       _ledger_id = _lg[0]["id"]
-              if _lut_zip_id:
+              if _lut_zip_id and os.environ.get("APPLY_SLOW_LUT", "0") == "1":
                   _lz_local = work / "lumix_mit_10luts.zip"
                   drv.download_to_path(_lut_zip_id, _lz_local)
                   _lut_dir.mkdir(parents=True, exist_ok=True)
