@@ -76,12 +76,20 @@ jobs:
 
           out_dir = pathlib.Path("/tmp/uim_code")
           out_dir.mkdir(parents=True, exist_ok=True)
-          files = svc.files().list(
-              q=f"'{code_fid}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'",
-              orderBy="modifiedTime desc",
-              fields="nextPageToken,files(id,name,modifiedTime)",
-              pageSize=100,
-          ).execute()["files"]
+          files = []
+          _pt = None
+          while True:
+              _res = svc.files().list(
+                  q=f"'{code_fid}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'",
+                  orderBy="modifiedTime desc",
+                  fields="nextPageToken,files(id,name,modifiedTime)",
+                  pageSize=100,
+                  pageToken=_pt,
+              ).execute()
+              files.extend(_res.get("files") or [])
+              _pt = _res.get("nextPageToken")
+              if not _pt:
+                  break
           pb_fid = None
           ml_fid = None
           want_ext = (".py", ".json", ".md")
