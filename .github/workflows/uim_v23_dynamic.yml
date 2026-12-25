@@ -1,0 +1,54 @@
+name: UIM v2.3 Dynamic Any-Topic Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Any documentary topic"
+        required: true
+        default: "Why Voyager 1 Still Sends Signals From Interstellar Space"
+        type: string
+      niche:
+        description: "One of 7 niches"
+        required: true
+        default: "universe"
+        type: string
+      duration:
+        description: "Target length in seconds"
+        required: true
+        default: "48"
+        type: string
+
+jobs:
+  dynamic-run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install FFmpeg (libass) & deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null
+          pip install -q pillow numpy
+      - name: Run dynamic documentary pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          python3 uim_v2/10_dynamic_topic_run.py \
+            --topic "${{ inputs.topic }}" \
+            --niche "${{ inputs.niche }}" \
+            --duration "${{ inputs.duration }}" \
+            --out-dir dynamic_out
+      - name: Upload dynamic output
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v23-dynamic
+          path: |
+            dynamic_out/uim_dynamic.mp4
+            dynamic_out/uim_dynamic_short.mp4
+            dynamic_out/uim_dynamic_probe.jpg
+            dynamic_out/dynamic_report.json
