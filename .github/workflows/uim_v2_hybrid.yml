@@ -1,0 +1,73 @@
+name: UIM v2.2 Hybrid Magnates Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      niche:
+        description: "Niche (universe, history, mystery, ocean, ancient, inventions, general_facts)"
+        type: choice
+        options:
+          - universe
+          - history
+          - mystery
+          - ocean
+          - ancient
+          - inventions
+          - general_facts
+        default: universe
+      topic:
+        description: "Documentary topic title"
+        type: string
+        default: "How Gravity Bends Light and Slows Time"
+      duration:
+        description: "Target duration in seconds (10 to 3600)"
+        type: string
+        default: "16"
+      aspect:
+        description: "Video aspect ratio"
+        type: choice
+        options:
+          - "16:9"
+          - "9:16"
+        default: "16:9"
+
+jobs:
+  render-hybrid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg & Fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-liberation
+
+      - name: Install Python deps (CPU-only, ₹0)
+        run: pip install --no-cache-dir pillow numpy
+
+      - name: Run generalized hybrid render
+        run: |
+          python3 uim_v2/07_hybrid_runner.py \
+            --niche "${{ inputs.niche }}" \
+            --topic "${{ inputs.topic }}" \
+            --duration "${{ inputs.duration }}" \
+            --aspect "${{ inputs.aspect }}" \
+            --out-dir out_hybrid
+
+      - name: Upload video, probe sheet & diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v2-hybrid-${{ inputs.niche }}-${{ github.run_id }}
+          path: |
+            out_hybrid/demo_hybrid.mp4
+            out_hybrid/probe_sheet_hybrid.jpg
+            out_hybrid/hybrid_report.json
+          retention-days: 7
