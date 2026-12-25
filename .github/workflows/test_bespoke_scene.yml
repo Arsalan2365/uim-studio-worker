@@ -1,0 +1,59 @@
+name: UIM v3 Bespoke Zero-Template Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Documentary topic"
+        required: true
+        default: "How Black Holes Bend Time"
+      niche:
+        description: "Niche"
+        required: true
+        default: "universe"
+      beats:
+        description: "Number of bespoke beats"
+        required: true
+        default: "3"
+
+jobs:
+  bespoke_render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies + Playwright Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-liberation fonts-dejavu
+          pip install -q pillow numpy requests google-genai playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Run zero-template bespoke scene engine
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          python3 uim_v2/12_bespoke_scene_engine.py \
+            --topic "${{ github.event.inputs.topic }}" \
+            --niche "${{ github.event.inputs.niche }}" \
+            --beats "${{ github.event.inputs.beats }}" \
+            --out-dir /tmp/uim_bespoke_out
+
+      - name: Upload video + probe sheet + raw generated HTML proofs
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v3-bespoke-proof
+          path: |
+            /tmp/uim_bespoke_out/bespoke_zero_template_proof.mp4
+            /tmp/uim_bespoke_out/bespoke_probe_sheet.jpg
+            /tmp/uim_bespoke_out/bespoke_report.json
+            /tmp/uim_bespoke_out/beat_*_scene.html
+          retention-days: 7
