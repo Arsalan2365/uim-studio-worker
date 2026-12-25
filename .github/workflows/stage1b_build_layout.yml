@@ -19,7 +19,11 @@ permissions:
 concurrency:
   group: uim-stage1b-build
   cancel-in-progress: false
-
+env:
+  U2NET_HOME: '/opt/uim_models/rembg'
+  REMBG_HOME: '/opt/uim_models/rembg'
+  UIM_REMBG_MODEL_PATH: '/opt/uim_models/rembg/models/u2netp/u2netp.onnx'
+  
 jobs:
   plan_matrix:
     runs-on: ubuntu-latest
@@ -95,6 +99,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/arsalan2365/uim-runner:latest
+      options: --shm-size=2g
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -130,7 +135,14 @@ jobs:
           mkdir -p "$HOME/.cache/uim_kokoro"
           [ -s "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx" -o "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx"
           [ -s "$HOME/.cache/uim_kokoro/voices-v1.0.bin" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin" -o "$HOME/.cache/uim_kokoro/voices-v1.0.bin"
-
+      - name: Cache rembg models
+        uses: actions/cache@v4
+        with:
+          path: /opt/uim_models/rembg
+          key: uim-rembg-v1-isnet-birefnet-u2netp
+          restore-keys: |
+            uim-rembg-v1-
+            
       - name: Build Chapter Audio, Layout & Probe (Parallel)
         env:
           JOB_JSON: ${{ inputs.job_json }}
