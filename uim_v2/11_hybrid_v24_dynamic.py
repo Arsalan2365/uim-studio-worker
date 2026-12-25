@@ -29,14 +29,46 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 
-LAYOUT_ROTATION = [
-    "hero_bleed",
-    "split_evidence",
-    "news_stack",
-    "stat_slam",
-    "quote_focus",
-    "hero_bleed",
+VALID_LAYOUTS = [
+    "newspaper_stamp",
+    "hero_contrast_title",
+    "evidence_board_string",
+    "full_bleed_hero",
+    "stat_counter_slam",
+    "timeline_track",
+    "cinematic_split_compare",
+    "spotlight_quote_card",
 ]
+
+
+def _compute_dhash(path: str) -> int | None:
+    try:
+        im = Image.open(path).convert("L").resize((9, 8), Image.BILINEAR)
+        px = np.asarray(im, dtype=np.int16)
+        diff = px[:, 1:] > px[:, :-1]
+        bits = 0
+        for v in diff.flatten():
+            bits = (bits << 1) | int(v)
+        return bits
+    except Exception:
+        return None
+
+
+def _dhash_dist(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
+
+
+def select_anti_repeat_layouts(count: int, seed_text: str, window: int = 3) -> list[str]:
+    """Selects distinct layouts per topic, banning the last `window` layouts."""
+    rng = np.random.default_rng(abs(hash(seed_text)) % (2**31 - 1) or 42)
+    chosen: list[str] = []
+    for _ in range(max(0, count)):
+        banned = set(chosen[-window:])
+        candidates = [l for l in VALID_LAYOUTS if l not in banned]
+        if not candidates:
+            candidates = [l for l in VALID_LAYOUTS if l != (chosen[-1] if chosen else None)] or VALID_LAYOUTS
+        chosen.append(str(candidates[int(rng.integers(0, len(candidates)))]))
+    return chosen
 
 
 def _load(name: str, filename: str):
@@ -226,8 +258,9 @@ def main() -> None:
     director_model = bp.get("model_used", "unknown")
     print(f"[2/7] DIRECTOR: model={director_model} beats={len(raw_beats)}")
 
-    # 3. 5-Layer Smart Entity-First Fetcher (clean subject nouns -> Wikipedia -> NASA/Wikimedia/LOC)
+    # 3. 5-Layer Smart Entity-First Fetcher + 64-bit perceptual dHash duplicate guard
     seen_md5: set[str] = set()
+    seen_dhash: list[int] = []
     asset_report: list[dict[str, Any]] = []
     beat_assets: list[str | None] = []
     for idx, b in enumerate(raw_beats):
@@ -242,16 +275,26 @@ def main() -> None:
             allow_docs=False,
             fallback_topic=topic,
         )
+        dup_visual = False
+        chosen_path = res.get("path") if res.get("ok") else None
+        if chosen_path:
+            dh = _compute_dhash(chosen_path)
+            if dh is not None:
+                if any(_dhash_dist(dh, prev) <= 6 for prev in seen_dhash):
+                    dup_visual = True
+                    chosen_path = None
+                else:
+                    seen_dhash.append(dh)
         asset_report.append({
             "beat": idx,
             "raw_query": raw_q,
             "clean_query": clean_q,
-            "ok": res.get("ok"),
+            "ok": bool(chosen_path),
             "source": res.get("source"),
-            "reason": res.get("reason"),
+            "reason": "dhash_duplicate_rejected" if dup_visual else res.get("reason"),
             "url": res.get("url"),
         })
-        beat_assets.append(res.get("path") if res.get("ok") else None)
+        beat_assets.append(chosen_path)
     ok_assets = sum(1 for x in asset_report if x["ok"])
     print(f"[3/7] ASSETS: {ok_assets}/{len(raw_beats)} real relevance-verified photos fetched")
 
@@ -295,10 +338,11 @@ def main() -> None:
 
     # Prepare beats for REAL MagnatesMedia Hybrid Compositor
     comp_beats_16x9: list[dict[str, Any]] = []
+    planned_layouts_16x9 = select_anti_repeat_layouts(len(raw_beats), f"{niche}:{topic}:16x9", window=3)
     for idx, b in enumerate(raw_beats):
         line = str(b.get("on_screen_text") or b.get("narration") or topic).strip()
         kicker = str(b.get("kicker") or niche.upper())
-        layout = LAYOUT_ROTATION[idx % len(LAYOUT_ROTATION)]
+        layout = planned_layouts_16x9[idx]
         comp_beats_16x9.append({
             "duration": beat_durs[idx],
             "layout": layout,
@@ -349,7 +393,7 @@ def main() -> None:
             break
         short_beats.append({
             "duration": round(take, 3),
-            "layout": ["hero_bleed", "stat_slam", "quote_focus", "hero_bleed"][idx % 4],
+            "layout": select_anti_repeat_layouts(4, f"{niche}:{topic}:9x16", window=3)[idx % 4],
             "asset_path": b["asset_path"],
             "line": _clean_short_line(b["line"], max_chars=42),
             "kicker": niche.upper(),
