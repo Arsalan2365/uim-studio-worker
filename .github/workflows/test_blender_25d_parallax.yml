@@ -1,0 +1,44 @@
+name: Test Blender 2.5D Parallax 6s
+
+on:
+  workflow_dispatch:
+
+jobs:
+  b25d-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Blender & FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender ffmpeg xvfb libgl1-mesa-dri mesa-utils
+          blender --version | head -n 2
+
+      - name: Render 6s Blender 2.5D Parallax (720p @ 12 FPS)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" blender -b --factory-startup --python-exit-code 1 -P uim_v2/test_blender_25d_parallax.py
+          ls -lh /tmp/b25d_frames | head -n 10
+
+      - name: FFmpeg cinema post-pass (upscale 1080p @ 24fps + glow + vignette + grain)
+        run: |
+          mkdir -p b25d_out
+          ffmpeg -y -loglevel error -framerate 12 -i /tmp/b25d_frames/f_%04d.jpg \
+            -filter_complex "[0:v]scale=1920:1080:flags=lanczos,split[a][b];[b]gblur=sigma=14,curves=all='0/0 0.6/0.05 1/0.85'[glow];[a][glow]blend=all_mode=screen:all_opacity=0.28,eq=contrast=1.08:saturation=1.12,vignette=PI/4.8,noise=alls=5:allf=t+u[out]" \
+            -map "[out]" -r 24 -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -movflags +faststart \
+            b25d_out/blender_25d_parallax_6s.mp4
+          ffmpeg -y -loglevel error -i b25d_out/blender_25d_parallax_6s.mp4 \
+            -vf "select='eq(n\,4)+eq(n\,70)+eq(n\,136)',scale=640:-1,tile=3x1" -frames:v 1 \
+            b25d_out/blender_25d_probe.jpg
+          ls -lh b25d_out/
+
+      - name: Upload 2.5D Parallax output
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-25d-parallax-6s
+          path: |
+            b25d_out/blender_25d_parallax_6s.mp4
+            b25d_out/blender_25d_probe.jpg
+          retention-days: 5
