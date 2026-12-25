@@ -270,7 +270,7 @@ Rules:
   * `number_counter` ONLY for concrete stats/quantities.
   * `quote_overlay` for quotes (full-bleed photo/Flux + serif quote; NEVER ugly flat quote boxes).
   * `doc_*` for real newspaper/archive/report evidence.
-- Every `search_query` must describe a real dark/cinematic photograph or archival scan (no white-background charts).
+- Every `search_query` must be 2 to 5 CONCRETE subject words or proper nouns for Wikipedia/NASA/Wikimedia archives (e.g. 'Mariana Trench Challenger Deep', 'Deepsea Challenger submersible', 'Voyager Golden Record', 'Titan IIIE rocket'). NEVER include style/mood words like cinematic, dark, moody, dramatic, vintage, photo, photograph, image, or render.
 
 Return strict JSON:
 {{
