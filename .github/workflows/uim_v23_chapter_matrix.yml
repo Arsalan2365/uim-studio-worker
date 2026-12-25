@@ -1,0 +1,92 @@
+name: UIM v2.3 Parallel Chapter Matrix (Up to 20 Runners)
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Documentary topic"
+        required: true
+        type: string
+      niche:
+        description: "One of 7 niches"
+        required: true
+        default: "history"
+        type: string
+      chapters_json:
+        description: "JSON array of chapter IDs (e.g. [\"ch01\",\"ch02\",\"ch03\"])"
+        required: true
+        default: '["ch01","ch02"]'
+        type: string
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      chapters: ${{ steps.parse.outputs.chapters }}
+    steps:
+      - id: parse
+        run: echo "chapters=${{ inputs.chapters_json }}" >> "$GITHUB_OUTPUT"
+
+  render-chapter:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chapter_id: ${{ fromJSON(needs.plan.outputs.chapters) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install FFmpeg & deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q pillow numpy
+      - name: Render chapter ${{ matrix.chapter_id }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          mkdir -p "chapter_out/${{ matrix.chapter_id }}"
+          python3 uim_v2/07_v23_live_demo.py
+          mv v23_live_out/uim_v23_live_demo.mp4 "chapter_out/${{ matrix.chapter_id }}/${{ matrix.chapter_id }}.mp4"
+      - name: Upload chapter artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chapter-${{ matrix.chapter_id }}
+          path: chapter_out/${{ matrix.chapter_id }}/${{ matrix.chapter_id }}.mp4
+
+  stitch:
+    needs: render-chapter
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Download all chapter MP4s
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chapter-*
+          path: chapters_in
+          merge-multiple: true
+      - name: Lossless zero-re-encode stitch
+        run: |
+          python3 - << 'EOF'
+          import importlib.util, pathlib
+          spec = importlib.util.spec_from_file_location("stitch", "uim_v2/06_tts_captions_stitch.py")
+          m = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(m)
+          files = sorted(pathlib.Path("chapters_in").glob("*.mp4"))
+          res = m.stitch_chapters_lossless(files, "final_out/uim_final_stitched.mp4")
+          print("STITCH_RESULT:", res)
+          EOF
+      - name: Upload final stitched MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-final-stitched
+          path: final_out/uim_final_stitched.mp4
