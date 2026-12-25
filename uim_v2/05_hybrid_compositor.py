@@ -109,7 +109,63 @@ LAYOUT_CYCLE = [
     "hero_contrast_title",
     "evidence_board_string",
     "full_bleed_hero",
+    "stat_counter_slam",
+    "timeline_track",
+    "cinematic_split_compare",
+    "spotlight_quote_card",
 ]
+
+CAMERA_MOTIONS = [
+    "push_in",
+    "pull_out",
+    "pan_left",
+    "pan_right",
+    "diag_up",
+    "diag_down",
+]
+
+TRANSITION_STYLES = [
+    "accent_flash",
+    "dip_black",
+    "wipe_bar",
+    "soft_bloom",
+]
+
+STAMP_POOL = [
+    "VERIFIED",
+    "ARCHIVED",
+    "DECLASSIFIED",
+    "FIELD LOG",
+    "CONFIRMED",
+    "RECORDED",
+    "EXHIBIT A",
+    "DISPATCH",
+]
+
+
+def _pick_non_repeating(pool: list[str], recent: list[str], rng, window: int = 3) -> str:
+    banned = set(recent[-window:])
+    cands = [x for x in pool if x not in banned]
+    if not cands:
+        cands = [x for x in pool if x != (recent[-1] if recent else None)] or list(pool)
+    return str(cands[int(rng.integers(0, len(cands)))])
+
+
+def _camera_params(mode: str, p: float, portrait: bool) -> tuple[float, float, float]:
+    sp = _smooth(p)
+    dx_amp = 24 if portrait else 40
+    dy_amp = 28 if portrait else 20
+    if mode == "pull_out":
+        return _lerp(1.18, 1.02, sp), _lerp(12, -12, sp), _lerp(-8, 8, sp)
+    if mode == "pan_left":
+        return _lerp(1.10, 1.14, sp), _lerp(dx_amp, -dx_amp, sp), 0.0
+    if mode == "pan_right":
+        return _lerp(1.10, 1.14, sp), _lerp(-dx_amp, dx_amp, sp), 0.0
+    if mode == "diag_up":
+        return _lerp(1.04, 1.16, sp), _lerp(-dx_amp * 0.6, dx_amp * 0.6, sp), _lerp(dy_amp, -dy_amp, sp)
+    if mode == "diag_down":
+        return _lerp(1.04, 1.16, sp), _lerp(dx_amp * 0.6, -dx_amp * 0.6, sp), _lerp(-dy_amp, dy_amp, sp)
+    return _lerp(1.01, 1.17, sp), _lerp(-14, 14, sp), _lerp(8, -8, sp)
 
 FONT_SERIF_CANDIDATES = [
     "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
@@ -340,18 +396,24 @@ def render_hybrid_video(
     sd.text((st_w // 2, st_h // 2), pal["stamp"], fill=(*ac_b, 240), font=f_stamp, anchor="mm")
     STAMP_IMG = STAMP_IMG.rotate(13, resample=Image.BICUBIC, expand=True)
 
-    # Pre-load beat assets & dynamic layout plan (never repeats adjacent layouts)
+    # Pre-load beat assets & strict anti-repeat layout plan (bans last 3 layouts + topic-seeded variety)
     prepared: list[dict[str, Any]] = []
     cur_t = 0.0
-    prev_layout = None
+    valid_layouts = list(LAYOUT_CYCLE)
+    recent_layouts: list[str] = []
+    layout_rng = np.random.default_rng(abs(hash(f"{niche}:{topic}")) % (2**31 - 1) or 101)
     for idx, b in enumerate(beats):
         dur = max(1.8, float(b.get("duration", 4.0)))
-        layout = b.get("layout")
-        if not layout or layout == prev_layout:
-            layout = LAYOUT_CYCLE[(idx) % len(LAYOUT_CYCLE)]
-            if layout == prev_layout:
-                layout = LAYOUT_CYCLE[(idx + 1) % len(LAYOUT_CYCLE)]
-        prev_layout = layout
+        requested = b.get("layout")
+        banned = set(recent_layouts[-3:])
+        if requested in valid_layouts and requested not in banned:
+            layout = requested
+        else:
+            candidates = [l for l in valid_layouts if l not in banned]
+            if not candidates:
+                candidates = [l for l in valid_layouts if l != (recent_layouts[-1] if recent_layouts else None)] or valid_layouts
+            layout = str(candidates[int(layout_rng.integers(0, len(candidates)))])
+        recent_layouts.append(layout)
         img_path = b.get("asset_path")
         plate = _load_or_make_plate(img_path, int(W * 1.18), int(H * 1.18), pal, seed=101 + idx * 17, crop_corner_wm=bool(b.get("crop_wm", False)))
         plate_dark = ImageEnhance.Brightness(plate.filter(ImageFilter.GaussianBlur(10))).enhance(0.36)
@@ -360,9 +422,13 @@ def render_hybrid_video(
         next_img = beats[min(len(beats) - 1, idx + 1)].get("asset_path") if len(beats) > 1 else img_path
         small_l = _load_or_make_plate(img_path, 520, 325, pal, seed=200 + idx, crop_corner_wm=bool(b.get("crop_wm", False)))
         small_r = _load_or_make_plate(next_img, 520, 325, pal, seed=300 + idx, crop_corner_wm=bool(b.get("crop_wm", False)))
+        cam_mode = _pick_non_repeating(CAMERA_MOTIONS, [x["cam_mode"] for x in prepared], layout_rng, window=3)
+        trans_mode = _pick_non_repeating(TRANSITION_STYLES, [x["trans_mode"] for x in prepared], layout_rng, window=2)
+        beat_stamp = _pick_non_repeating([pal["stamp"]] + STAMP_POOL, [x["stamp"] for x in prepared], layout_rng, window=3)
         prepared.append({
             "idx": idx, "start": cur_t, "end": cur_t + dur, "dur": dur,
-            "layout": layout, "line": b.get("line", ""),
+            "layout": layout, "cam_mode": cam_mode, "trans_mode": trans_mode, "stamp": beat_stamp,
+            "line": b.get("line", ""),
             "kicker": kicker, "h1": h1, "h2": h2, "stat": stat,
             "plate": plate, "plate_dark": plate_dark, "plate_mid": plate_mid,
             "small_l": small_l, "small_r": small_r,
@@ -556,8 +622,110 @@ def render_hybrid_video(
             _draw_tracked(ImageDraw.Draw(bg), W // 2, H - (170 if portrait else 104), pb["h1"], f_sans_k, (*ac_a, 235), tracking=8)
             frame = bg
 
+        elif layout == "stat_counter_slam":
+            sc_z, dx_c, dy_c = _camera_params(pb["cam_mode"], p, portrait)
+            bg = _ken_burns(pb["plate_dark"], W, H, sc_z, dx_c, dy_c).convert("RGBA")
+            gd = ImageDraw.Draw(bg)
+            grid_step = 80 if not portrait else 72
+            for gx in range(0, W, grid_step):
+                gd.line([gx, 0, gx, H], fill=(*ac_a, 24), width=1)
+            for gy in range(0, H, grid_step):
+                gd.line([0, gy, W, gy], fill=(*ac_a, 24), width=1)
+            emb = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            draw_embers(emb, t, 0.75)
+            bg.alpha_composite(emb)
+            in_p = _ease_out_expo(_clamp(lt / 0.45))
+            cy_s = H * (0.46 if portrait else 0.47)
+            _draw_tracked(gd, W // 2, cy_s - (170 if portrait else 160), pb["stamp"], f_sans_k, (*ac_b, int(245 * in_p)), tracking=10)
+            f_big = _fit_font(gd, pb["stat"], hero_fonts, 180 if portrait else 210, int(W * 0.86), min_sz=72)
+            _draw_glow_text(bg, (W // 2, cy_s - 20 + _lerp(42, 0, in_p)), pb["stat"], f_big, (*tx_main, int(255 * in_p)), (*ac_b, int(200 * in_p)), blur=22)
+            bar_w = int((W * 0.62 if portrait else W * 0.46) * _ease_out_expo(_clamp((lt - 0.25) / 0.55)))
+            if bar_w > 4:
+                ImageDraw.Draw(bg).rectangle([W // 2 - bar_w // 2, cy_s + 86, W // 2 + bar_w // 2, cy_s + 94], fill=(*ac_a, 245))
+            f_ctx = _fit_font(ImageDraw.Draw(bg), pb["h1"], FONT_SANS_CANDIDATES, 42 if portrait else 48, int(W * 0.82), min_sz=22)
+            _draw_glow_text(bg, (W // 2, cy_s + 148), pb["h1"], f_ctx, (*ac_a, int(245 * in_p)), (0, 0, 0, int(190 * in_p)), blur=8)
+            frame = bg
+
+        elif layout == "timeline_track":
+            sc_z, dx_c, dy_c = _camera_params(pb["cam_mode"], p, portrait)
+            bg = _ken_burns(pb["plate_dark"], W, H, sc_z, dx_c, dy_c).convert("RGBA")
+            bg.alpha_composite(Image.new("RGBA", (W, H), (*pal["bg_tint"], 165)))
+            rail_y = int(H * (0.63 if portrait else 0.72))
+            x0, x1 = int(W * 0.10), int(W * 0.90)
+            td = ImageDraw.Draw(bg)
+            td.line([x0, rail_y, x1, rail_y], fill=(*tx_sub, 120), width=4)
+            for tk in range(9):
+                tx = int(_lerp(x0, x1, tk / 8.0))
+                th_tk = 22 if tk % 2 == 0 else 12
+                td.line([tx, rail_y - th_tk, tx, rail_y + th_tk], fill=(*ac_a, 170), width=3)
+            px = int(_lerp(x0, x1, _ease_out_expo(_clamp(p * 1.15))))
+            td.line([x0, rail_y, px, rail_y], fill=(*ac_b, 255), width=7)
+            td.ellipse([px - 18, rail_y - 18, px + 18, rail_y + 18], fill=(*ac_b, 255), outline=(*tx_main, 255), width=4)
+            # Floating archival thumbnail above the rail
+            tw_c, th_c = (780, 480) if portrait else (740, 420)
+            thumb_card = Image.new("RGBA", (tw_c, th_c), (14, 15, 20, 255))
+            thumb_card.paste(pb["small_l"].resize((tw_c - 24, th_c - 24), Image.LANCZOS), (12, 12))
+            ImageDraw.Draw(thumb_card).rectangle([0, 0, tw_c - 1, th_c - 1], outline=(*ac_a, 215), width=4)
+            fly_t = _ease_out_expo(_clamp(lt / 0.42))
+            _paste_shadowed(bg, thumb_card, W * 0.5 + _lerp(-30, 30, p), H * (0.35 if portrait else 0.40) + _lerp(50, 0, fly_t), angle=_lerp(-1.4, 1.0, p))
+            _draw_tracked(ImageDraw.Draw(bg), W // 2, rail_y - (95 if portrait else 74), pb["kicker"], f_sans_k, (*ac_a, 250), tracking=8)
+            f_tl = _fit_font(ImageDraw.Draw(bg), pb["h2"], hero_fonts, 44 if portrait else 50, int(W * 0.80), min_sz=22)
+            _draw_glow_text(bg, (W // 2, rail_y + 62), pb["h2"], f_tl, (*tx_main, 255), (*ac_b, 150), blur=10)
+            frame = bg
+
+        elif layout == "cinematic_split_compare":
+            sc_z, dx_c, dy_c = _camera_params(pb["cam_mode"], p, portrait)
+            left_full = _ken_burns(pb["plate_mid"], W, H, sc_z, -24, dy_c).convert("RGBA")
+            right_src = pb["small_r"].resize((int(W * 1.12), int(H * 1.12)), Image.LANCZOS)
+            right_full = _ken_burns(right_src, W, H, _lerp(1.02, 1.12, p), 24, -dy_c).convert("RGBA")
+            bg = left_full.copy()
+            wipe = _ease_out_expo(_clamp((lt - 0.10) / 0.55))
+            if portrait:
+                split_y = int(H * _lerp(0.18, 0.50, wipe))
+                bg.paste(right_full.crop((0, split_y, W, H)), (0, split_y))
+                sd_c = ImageDraw.Draw(bg)
+                sd_c.line([0, split_y, W, split_y], fill=(*ac_b, 255), width=8)
+            else:
+                split_x = int(W * _lerp(0.16, 0.50, wipe))
+                bg.paste(right_full.crop((split_x, 0, W, H)), (split_x, 0))
+                sd_c = ImageDraw.Draw(bg)
+                sd_c.line([split_x, 0, split_x, H], fill=(*ac_b, 255), width=8)
+            bg.alpha_composite(SCRIM_BOT)
+            op_c = _ease_out_expo(_clamp((lt - 0.25) / 0.4))
+            _draw_tracked(ImageDraw.Draw(bg), W // 2, H - (220 if portrait else 136), pb["kicker"], f_sans_k, (*ac_a, int(245 * op_c)), tracking=8)
+            f_sc = _fit_font(ImageDraw.Draw(bg), pb["h1"], hero_fonts, 60 if portrait else 66, int(W * 0.86), min_sz=26)
+            _draw_glow_text(bg, (W // 2, H - (140 if portrait else 78)), pb["h1"], f_sc, (*tx_main, int(255 * op_c)), (0, 0, 0, int(210 * op_c)), blur=10)
+            frame = bg
+
+        elif layout == "spotlight_quote_card":
+            sc_z, dx_c, dy_c = _camera_params(pb["cam_mode"], p, portrait)
+            bg = _ken_burns(pb["plate_dark"], W, H, sc_z, dx_c, dy_c).convert("RGBA")
+            spot = Image.new("RGBA", (W, H), (4, 5, 8, 210))
+            spd = ImageDraw.Draw(spot)
+            r_x, r_y = int(W * (0.46 if portrait else 0.40)), int(H * (0.30 if portrait else 0.36))
+            spd.ellipse([W // 2 - r_x, H // 2 - r_y, W // 2 + r_x, H // 2 + r_y], fill=(24, 26, 36, 70))
+            bg.alpha_composite(spot.filter(ImageFilter.GaussianBlur(42)))
+            emb = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            draw_embers(emb, t, 0.85)
+            bg.alpha_composite(emb)
+            in_q = _ease_out_expo(_clamp(lt / 0.45))
+            cy_q = H * 0.48
+            qw = int((W * 0.72 if portrait else W * 0.54) * in_q)
+            qd = ImageDraw.Draw(bg)
+            if qw > 8:
+                qd.rectangle([W // 2 - qw // 2, cy_q - 150, W // 2 + qw // 2, cy_q - 144], fill=(*ac_b, 240))
+                qd.rectangle([W // 2 - qw // 2, cy_q + 150, W // 2 + qw // 2, cy_q + 156], fill=(*ac_a, 240))
+            _draw_tracked(qd, W // 2, cy_q - 188, pb["stamp"], f_sans_k, (*ac_a, int(245 * in_q)), tracking=10)
+            q_lines = _wrap_text(qd, pb["line"], _pick_font(hero_fonts, 54 if portrait else 58), int(W * (0.80 if portrait else 0.68)))[:4]
+            q_font = _pick_font(hero_fonts, 54 if portrait else 58)
+            start_qy = cy_q - (len(q_lines) - 1) * 34
+            for li, ln in enumerate(q_lines):
+                _draw_glow_text(bg, (W // 2, start_qy + li * 68 + _lerp(24, 0, in_q)), ln, q_font, (*tx_main, int(255 * in_q)), (*ac_b, int(130 * in_q)), blur=10)
+            frame = bg
+
         else:  # full_bleed_hero
-            bg = _ken_burns(pb["plate"], W, H, _lerp(1.0, 1.20, _smooth(p)), 0, _lerp(14, -14, p)).convert("RGBA")
+            sc_z, dx_c, dy_c = _camera_params(pb["cam_mode"], p, portrait)
+            bg = _ken_burns(pb["plate"], W, H, sc_z, dx_c, dy_c).convert("RGBA")
             emb = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             draw_embers(emb, t, 0.95)
             bg.alpha_composite(emb)
@@ -571,10 +739,19 @@ def render_hybrid_video(
             _draw_glow_text(bg, (W // 2, cy_base + ty), fb_txt, f_fb, (*tx_main, int(255 * op)), (*ac_b, int(170 * op)), blur=14)
             frame = bg
 
-        # Subtle transition flash punch
-        if lt < 0.18 and bi > 0:
-            fl = int((1 - lt / 0.18) ** 2 * 95)
-            frame.alpha_composite(Image.new("RGBA", (W, H), (*ac_a, fl)))
+        # Dynamic rotating beat transition (never repeats adjacent style)
+        if lt < 0.22 and bi > 0:
+            tp = lt / 0.22
+            tmode = pb.get("trans_mode", "accent_flash")
+            if tmode == "dip_black":
+                frame.alpha_composite(Image.new("RGBA", (W, H), (0, 0, 0, int((1 - tp) ** 2 * 225))))
+            elif tmode == "wipe_bar":
+                wx = int(W * tp)
+                ImageDraw.Draw(frame).rectangle([max(0, wx - 160), 0, wx, H], fill=(*ac_b, int((1 - tp) * 195)))
+            elif tmode == "soft_bloom":
+                frame.alpha_composite(Image.new("RGBA", (W, H), (*ac_b, int((1 - tp) ** 2 * 85))))
+            else:
+                frame.alpha_composite(Image.new("RGBA", (W, H), (*ac_a, int((1 - tp) ** 2 * 95))))
 
         if bar_h > 0:
             fd = ImageDraw.Draw(frame)
