@@ -74,9 +74,13 @@ def _lint_scene_html(html: str, min_bytes: int = 9000) -> tuple[bool, str]:
     # Reject external CDN links that hang headless offline capture
     if re.search(r"https?://fonts\.googleapis|cdn\.jsdelivr|unpkg\.com", low):
         return False, "external_cdn_blocked"
+    # Anti-clutter HUD gate: reject fake technical telemetry / circus labels
+    clutter_hits = re.findall(r"\b(fig\.?\s*\d|sec\.?\s*\d|sys-id|telemetry|status:|ref:\s*atlas|sector\s*//|lat\s*\d|atlas\s+telemetry|dissolution\s+rate|t\+\s*\d)", low)
+    if clutter_hits:
+        return False, f"hud_clutter_rejected({clutter_hits[:3]})"
     # Ensure meaningful graphic density (SVG shapes/paths/CSS layers)
-    shape_hits = len(re.findall(r"<(path|circle|ellipse|rect|line|polygon|polyline|text)\b", low))
-    if shape_hits < 8:
+    shape_hits = len(re.findall(r"<(path|circle|ellipse|rect|line|polygon|polyline)\b", low))
+    if shape_hits < 6:
         return False, f"low_visual_density(svg_shapes={shape_hits})"
     return True, "ok"
 
@@ -147,9 +151,12 @@ def _call_raw_html(router, prompt: str, timeout: int = 75) -> tuple[str, str]:
         return "", ""
     dir_pool = list(router.pick_models("director"))
     work_pool = list(router.pick_models("workhorse"))
-    # Prefer fast non-truncating models that consistently finish full HTML+SVG+__seek in 1 call
-    preferred = [m for m in ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.1-flash-lite"] if m in dir_pool + work_pool]
-    candidates = preferred + [m for m in dir_pool + work_pool if m not in preferred]
+    # HOURGLASS STANDARD: strong Director models FIRST (never lite models for hero visuals!)
+    strong_order = ["gemini-3.6-flash", "gemini-helium", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3-flash"]
+    all_avail = dir_pool + [m for m in work_pool if m not in dir_pool]
+    preferred = [m for m in strong_order if m in all_avail]
+    # Keep workhorse only as last-resort backup if director pool is completely on cooldown
+    candidates = preferred + [m for m in all_avail if m not in preferred and "lite" not in m] + [m for m in all_avail if "lite" in m]
     ua = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
     for mid in candidates[:6]:
         try:
@@ -248,10 +255,17 @@ Hero anchor text/number (BIG, ultra-readable, high contrast): "{beat['on_screen_
 Palette: {beat.get('mood_palette', ['#080C16', '#F59E0B', '#38BDF8'])}
 DO NOT repeat visual concepts of other beats: {avoid}
 
-QUALITY BAR — THINK LIKE A $5,000 VOX / KURZGESAGT / MAGNATESMEDIA FRAME:
-- Rich multi-layer composition (target 10,000–16,000 chars of clean, complete HTML + CSS + inline SVG — ALWAYS close </script></body></html>!).
-- Include intricate inline `<svg>` technical/scientific/editorial illustrations, dashed orbital/grid guides, animated glowing indicators, callout badges, subtle data bars/waveforms/ticks, and clean geometric framing matching THIS exact narration!
-- Follow **Bang Motion anti-slide rules**: ONE continuous living scene where elements move with depth parallax and camera drift — NEVER a static fade slide!
+QUALITY BAR — STRICT "HOURGLASS" MINIMAL CINEMA STANDARD (MANDATORY):
+- **PURE DARK CLEAN BACKGROUND** (#050810 or deep moody single-tone radial gradient). NO busy grids, NO faint crosshairs, NO corner badges!
+- **EXACTLY ONE GIANT, UNMISTAKABLE FOCAL HERO VISUAL** centered in the vertical frame (filling 55–68% of the canvas) — bold glowing silhouette, crisp layered SVG artwork or masked focal photo with vibrant rim contrast that explains the exact spoken idea IN 0.5 SECONDS without reading a single word!
+- **MAXIMUM 6–8 VISIBLE WORDS TOTAL** on the entire screen:
+  - 1 crisp, bold, centered hero title near the upper safe zone (`"{beat['on_screen_anchor']}"`)
+  - Optional 1 tiny 2–3 word label directly pointing to the hero object.
+- **STRICTLY FORBIDDEN (AUTO-REJECTED):**
+  - NO narration sentences or paragraphs on screen!
+  - NO fake technical codes: ZERO `FIG.`, `SEC.`, `SYS-ID`, `TELEMETRY`, `STATUS:`, `REF:`, `T+`, `LAT/LON`, `SECTOR //`, or bottom telemetry strips!
+  - NO cluttered multiple small boxes or competing side widgets — give the hero visual massive breathing space so the viewer's eyes LOCK ON immediately!
+- Smooth, hypnotic **Bang Motion** continuous motion: hero gently scales/breathes/rotates/pulses, glowing particles/arcs drift smoothly in `window.__seek(tSec)`.
 
 STRICT TECHNICAL RULES:
 1. Return ONLY raw HTML starting directly with `<!DOCTYPE html>` (NO JSON wrapper, NO markdown fences, NO explanations).
