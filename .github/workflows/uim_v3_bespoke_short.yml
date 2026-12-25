@@ -1,0 +1,59 @@
+name: UIM v3 Publish-Ready Bespoke Short
+
+on:
+  workflow_dispatch:
+    inputs:
+      niche:
+        description: "Niche (universe, ocean, history, mystery, ancient, inventions, facts)"
+        required: true
+        default: "universe"
+      topic:
+        description: "Optional topic override (leave blank for auto live outlier)"
+        required: false
+        default: ""
+      beats:
+        description: "Number of bespoke beats (5 = ~35-40s Short)"
+        required: true
+        default: "5"
+
+jobs:
+  bespoke_short:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg, fonts & Playwright Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-liberation fonts-dejavu
+          pip install -q pillow numpy requests google-genai playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Build publish-ready 9:16 bespoke Short
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          python3 uim_v2/13_bespoke_short_publisher.py \
+            --niche "${{ github.event.inputs.niche }}" \
+            --topic "${{ github.event.inputs.topic }}" \
+            --beats "${{ github.event.inputs.beats }}" \
+            --out-dir /tmp/uim_v3_short_out
+
+      - name: Upload Short MP4 + probe sheet + YouTube publish pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v3-bespoke-short
+          path: |
+            /tmp/uim_v3_short_out/uim_v3_bespoke_short_1080x1920.mp4
+            /tmp/uim_v3_short_out/uim_v3_short_probe.jpg
+            /tmp/uim_v3_short_out/uim_v3_short_pack.json
+            /tmp/uim_v3_short_out/short_beat_*.html
+          retention-days: 7
