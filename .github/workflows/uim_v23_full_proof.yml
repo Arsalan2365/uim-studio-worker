@@ -1,0 +1,33 @@
+name: UIM v2.3 Full Live End-to-End Proof
+
+on:
+  workflow_dispatch:
+
+jobs:
+  full-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install FFmpeg (libass) & deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null
+          pip install -q pillow numpy
+      - name: Run full live end-to-end proof
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python3 uim_v2/09_full_live_proof.py
+      - name: Upload full proof artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v23-full-proof
+          path: |
+            proof_out/uim_v23_full_proof.mp4
+            proof_out/uim_v23_proof_short.mp4
+            proof_out/proof_caption_check.jpg
+            proof_out/full_proof_report.json
