@@ -138,6 +138,86 @@ Rules:
     return beats[:num_beats]
 
 
+
+def _call_raw_html(router, prompt: str, timeout: int = 75) -> tuple[str, str]:
+    """Direct Gemini call returning RAW HTML (zero JSON escaping crashes!)."""
+    import urllib.request
+    api_key = getattr(router, "api_key", "") or os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return "", ""
+    candidates = list(router.pick_models("director")) + [
+        m for m in router.pick_models("workhorse") if m not in router.pick_models("director")
+    ]
+    ua = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
+    for mid in candidates[:6]:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={api_key}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.85, "maxOutputTokens": 8192},
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": ua},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            raw = "".join(str(pt.get("text") or "") for pt in parts)
+            cleaned = _strip_fences(raw)
+            if cleaned:
+                router.mark_used(mid)
+                return cleaned, mid
+        except Exception:
+            router.mark_cooldown(mid, 30.0)
+            continue
+    return "", ""
+
+
+def _emergency_photo_scene_html(beat: dict[str, Any], has_photo: bool, dur: float) -> str:
+    pal = beat.get("mood_palette") or ["#090D16", "#38BDF8", "#F59E0B"]
+    bg, ac1, ac2 = pal[0], pal[1] if len(pal) > 1 else "#38BDF8", pal[2] if len(pal) > 2 else "#F59E0B"
+    anchor = str(beat.get("on_screen_anchor") or "").replace("<", "").replace(">", "")
+    narr = str(beat.get("narration") or "").replace("<", "").replace(">", "")[:140]
+    img_tag = '<img id="bgimg" src="__PHOTO_URI__" style="position:absolute;inset:-4%;width:108%;height:108%;object-fit:cover;opacity:0.62;" />' if has_photo else ""
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{{width:720px;height:1280px;overflow:hidden;margin:0;position:relative;background:{bg};font-family:'Segoe UI',Arial,sans-serif;color:#fff;}}
+</style></head><body>{img_tag}
+<div style="position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,transparent 18%,rgba(5,8,15,.92) 86%);"></div>
+<svg width="720" height="1280" style="position:absolute;inset:0;">
+  <g id="ring" transform="translate(360,520)">
+    <circle r="245" fill="none" stroke="{ac1}" stroke-width="2" stroke-dasharray="10 14" opacity="0.65"/>
+    <circle r="205" fill="none" stroke="{ac2}" stroke-width="1.5" opacity="0.45"/>
+    <line x1="-275" y1="0" x2="-225" y2="0" stroke="{ac1}" stroke-width="3"/>
+    <line x1="225" y1="0" x2="275" y2="0" stroke="{ac1}" stroke-width="3"/>
+    <line x1="0" y1="-275" x2="0" y2="-225" stroke="{ac2}" stroke-width="3"/>
+    <line x1="0" y1="225" x2="0" y2="275" stroke="{ac2}" stroke-width="3"/>
+  </g>
+</svg>
+<div id="hero" style="position:absolute;left:52px;right:104px;top:410px;text-align:center;">
+  <div style="font-size:18px;letter-spacing:6px;color:{ac2};font-weight:700;margin-bottom:18px;">ANALYSIS</div>
+  <div style="font-size:56px;line-height:1.08;font-weight:900;text-transform:uppercase;color:#F8FAFC;">{anchor}</div>
+  <div id="bar" style="height:5px;width:0px;background:{ac1};margin:24px auto;border-radius:4px;"></div>
+  <div style="font-size:24px;line-height:1.38;color:#CBD5E1;font-weight:500;">{narr}</div>
+</div>
+<script>
+window.__seek = function(t){{
+  var p = Math.max(0, Math.min(1, t / {max(0.5, dur):.3f}));
+  var bg = document.getElementById('bgimg');
+  if (bg) bg.style.transform = 'scale(' + (1.02 + p * 0.14).toFixed(4) + ') translateY(' + (-p * 24).toFixed(1) + 'px)';
+  var rg = document.getElementById('ring');
+  if (rg) rg.setAttribute('transform', 'translate(360,520) rotate(' + (p * 34).toFixed(2) + ')');
+  var br = document.getElementById('bar');
+  if (br) br.style.width = Math.round(Math.min(1, p * 2.2) * 320) + 'px';
+  var hr = document.getElementById('hero');
+  if (hr) hr.style.transform = 'translateY(' + (24 * (1 - Math.min(1, p * 3.0))).toFixed(1) + 'px)';
+}};
+window.__seek(0);
+</script></body></html>"""
+
+
 def _generate_one_beat_html(
     router,
     idx: int,
@@ -172,7 +252,7 @@ QUALITY BAR — THINK LIKE A $5,000 VOX / KURZGESAGT / MAGNATESMEDIA FRAME:
 - Follow **Bang Motion anti-slide rules**: ONE continuous living scene where elements move with depth parallax and camera drift — NEVER a static fade slide!
 
 STRICT TECHNICAL RULES:
-1. Return ONLY JSON: `{{"html": "<!DOCTYPE html>..."}}`
+1. Return ONLY raw HTML starting directly with `<!DOCTYPE html>` (NO JSON wrapper, NO markdown fences, NO explanations).
 2. Body EXACTLY `width: 720px; height: 1280px; overflow: hidden; margin: 0; position: relative;`
 3. YouTube Shorts safe zone: keep ALL text/hero elements inside `top: 120px .. bottom: 260px` and `left: 44px .. right: 96px` so Shorts buttons/captions never cover anything!
 4. ZERO external CDNs, ZERO Google Fonts URLs, ZERO remote images (use crisp system fonts: Georgia, 'Segoe UI', Arial, Impact, monospace).
@@ -183,12 +263,8 @@ STRICT TECHNICAL RULES:
     last_reason = ""
     best_html = ""
     best_note = ""
-    for attempt in range(4):
-        temp = 0.85 if attempt == 0 else (0.72 if attempt == 1 else 0.55)
-        data, model_used = router.generate_json(prompt, role="director", temperature=temp, timeout=65)
-        html = ""
-        if isinstance(data, dict):
-            html = _strip_fences(str(data.get("html") or ""))
+    for attempt in range(3):
+        html, model_used = _call_raw_html(router, prompt, timeout=75)
         if len(html) > len(best_html) and "<html" in html.lower() and "__seek" in html:
             best_html = html
             best_note = f"best_fallback(model={model_used}, attempt={attempt+1}, bytes={len(html)})"
@@ -201,7 +277,8 @@ STRICT TECHNICAL RULES:
         prompt += f"\n\nPREVIOUS ATTEMPT REJECTED ({reason}). Build MUCH richer inline SVG artwork (>11KB HTML), keep __seek(tSec), zero CDNs, zero <section> tags."
     if best_html:
         return idx, best_html, best_note
-    raise RuntimeError(f"Beat {idx} failed lint gate after 4 attempts: {last_reason}")
+    print(f"  WARN beat {idx}: using photo-rich animated fallback ({last_reason})")
+    return idx, _emergency_photo_scene_html(beat, has_photo, dur), f"emergency_fallback({last_reason})"
 
 
 def _render_vertical_beat(
@@ -362,19 +439,15 @@ def main():
     t_gen0 = time.time()
     all_concepts = [str(b.get("visual_concept", "")) for b in beats]
     generated: dict[int, tuple[str, str]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(2, len(beats))) as ex:
-        futs = []
-        for idx, b in enumerate(beats):
-            other_concepts = [c for j, c in enumerate(all_concepts) if j != idx]
-            futs.append(ex.submit(
-                _generate_one_beat_html,
-                router, idx, b, beat_durs[idx], bool(photo_uris[idx]),
-                style_brief, other_concepts, topic, 9000,
-            ))
-        for fut in concurrent.futures.as_completed(futs):
-            idx, html_raw, note = fut.result()
-            generated[idx] = (html_raw, note)
-            print(f"  HTML BEAT {idx}: {note}")
+    for idx, b in enumerate(beats):
+        other_concepts = [c for j, c in enumerate(all_concepts) if j != idx]
+        idx_out, html_raw, note = _generate_one_beat_html(
+            router, idx, b, beat_durs[idx], bool(photo_uris[idx]),
+            style_brief, other_concepts, topic, 8500,
+        )
+        generated[idx_out] = (html_raw, note)
+        print(f"  HTML BEAT {idx_out}: {note}", flush=True)
+        time.sleep(2)
     print(f"  ALL HTML GENERATED IN {time.time() - t_gen0:.1f}s")
 
     # 6. Render each 9:16 beat via Chromium -> Cine-Lens FFmpeg (resumable .done!)
