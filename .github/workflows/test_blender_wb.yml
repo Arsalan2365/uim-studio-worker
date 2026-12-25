@@ -1,0 +1,31 @@
+name: Test Blender Workbench CPU 1-Frame
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bench-wb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Blender & headless OpenGL (Mesa llvmpipe / Xvfb)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender xvfb libgl1-mesa-dri mesa-utils
+          blender --version | head -n 3
+
+      - name: Render 1 test frame & time it
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" blender -b --factory-startup --python-exit-code 1 -P uim_v2/test_blender_wb.py
+          ls -lh /tmp/wb_bench_frame.png
+          mkdir -p wb_out && cp /tmp/wb_bench_frame.png wb_out/
+
+      - name: Upload test frame
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-wb-1frame
+          path: wb_out/wb_bench_frame.png
+          retention-days: 3
