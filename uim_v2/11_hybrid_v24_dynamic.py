@@ -231,7 +231,7 @@ def main() -> None:
     asset_report: list[dict[str, Any]] = []
     beat_assets: list[str | None] = []
     for idx, b in enumerate(raw_beats):
-        raw_q = str(b.get("visual_query") or b.get("query") or topic)
+        raw_q = str(b.get("search_query") or b.get("visual_query") or b.get("query") or topic)
         clean_q = fetcher.clean_subject_query(raw_q, max_words=5)
         dest = str(assets_dir / f"beat_{idx:02d}.jpg")
         res = fetcher.fetch_archival_image(
@@ -297,7 +297,7 @@ def main() -> None:
     comp_beats_16x9: list[dict[str, Any]] = []
     for idx, b in enumerate(raw_beats):
         line = str(b.get("on_screen_text") or b.get("narration") or topic).strip()
-        kicker = str(b.get("kicker") or f"{niche.upper()}  •  {topic[:28].upper()}")
+        kicker = str(b.get("kicker") or niche.upper())
         layout = LAYOUT_ROTATION[idx % len(LAYOUT_ROTATION)]
         comp_beats_16x9.append({
             "duration": beat_durs[idx],
@@ -326,9 +326,9 @@ def main() -> None:
         str(out_dir / "captions_16x9.ass"),
         play_res_x=1920,
         play_res_y=1080,
-        font_size=50,
-        margin_lr=120,
-        margin_v=72,
+        font_size=40,
+        margin_lr=140,
+        margin_v=14,
     )
     final_16x9 = str(out_dir / "uim_v24_16x9.mp4")
     burned_16 = _burn_ass_captions(raw_16x9, ass_16x9, final_16x9)
@@ -352,7 +352,7 @@ def main() -> None:
             "layout": ["hero_bleed", "stat_slam", "quote_focus", "hero_bleed"][idx % 4],
             "asset_path": b["asset_path"],
             "line": _clean_short_line(b["line"], max_chars=42),
-            "kicker": topic[:24].upper(),
+            "kicker": niche.upper(),
         })
         acc += take
 
@@ -380,9 +380,9 @@ def main() -> None:
         str(out_dir / "captions_9x16.ass"),
         play_res_x=1080,
         play_res_y=1920,
-        font_size=56,
-        margin_lr=90,
-        margin_v=210,
+        font_size=54,
+        margin_lr=84,
+        margin_v=360,
     )
     final_9x16 = str(out_dir / "uim_v24_short_9x16.mp4")
     burned_9 = _burn_ass_captions(raw_9x16, ass_9x16, final_9x16)
