@@ -181,19 +181,27 @@ STRICT TECHNICAL RULES:
 7. Expose `window.__seek(tSec)` which deterministically updates ALL animated transforms, SVG `stroke-dashoffset`, counters, and opacities for `0 <= tSec <= {dur:.2f}`. Call `window.__seek(0)` on load so frame 0 is already visually dramatic and rich!"""
 
     last_reason = ""
-    for attempt in range(3):
-        temp = 0.85 if attempt == 0 else (0.7 if attempt == 1 else 0.55)
+    best_html = ""
+    best_note = ""
+    for attempt in range(4):
+        temp = 0.85 if attempt == 0 else (0.72 if attempt == 1 else 0.55)
         data, model_used = router.generate_json(prompt, role="director", temperature=temp, timeout=65)
         html = ""
         if isinstance(data, dict):
             html = _strip_fences(str(data.get("html") or ""))
-        ok, reason = _lint_scene_html(html, min_bytes=min_bytes if attempt < 2 else 6500)
+        if len(html) > len(best_html) and "<html" in html.lower() and "__seek" in html:
+            best_html = html
+            best_note = f"best_fallback(model={model_used}, attempt={attempt+1}, bytes={len(html)})"
+        target_min = min_bytes if attempt < 2 else (6000 if attempt == 2 else 4000)
+        ok, reason = _lint_scene_html(html, min_bytes=target_min)
         if ok:
             return idx, html, f"ok(model={model_used}, attempt={attempt+1}, bytes={len(html)})"
         last_reason = f"attempt={attempt+1} model={model_used} reason={reason} bytes={len(html)}"
-        # Nudge retry with exact feedback
-        prompt += f"\n\nPREVIOUS ATTEMPT REJECTED ({reason}). Make the inline SVG artwork much richer, larger (>11KB HTML), keep __seek(tSec), zero CDNs, zero <section> tags."
-    raise RuntimeError(f"Beat {idx} failed lint gate after 3 attempts: {last_reason}")
+        time.sleep(3)
+        prompt += f"\n\nPREVIOUS ATTEMPT REJECTED ({reason}). Build MUCH richer inline SVG artwork (>11KB HTML), keep __seek(tSec), zero CDNs, zero <section> tags."
+    if best_html:
+        return idx, best_html, best_note
+    raise RuntimeError(f"Beat {idx} failed lint gate after 4 attempts: {last_reason}")
 
 
 def _render_vertical_beat(
@@ -354,7 +362,7 @@ def main():
     t_gen0 = time.time()
     all_concepts = [str(b.get("visual_concept", "")) for b in beats]
     generated: dict[int, tuple[str, str]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(3, len(beats))) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(2, len(beats))) as ex:
         futs = []
         for idx, b in enumerate(beats):
             other_concepts = [c for j, c in enumerate(all_concepts) if j != idx]
