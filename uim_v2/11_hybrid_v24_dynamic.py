@@ -258,16 +258,14 @@ def main() -> None:
     # 4. Permanent Charon TTS narration
     full_script = " ".join(str(b.get("narration") or b.get("text") or "").strip() for b in raw_beats).strip()
     vo_wav = str(out_dir / "charon_vo.wav")
-    tts_res = tts_mod.synthesize_charon_wav(full_script, vo_wav, router=router)
+    tts_res = tts_mod.synthesize_charon_tts(full_script, vo_wav)
     if not tts_res.get("ok"):
         raise RuntimeError(f"Charon TTS failed: {tts_res}")
-    total_dur = float(tts_res.get("duration_sec") or target_dur)
+    total_dur = float(tts_res.get("duration_sec") or tts_mod.get_wav_duration_sec(vo_wav) or target_dur)
     print(f"[4/7] TTS: model={tts_res.get('model')} voice={tts_res.get('voice')} dur={total_dur:.2f}s")
 
     # Build duration-weighted word timestamps & captions
-    cap_res = tts_mod.build_captions_from_script(full_script, total_dur, str(out_dir))
-    words_all = cap_res.get("words") or []
-    chunks_all = cap_res.get("chunks") or []
+    words_all = tts_mod.build_weighted_word_timestamps(full_script, max(1.0, total_dur - 0.3))
     # Keep chunks crisp for both 16:9 and 9:16 (max 4 words per chunk so zero overflow!)
     compact_chunks: list[dict[str, Any]] = []
     for i in range(0, len(words_all), 4):
@@ -407,15 +405,13 @@ def main() -> None:
     )
 
     # 7. Outlier-grounded Packaging & SEO
-    packaging = pkg_mod.generate_packaging_pack(
-        topic=topic,
-        niche=niche,
-        script_summary=full_script[:600],
-        beat_durs=beat_durs,
-        beat_lines=[str(b.get("narration") or "") for b in raw_beats],
-        outliers=outliers,
-        router=router,
-    )
+    chapters_meta = []
+    acc_t = 0.0
+    for idx, b in enumerate(raw_beats[:6]):
+        nar = str(b.get("narration") or b.get("text") or "").strip()
+        chapters_meta.append({"title": nar[:42], "start_sec": round(acc_t, 2)})
+        acc_t += beat_durs[idx]
+    packaging = pkg_mod.build_packaging_pack(topic, niche, chapters_meta, outliers=outliers, router=router)
     print(f"[7/7] PACKAGING DONE: title={packaging.get('recommended_title')}")
 
     report = {
