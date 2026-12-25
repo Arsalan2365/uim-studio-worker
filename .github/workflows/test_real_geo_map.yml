@@ -1,0 +1,28 @@
+name: UIM Real Geo Map Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render-geo-map:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Pillow
+        run: pip install -q pillow
+
+      - name: Render real georeferenced Natural Earth showcase
+        run: python3 uim_v2/04_real_geo_map.py --cache-dir /tmp/geo_cache --out real_geo_map_showcase.jpg
+
+      - name: Upload showcase artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-geo-map-showcase
+          path: real_geo_map_showcase.jpg
