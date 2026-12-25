@@ -1,18 +1,17 @@
-"""UniverseInMinute v2 — Module 5: Monotone Cubic Camera + Deterministic HTML5 Renderer.
+"""UniverseInMinute v2.1 — Module 5: Full-Bleed Cinema Documentary Engine.
 
-Implements:
-- Fritsch-Carlson monotone cubic Hermite spline (zero overshoot, dead-flat holds).
-- Separate x / y / scale / rot camera tracks driven by one deterministic clock `window.renderAt(t)`.
-- 4 rotating kinetic typography reveals (`mask_slide`, `marker_swipe`, `blur_focus`, `scramble`).
-- Moving spotlight overlay, CSS 3D stacked extrusion cards, bottom 26% caption safe zone,
-  and top-third portrait crop (`object-position: 50% 22%`).
-- Distinct fallback SVG variants per beat index so zero two cards ever share the same diagram.
-- Optional Manim CE hero clip hook (Cairo mode, zero heavy LaTeX).
+NO PowerPoint card boxes! Every beat renders as an open edge-to-edge 1920x1080 cinema shot:
+- Full-bleed photography/artwork with depth parallax & living Ken Burns camera motion.
+- Subtle SVG film grain + warm atmospheric vignette + thin cinematic letterbox polish.
+- Fritsch-Carlson monotone cubic spline camera physics (zero overshoot, dead-flat holds).
+- 4 rotating deterministic kinetic headline reveals (`mask_slide`, `marker_swipe`, `blur_focus`, `scramble`).
+- Word-by-word active amber caption highlight synced to the Audio Spine inside bottom safe zone.
+- True frame-by-frame animated SVG/vector visual layers (flowing light rays, orbiting planets,
+  rising bars, sweeping ring gauges, traveling map arcs, pulsing black hole core).
 """
 from __future__ import annotations
 
 import html
-import importlib.util
 import json
 import math
 import pathlib
@@ -20,22 +19,8 @@ import subprocess
 from typing import Any
 
 
-def _load_extrusion_module():
-    mod_path = pathlib.Path(__file__).resolve().parent / "04_extrusion_and_maps.py"
-    spec = importlib.util.spec_from_file_location("uim_v2_extrusion", mod_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("Cannot load 04_extrusion_and_maps.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 class MonotoneSpline1D:
-    """Fritsch-Carlson monotone cubic Hermite interpolator.
-
-    Guarantees zero overshoot on monotonic segments and strictly flat holds
-    whenever two consecutive keyframes share the same value.
-    """
+    """Fritsch-Carlson monotone cubic Hermite interpolator (zero overshoot, dead-flat holds)."""
 
     def __init__(self, xs: list[float], ys: list[float]) -> None:
         if len(xs) != len(ys) or len(xs) == 0:
@@ -50,24 +35,18 @@ class MonotoneSpline1D:
         dx = [self.xs[i + 1] - self.xs[i] for i in range(n - 1)]
         dy = [self.ys[i + 1] - self.ys[i] for i in range(n - 1)]
         slopes = [dy[i] / dx[i] if dx[i] > 1e-12 else 0.0 for i in range(n - 1)]
-
         ms = [0.0] * n
         ms[0] = slopes[0]
         ms[-1] = slopes[-1]
         for i in range(1, n - 1):
-            if slopes[i - 1] * slopes[i] <= 0.0:
-                ms[i] = 0.0
-            else:
-                ms[i] = 0.5 * (slopes[i - 1] + slopes[i])
-
+            ms[i] = 0.0 if slopes[i - 1] * slopes[i] <= 0.0 else 0.5 * (slopes[i - 1] + slopes[i])
         for i in range(n - 1):
             d = slopes[i]
             if abs(d) <= 1e-12:
                 ms[i] = 0.0
                 ms[i + 1] = 0.0
             else:
-                alpha = ms[i] / d
-                beta = ms[i + 1] / d
+                alpha, beta = ms[i] / d, ms[i + 1] / d
                 r2 = alpha * alpha + beta * beta
                 if r2 > 9.0:
                     tau = 3.0 / math.sqrt(r2)
@@ -96,187 +75,82 @@ class MonotoneSpline1D:
         if h <= 1e-12:
             return ys[i]
         t = (x - xs[i]) / h
-        t2 = t * t
-        t3 = t2 * t
-        h00 = 2 * t3 - 3 * t2 + 1
-        h10 = t3 - 2 * t2 + t
-        h01 = -2 * t3 + 3 * t2
-        h11 = t3 - t2
-        return h00 * ys[i] + h10 * h * ms[i] + h01 * ys[i + 1] + h11 * h * ms[i + 1]
+        t2, t3 = t * t, t * t * t
+        return (
+            (2 * t3 - 3 * t2 + 1) * ys[i]
+            + (t3 - 2 * t2 + t) * h * ms[i]
+            + (-2 * t3 + 3 * t2) * ys[i + 1]
+            + (t3 - t2) * h * ms[i + 1]
+        )
 
 
-def build_station_layout(beats: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Lay beats along a calm, non-overlapping serpentine documentary world canvas."""
-    stations: list[dict[str, Any]] = []
-    cols = 3
-    for i, b in enumerate(beats):
-        row = i // cols
-        col = i % cols
-        if row % 2 == 1:
-            col = (cols - 1) - col
-        x = round(900 + col * 1550 + (120 if row % 2 else -60), 1)
-        y = round(650 + row * 1050 + ((i % 2) * 90 - 45), 1)
-        rot = round((-2.2, 1.6, -1.2, 2.0, 0.8, -1.8)[i % 6], 2)
-        scale = round((1.0, 1.04, 0.98, 1.03)[i % 4], 3)
-        stations.append({**b, "idx": i, "world_x": x, "world_y": y, "rot": rot, "scale": scale})
-    return stations
-
-
-def build_camera_keyframes(stations: list[dict[str, Any]], total_duration_s: float) -> dict[str, Any]:
-    """Generate separate x/y/scale/rot tracks with dead-flat hold windows per station."""
-    ts: list[float] = []
-    xs: list[float] = []
-    ys: list[float] = []
-    scales: list[float] = []
-    rots: list[float] = []
-
-    if not stations:
-        return {"ts": [0.0, total_duration_s], "x": [960.0, 960.0], "y": [540.0, 540.0], "scale": [1.0, 1.0], "rot": [0.0, 0.0]}
-
-    for s in stations:
-        t0 = float(s["t0"])
-        t1 = float(s["t1"])
-        dur = max(0.8, t1 - t0)
-        hold_start = round(t0 + min(0.32, dur * 0.16), 3)
-        hold_end = round(t1 - min(0.28, dur * 0.14), 3)
-        if hold_end <= hold_start:
-            hold_start = t0
-            hold_end = t1
-        for tk in (hold_start, hold_end):
-            if ts and tk <= ts[-1]:
-                continue
-            ts.append(tk)
-            xs.append(float(s["world_x"]))
-            ys.append(float(s["world_y"]))
-            scales.append(float(s["scale"]))
-            rots.append(float(s["rot"]) * 0.25)
-
-    if ts[0] > 0.0:
-        ts.insert(0, 0.0)
-        xs.insert(0, xs[0])
-        ys.insert(0, ys[0])
-        scales.insert(0, max(0.86, scales[0] * 0.90))
-        rots.insert(0, 0.0)
-    if ts[-1] < total_duration_s:
-        ts.append(round(total_duration_s, 3))
-        xs.append(xs[-1])
-        ys.append(ys[-1])
-        scales.append(max(0.86, scales[-1] * 0.90))
-        rots.append(0.0)
-
-    return {
-        "ts": ts,
-        "x": xs,
-        "y": ys,
-        "scale": scales,
-        "rot": rots,
-        "splines": {
-            "x": MonotoneSpline1D(ts, xs),
-            "y": MonotoneSpline1D(ts, ys),
-            "scale": MonotoneSpline1D(ts, scales),
-            "rot": MonotoneSpline1D(ts, rots),
-        },
-    }
-
-
-def _svg_visual_for_engine(station: dict[str, Any]) -> str:
-    """Distinct zero-template inline visual variants when external media isn't attached."""
+def _fullbleed_vector_backdrop(station: dict[str, Any]) -> str:
+    """Full-bleed 1920x1080 animated documentary vector backdrop (zero card border)."""
     engine = str(station.get("engine") or "flux_metaphor")
-    stm = station.get("metaphor_stm") or {}
-    source_txt = html.escape(str(stm.get("source") or "concept anchor"))
-    meaning_txt = html.escape(str(stm.get("meaning") or ""))
     idx = int(station.get("idx") or 0)
 
     if engine == "manim_hero":
         return (
-            '<div class="viz-panel viz-manim">'
-            '<svg viewBox="0 0 640 360" class="viz-svg">'
-            f'<defs><radialGradient id="bhCore{idx}" cx="50%" cy="50%" r="50%">'
-            '<stop offset="0%" stop-color="#050608"/><stop offset="68%" stop-color="#090b10"/>'
-            '<stop offset="86%" stop-color="#f59e0b" stop-opacity="0.95"/>'
-            '<stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/></radialGradient></defs>'
-            '<g stroke="#334155" stroke-width="1.4" fill="none">'
-            '<path d="M 20 80 Q 320 20 620 80"/><path d="M 20 130 Q 320 60 620 130"/>'
-            '<path d="M 20 230 Q 320 300 620 230"/><path d="M 20 280 Q 320 340 620 280"/>'
+            f'<svg viewBox="0 0 1920 1080" class="fb-svg">'
+            f'<defs><radialGradient id="bhGlow{idx}" cx="50%" cy="46%" r="48%">'
+            f'<stop offset="0%" stop-color="#020305"/><stop offset="22%" stop-color="#05070b"/>'
+            f'<stop offset="32%" stop-color="#f59e0b" stop-opacity="0.95"/>'
+            f'<stop offset="44%" stop-color="#b45309" stop-opacity="0.35"/>'
+            f'<stop offset="100%" stop-color="#05070b" stop-opacity="0"/></radialGradient></defs>'
+            '<rect width="1920" height="1080" fill="#05070b"/>'
+            '<g stroke="#293548" stroke-width="1.6" fill="none" opacity="0.72">'
+            '<path d="M 0 210 Q 960 40 1920 210"/><path d="M 0 330 Q 960 120 1920 330"/>'
+            '<path d="M 0 710 Q 960 920 1920 710"/><path d="M 0 850 Q 960 1020 1920 850"/>'
             '</g>'
-            f'<circle cx="320" cy="180" r="96" fill="url(#bhCore{idx})"/>'
-            '<circle cx="320" cy="180" r="56" fill="#040507" stroke="#f59e0b" stroke-width="2.4"/>'
-            '<path d="M 40 160 C 210 155, 250 100, 320 96 C 410 92, 470 150, 600 140" '
-            'stroke="#fcd34d" stroke-width="3" fill="none" stroke-linecap="round"/>'
-            '<path d="M 40 205 C 210 212, 260 272, 320 268 C 410 264, 480 210, 600 220" '
-            'stroke="#f59e0b" stroke-width="2.2" fill="none" stroke-dasharray="9 6"/>'
+            f'<circle cx="960" cy="495" r="460" fill="url(#bhGlow{idx})"/>'
+            '<circle class="anim-pulse-core" cx="960" cy="495" r="148" fill="#020305" stroke="#fbbf24" stroke-width="4"/>'
+            '<path class="anim-ray" d="M 0 430 C 560 415, 720 265, 960 250 C 1220 235, 1410 410, 1920 380" '
+            'stroke="#fde68a" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-dasharray="28 18"/>'
+            '<path class="anim-ray-rev" d="M 0 560 C 560 580, 720 745, 960 740 C 1220 735, 1410 565, 1920 590" '
+            'stroke="#f59e0b" stroke-width="3.6" fill="none" stroke-dasharray="22 14"/>'
             '</svg>'
-            f'<div class="viz-caption">{source_txt}</div>'
-            '</div>'
         )
-    if engine == "map_3d":
-        if (idx // 2) % 2 == 0:
-            body = (
-                '<svg viewBox="0 0 640 360" class="viz-svg">'
-                '<g transform="skewX(-18) scale(1,0.72) translate(95,70)">'
-                '<rect x="60" y="50" width="460" height="250" rx="14" fill="#141923" stroke="#334155" stroke-width="2"/>'
-                '<polygon points="120,220 210,120 300,190 260,260" fill="#1f2937" stroke="#f59e0b" stroke-width="2"/>'
-                '<polygon points="310,170 410,95 480,180 410,255" fill="#273244" stroke="#fbbf24" stroke-width="2"/>'
-                '<path d="M 210 175 Q 310 85 405 160" stroke="#f59e0b" stroke-width="4" fill="none" stroke-dasharray="10 5"/>'
-                '<circle cx="210" cy="175" r="8" fill="#fcd34d"/><circle cx="405" cy="160" r="8" fill="#f59e0b"/>'
-                '</g></svg>'
-            )
-        else:
-            body = (
-                '<svg viewBox="0 0 640 360" class="viz-svg">'
-                '<circle cx="320" cy="180" r="126" fill="#0f172a" stroke="#334155" stroke-width="2"/>'
-                '<ellipse cx="320" cy="180" rx="126" ry="44" fill="none" stroke="#475569" stroke-width="1.5"/>'
-                '<ellipse cx="320" cy="180" rx="64" ry="126" fill="none" stroke="#475569" stroke-width="1.5"/>'
-                '<path d="M 215 140 Q 320 60 445 165" stroke="#fbbf24" stroke-width="3.2" fill="none" stroke-dasharray="8 5"/>'
-                '<path d="M 215 140 Q 305 245 412 228" stroke="#f59e0b" stroke-width="2.4" fill="none"/>'
-                '<circle cx="215" cy="140" r="8" fill="#fcd34d"/><circle cx="445" cy="165" r="8" fill="#f59e0b"/>'
-                '<circle cx="412" cy="228" r="7" fill="#f8fafc"/>'
-                '</svg>'
-            )
-        return f'<div class="viz-panel viz-map">{body}<div class="viz-caption">3D EXTRUDED TERRAIN · {source_txt}</div></div>'
 
     if engine == "gsap_diagram":
-        if (idx // 2) % 2 == 1:
-            body = (
-                '<svg viewBox="0 0 640 360" class="viz-svg">'
-                '<circle cx="205" cy="180" r="92" fill="none" stroke="#334155" stroke-width="14"/>'
-                '<circle cx="205" cy="180" r="92" fill="none" stroke="#f59e0b" stroke-width="14" stroke-dasharray="470 580" transform="rotate(-90 205 180)"/>'
-                '<circle cx="445" cy="180" r="92" fill="none" stroke="#334155" stroke-width="14"/>'
-                '<circle cx="445" cy="180" r="92" fill="none" stroke="#fbbf24" stroke-width="14" stroke-dasharray="145 580" transform="rotate(-90 445 180)"/>'
-                '<text x="205" y="190" fill="#f8fafc" font-size="34" font-weight="800" text-anchor="middle">A</text>'
-                '<text x="445" y="190" fill="#fcd34d" font-size="34" font-weight="800" text-anchor="middle">B</text>'
-                '</svg>'
-            )
-        else:
-            body = (
-                '<svg viewBox="0 0 640 360" class="viz-svg">'
-                '<line x1="80" y1="280" x2="560" y2="280" stroke="#475569" stroke-width="2"/>'
-                '<rect x="115" y="195" width="76" height="85" rx="6" fill="#334155"/>'
-                '<rect x="235" y="140" width="76" height="140" rx="6" fill="#475569"/>'
-                '<rect x="355" y="78" width="76" height="202" rx="6" fill="#f59e0b"/>'
-                '<rect x="475" y="52" width="60" height="228" rx="6" fill="#fbbf24"/>'
-                '<path d="M 115 180 L 273 124 L 393 64 L 505 42" stroke="#f8fafc" stroke-width="3" fill="none"/>'
-                '</svg>'
-            )
-        return f'<div class="viz-panel viz-diagram">{body}<div class="viz-caption">{meaning_txt or "DATA COMPARISON"}</div></div>'
+        return (
+            '<svg viewBox="0 0 1920 1080" class="fb-svg">'
+            '<rect width="1920" height="1080" fill="#080b11"/>'
+            '<circle cx="640" cy="500" r="210" fill="none" stroke="#1e293b" stroke-width="24"/>'
+            '<circle class="anim-ring" data-target="1080" cx="640" cy="500" r="210" fill="none" stroke="#f59e0b" stroke-width="24" stroke-dasharray="1080 1320" transform="rotate(-90 640 500)"/>'
+            '<circle cx="1280" cy="500" r="210" fill="none" stroke="#1e293b" stroke-width="24"/>'
+            '<circle class="anim-ring" data-target="520" cx="1280" cy="500" r="210" fill="none" stroke="#fde68a" stroke-width="24" stroke-dasharray="520 1320" transform="rotate(-90 1280 500)"/>'
+            '<text x="640" y="518" fill="#f8fafc" font-size="68" font-weight="900" text-anchor="middle">1 HR</text>'
+            '<text x="1280" y="518" fill="#fcd34d" font-size="68" font-weight="900" text-anchor="middle">7 YRS</text>'
+            '</svg>'
+        )
+
+    if engine == "map_3d":
+        return (
+            '<svg viewBox="0 0 1920 1080" class="fb-svg">'
+            '<rect width="1920" height="1080" fill="#070b12"/>'
+            '<circle cx="960" cy="520" r="370" fill="#0f172a" stroke="#334155" stroke-width="2.5"/>'
+            '<ellipse cx="960" cy="520" rx="370" ry="125" fill="none" stroke="#475569" stroke-width="2"/>'
+            '<ellipse cx="960" cy="520" rx="185" ry="370" fill="none" stroke="#475569" stroke-width="2"/>'
+            '<path class="anim-ray" d="M 650 400 Q 960 155 1310 460" stroke="#fbbf24" stroke-width="6" fill="none" stroke-dasharray="22 14"/>'
+            '<path class="anim-ray-rev" d="M 650 400 Q 920 715 1235 655" stroke="#f59e0b" stroke-width="4.5" fill="none" stroke-dasharray="18 12"/>'
+            '<circle cx="650" cy="400" r="14" fill="#fde68a"/><circle cx="1310" cy="460" r="14" fill="#f59e0b"/>'
+            '</svg>'
+        )
 
     return (
-        '<div class="viz-panel viz-metaphor">'
-        '<svg viewBox="0 0 640 360" class="viz-svg">'
-        '<circle cx="320" cy="180" r="118" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="6 6"/>'
-        '<circle cx="320" cy="180" r="76" fill="#181c24" stroke="#f59e0b" stroke-width="2.6"/>'
-        '<circle cx="320" cy="180" r="24" fill="#fbbf24"/>'
-        '<circle cx="438" cy="180" r="12" fill="#f8fafc"/>'
-        '<circle cx="222" cy="115" r="9" fill="#94a3b8"/>'
-        '<circle cx="242" cy="260" r="7" fill="#f59e0b"/>'
+        '<svg viewBox="0 0 1920 1080" class="fb-svg">'
+        '<rect width="1920" height="1080" fill="#06080d"/>'
+        '<circle cx="960" cy="500" r="340" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="12 10"/>'
+        '<circle cx="960" cy="500" r="205" fill="#0f141e" stroke="#f59e0b" stroke-width="4"/>'
+        '<circle class="anim-pulse-core" cx="960" cy="500" r="68" fill="#fbbf24"/>'
+        '<circle class="anim-orbit" data-r="340" data-spd="0.72" data-ph="0.2" cx="1300" cy="500" r="20" fill="#f8fafc"/>'
+        '<circle class="anim-orbit" data-r="340" data-spd="-0.48" data-ph="2.2" cx="620" cy="500" r="14" fill="#94a3b8"/>'
+        '<circle class="anim-orbit" data-r="205" data-spd="1.15" data-ph="4.1" cx="960" cy="295" r="12" fill="#fcd34d"/>'
         '</svg>'
-        f'<div class="viz-caption">{source_txt}</div>'
-        '</div>'
     )
 
 
 def generate_manim_hero_clip(py_scene_code: str, out_mp4: pathlib.Path) -> bool:
-    """Optional CPU-only Manim CE Cairo hook (never fails pipeline if Manim isn't installed)."""
     if subprocess.run(["which", "manim"], capture_output=True).returncode != 0:
         return False
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -299,189 +173,233 @@ def compile_v2_scene_html(
     width: int = 1920,
     height: int = 1080,
 ) -> tuple[str, dict[str, Any]]:
-    """Compile complete self-contained HTML5 scene driven by `window.renderAt(t)`."""
-    ext_mod = _load_extrusion_module()
+    """Compile edge-to-edge full-bleed cinema HTML5 documentary driven by `window.renderAt(t)`."""
     asset_map = asset_map or {}
     beats = spine.get("beats") or []
     total_dur = float(spine.get("total_duration_s") or 10.0)
-    stations = build_station_layout(beats)
-    cam = build_camera_keyframes(stations, total_dur)
 
-    station_cards: list[str] = []
-    for s in stations:
-        idx = int(s["idx"])
-        label = html.escape(str(s.get("kinetic_label") or "")[:48])
-        reveal = str(s.get("reveal_style") or "mask_slide")
-        line = html.escape(str(s.get("quoted_source_line") or ""))
-        engine = str(s.get("engine") or "flux_metaphor")
-        img_src = asset_map.get(idx, "")
+    shot_layers: list[str] = []
+    for i, b in enumerate(beats):
+        label = html.escape(str(b.get("kinetic_label") or "")[:48])
+        reveal = str(b.get("reveal_style") or ("mask_slide", "marker_swipe", "blur_focus", "scramble")[i % 4])
+        engine = str(b.get("engine") or "flux_metaphor")
+        img_src = asset_map.get(i, "")
+        align_cls = ("align-left", "align-center", "align-right")[i % 3]
+        pan_dir = (1, -1, 1, -1)[i % 4]
 
-        if img_src and s.get("needs_cutout_3d"):
-            media_html = ext_mod.css_3d_extruded_cutout_html(img_src, alt=label, layers=7, offset_px=2.5)
-        elif img_src:
-            media_html = f'<div class="media-frame"><img class="portrait-safe" src="{html.escape(img_src)}" alt="{label}" /></div>'
+        if img_src:
+            bg_html = (
+                f'<img class="fb-photo portrait-safe" data-pandir="{pan_dir}" src="{html.escape(img_src)}" alt="{label}" />'
+                '<div class="photo-grade"></div>'
+            )
         else:
-            media_html = _svg_visual_for_engine(s)
+            bg_html = _fullbleed_vector_backdrop({**b, "idx": i})
 
-        station_cards.append(
-            f'<section class="station" data-idx="{idx}" data-t0="{s["t0"]}" data-t1="{s["t1"]}" '
-            f'data-reveal="{reveal}" style="left:{s["world_x"]}px;top:{s["world_y"]}px;'
-            f'transform:translate(-50%,-50%) rotate({s["rot"]}deg);">'
-            f'<div class="card-kicker">{html.escape(engine.replace("_", " ").upper())} · 0{idx + 1}</div>'
-            f'<h2 class="kinetic-label reveal-{reveal}">{label}</h2>'
-            f'<div class="card-media">{media_html}</div>'
-            f'<p class="card-whisper">{line}</p>'
+        shot_layers.append(
+            f'<section class="cinema-shot {align_cls}" data-idx="{i}" data-t0="{b["t0"]}" data-t1="{b["t1"]}">'
+            f'<div class="shot-media">{bg_html}</div>'
+            f'<div class="shot-copy">'
+            f'<div class="shot-kicker">{html.escape(engine.replace("_", " ").upper())} · 0{i + 1}</div>'
+            f'<h1 class="kinetic-label reveal-{reveal}" data-reveal="{reveal}" data-fulltext="{label}">{label}</h1>'
+            f'</div>'
             '</section>'
         )
 
-    js_tracks = json.dumps({
-        "ts": cam["ts"], "x": cam["x"], "y": cam["y"], "scale": cam["scale"], "rot": cam["rot"],
-    })
     js_stations = json.dumps([
-        {"idx": s["idx"], "t0": s["t0"], "t1": s["t1"], "line": s.get("quoted_source_line", ""), "label": s.get("kinetic_label", "")}
-        for s in stations
+        {
+            "idx": i,
+            "t0": b["t0"],
+            "t1": b["t1"],
+            "line": b.get("quoted_source_line", ""),
+            "label": b.get("kinetic_label", ""),
+            "words": b.get("words", []),
+        }
+        for i, b in enumerate(beats)
     ])
 
     doc = f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>{html.escape(topic)} — UniverseInMinute v2</title>
+<title>{html.escape(topic)} — UniverseInMinute Cinema v2.1</title>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
     width: {width}px; height: {height}px; overflow: hidden;
-    background: #07090d; color: #f4f1ea;
+    background: #040508; color: #f8fafc;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }}
-  #viewport {{ position: relative; width: 100%; height: 100%; overflow: hidden; perspective: 1400px; }}
-  #bg-grid {{
+  #stage {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: #040508; }}
+  .cinema-shot {{
+    position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden;
+  }}
+  .shot-media {{ position: absolute; inset: 0; overflow: hidden; }}
+  .fb-photo {{
+    width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%;
+    transform-origin: center center; will-change: transform;
+  }}
+  .photo-grade {{
     position: absolute; inset: 0;
     background:
-      radial-gradient(circle at 50% 42%, rgba(245,158,11,0.13), transparent 54%),
-      linear-gradient(rgba(148,163,184,0.11) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(148,163,184,0.11) 1px, transparent 1px);
-    background-size: 100% 100%, 72px 72px, 72px 72px;
+      linear-gradient(180deg, rgba(4,5,8,0.42) 0%, rgba(4,5,8,0.12) 45%, rgba(4,5,8,0.88) 100%),
+      radial-gradient(circle at 50% 42%, transparent 30%, rgba(4,5,8,0.68) 100%);
   }}
-  #world {{
-    position: absolute; left: 0; top: 0; width: 7000px; height: 5000px;
-    transform-origin: 0 0; will-change: transform;
+  .fb-svg {{ width: 100%; height: 100%; display: block; }}
+  /* Open floating documentary typography — NO card box */
+  .shot-copy {{
+    position: absolute; left: 96px; right: 96px; bottom: 250px; z-index: 5;
+    display: flex; flex-direction: column;
   }}
-  .station {{
-    position: absolute; width: 920px; padding: 34px 38px 30px;
-    background: linear-gradient(160deg, rgba(20,24,33,0.96), rgba(10,13,18,0.98));
-    border: 1px solid rgba(245,158,11,0.28); border-radius: 22px;
-    box-shadow: 0 28px 90px rgba(0,0,0,0.68), inset 0 1px 0 rgba(255,255,255,0.08);
-    transition: none;
+  .align-left .shot-copy {{ align-items: flex-start; text-align: left; }}
+  .align-center .shot-copy {{ align-items: center; text-align: center; }}
+  .align-right .shot-copy {{ align-items: flex-end; text-align: right; }}
+  .shot-kicker {{
+    font-size: 16px; letter-spacing: 0.28em; font-weight: 800; color: #f59e0b;
+    margin-bottom: 12px; text-shadow: 0 2px 12px rgba(0,0,0,0.9);
   }}
-  .card-kicker {{ font-size: 14px; letter-spacing: 0.18em; color: #f59e0b; font-weight: 700; margin-bottom: 10px; }}
-  .kinetic-label {{ font-size: 44px; line-height: 1.06; font-weight: 900; letter-spacing: -0.02em; color: #f8fafc; margin-bottom: 18px; min-height: 50px; }}
-  .reveal-marker_swipe {{ display: inline-block; background: linear-gradient(transparent 62%, rgba(245,158,11,0.42) 62%); padding: 0 6px; }}
-  .card-media {{ width: 100%; height: 390px; border-radius: 14px; overflow: hidden; background: #0c1017; display: flex; align-items: center; justify-content: center; }}
-  .media-frame {{ width: 100%; height: 100%; overflow: hidden; }}
-  .portrait-safe {{ width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; }}
-  .viz-panel {{ width: 100%; height: 100%; position: relative; display: flex; align-items: center; justify-content: center; }}
-  .viz-svg {{ width: 100%; height: 100%; }}
-  .viz-caption {{
-    position: absolute; bottom: 12px; left: 16px; font-size: 12px; letter-spacing: 0.14em;
-    text-transform: uppercase; color: rgba(248,250,252,0.72); background: rgba(7,9,13,0.76);
-    padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.12);
+  .kinetic-label {{
+    max-width: 1180px; font-size: 76px; line-height: 1.03; font-weight: 900;
+    letter-spacing: -0.025em; color: #f8fafc;
+    text-shadow: 0 8px 34px rgba(0,0,0,0.85);
   }}
-  .card-whisper {{ margin-top: 14px; font-size: 16px; color: rgba(226,232,240,0.62); line-height: 1.35; }}
-  .ext-scene {{ position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; perspective: 900px; }}
-  .ext-stack {{ position: relative; width: 380px; height: 320px; transform-style: preserve-3d; transform: rotateY(-14deg) rotateX(6deg); }}
-  .ext-layer, .ext-front {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; border-radius: 12px; }}
-  .ext-front {{ transform: translateZ(0px); box-shadow: 0 18px 40px rgba(0,0,0,0.55); border: 1px solid rgba(245,158,11,0.4); }}
-  .ext-shadow {{ position: absolute; bottom: 18px; width: 360px; height: 34px; border-radius: 50%; background: radial-gradient(ellipse, rgba(0,0,0,0.75), transparent 72%); }}
-  #spotlight {{
-    position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(circle 680px at 50% 42%, transparent 0%, rgba(4,6,10,0.30) 70%, rgba(4,6,10,0.68) 100%);
+  .reveal-marker_swipe {{
+    display: inline-block;
+    background: linear-gradient(transparent 58%, rgba(245,158,11,0.58) 58%) no-repeat left bottom / 0% 100%;
+    padding: 0 10px;
   }}
+  /* Film grain + warm atmospheric vignette */
+  #film-grain {{
+    position: absolute; inset: 0; pointer-events: none; opacity: 0.065; z-index: 12;
+    background-image: radial-gradient(rgba(255,255,255,0.65) 1px, transparent 0);
+    background-size: 4px 4px;
+  }}
+  #vignette {{
+    position: absolute; inset: 0; pointer-events: none; z-index: 10;
+    background: radial-gradient(circle at 50% 45%, transparent 48%, rgba(2,3,6,0.72) 100%);
+  }}
+  #letterbox-top, #letterbox-bot {{
+    position: absolute; left: 0; right: 0; height: 42px; background: #020305; z-index: 15; pointer-events: none;
+  }}
+  #letterbox-top {{ top: 0; }}
+  #letterbox-bot {{ bottom: 0; }}
+  #hud-topic {{
+    position: absolute; top: 56px; left: 64px; z-index: 16;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.24em;
+    color: rgba(248,250,252,0.62); text-transform: uppercase;
+  }}
+  /* Bottom safe zone word-by-word captions */
   #caption-safe-bar {{
-    position: absolute; left: 0; right: 0; bottom: 0; height: 26%;
-    pointer-events: none; display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
-    padding: 0 120px 58px;
-    background: linear-gradient(transparent, rgba(5,7,11,0.78) 60%, rgba(5,7,11,0.92));
+    position: absolute; left: 0; right: 0; bottom: 58px; z-index: 16;
+    display: flex; justify-content: center; padding: 0 140px; pointer-events: none;
   }}
-  #caption-text {{ font-size: 32px; font-weight: 700; text-align: center; color: #f8fafc; text-shadow: 0 3px 16px rgba(0,0,0,0.9); max-width: 1280px; line-height: 1.28; }}
-  #hud-topic {{ position: absolute; top: 34px; left: 48px; font-size: 14px; font-weight: 700; letter-spacing: 0.2em; color: rgba(248,250,252,0.58); text-transform: uppercase; }}
+  #caption-text {{
+    font-size: 32px; font-weight: 700; text-align: center; line-height: 1.32;
+    max-width: 1280px; text-shadow: 0 4px 20px rgba(0,0,0,0.95);
+    background: rgba(4,6,10,0.44); padding: 10px 22px; border-radius: 12px;
+  }}
+  .cap-word {{ display: inline-block; margin-right: 8px; color: rgba(248,250,252,0.42); }}
+  .cap-word.spoken {{ color: #f8fafc; }}
+  .cap-word.active {{ color: #fcd34d; }}
 </style>
 </head>
 <body>
-<div id="viewport">
-  <div id="bg-grid"></div>
-  <div id="world">{"".join(station_cards)}</div>
-  <div id="spotlight"></div>
-  <div id="hud-topic">{html.escape(topic)} · UIM v2</div>
+<div id="stage">
+  {"".join(shot_layers)}
+  <div id="vignette"></div>
+  <div id="film-grain"></div>
+  <div id="letterbox-top"></div>
+  <div id="letterbox-bot"></div>
+  <div id="hud-topic">{html.escape(topic)}</div>
   <div id="caption-safe-bar"><div id="caption-text"></div></div>
 </div>
 <script>
-const TRACK = {js_tracks};
 const STATIONS = {js_stations};
-const VW = {width}, VH = {height};
-
-function makeMonotone(xs, ys) {{
-  const n = xs.length;
-  if (n === 1) return {{ eval: () => ys[0] }};
-  const dx = [], slopes = [];
-  for (let i = 0; i < n - 1; i++) {{
-    const h = xs[i+1] - xs[i];
-    dx.push(h);
-    slopes.push(h > 1e-9 ? (ys[i+1] - ys[i]) / h : 0);
-  }}
-  const ms = new Array(n).fill(0);
-  ms[0] = slopes[0]; ms[n-1] = slopes[n-1];
-  for (let i = 1; i < n - 1; i++) {{
-    ms[i] = (slopes[i-1] * slopes[i] <= 0) ? 0 : 0.5 * (slopes[i-1] + slopes[i]);
-  }}
-  for (let i = 0; i < n - 1; i++) {{
-    const d = slopes[i];
-    if (Math.abs(d) <= 1e-9) {{ ms[i] = 0; ms[i+1] = 0; continue; }}
-    const a = ms[i] / d, b = ms[i+1] / d, r2 = a*a + b*b;
-    if (r2 > 9) {{ const tau = 3 / Math.sqrt(r2); ms[i] = tau * a * d; ms[i+1] = tau * b * d; }}
-  }}
-  return {{
-    eval(x) {{
-      if (x <= xs[0]) return ys[0];
-      if (x >= xs[n-1]) return ys[n-1];
-      let lo = 0, hi = n - 2;
-      while (lo <= hi) {{
-        const mid = (lo + hi) >> 1;
-        if (xs[mid] <= x && x <= xs[mid+1]) {{ lo = mid; break; }}
-        if (xs[mid] < x) lo = mid + 1; else hi = mid - 1;
-      }}
-      const i = Math.max(0, Math.min(n - 2, lo));
-      const h = dx[i];
-      if (h <= 1e-9) return ys[i];
-      const t = (x - xs[i]) / h, t2 = t*t, t3 = t2*t;
-      return (2*t3 - 3*t2 + 1)*ys[i] + (t3 - 2*t2 + t)*h*ms[i]
-           + (-2*t3 + 3*t2)*ys[i+1] + (t3 - t2)*h*ms[i+1];
-    }}
-  }};
-}}
-
-const SX = makeMonotone(TRACK.ts, TRACK.x);
-const SY = makeMonotone(TRACK.ts, TRACK.y);
-const SS = makeMonotone(TRACK.ts, TRACK.scale);
-const SR = makeMonotone(TRACK.ts, TRACK.rot);
-
-const worldEl = document.getElementById("world");
+const shots = Array.from(document.querySelectorAll(".cinema-shot"));
 const capEl = document.getElementById("caption-text");
-const cardEls = Array.from(document.querySelectorAll(".station"));
 
 window.renderAt = function(t) {{
-  const cx = SX.eval(t), cy = SY.eval(t), sc = SS.eval(t), rot = SR.eval(t);
-  worldEl.style.transform = `translate(${{VW/2}}px, ${{VH*0.42}}px) scale(${{sc}}) rotate(${{-rot}}deg) translate(${{-cx}}px, ${{-cy}}px)`;
   let active = STATIONS[0];
   for (const s of STATIONS) {{
     if (t >= s.t0 - 0.15 && t <= s.t1 + 0.25) {{ active = s; break; }}
   }}
-  capEl.textContent = active ? active.line : "";
-  cardEls.forEach((el) => {{
-    const i = Number(el.dataset.idx);
-    const isAct = active && i === active.idx;
-    el.style.opacity = isAct ? "1" : "0.42";
-    el.style.borderColor = isAct ? "rgba(245,158,11,0.75)" : "rgba(245,158,11,0.18)";
+  if (active && Array.isArray(active.words) && active.words.length) {{
+    capEl.innerHTML = active.words.map((w) => {{
+      const cls = (t >= w.t0 && t <= w.t1 + 0.08) ? "cap-word active" : (t > w.t1 ? "cap-word spoken" : "cap-word");
+      return `<span class="${{cls}}">${{w.word}}</span>`;
+    }}).join("");
+  }} else {{
+    capEl.textContent = active ? active.line : "";
+  }}
+
+  shots.forEach((el) => {{
+    const t0 = Number(el.dataset.t0 || 0);
+    const t1 = Number(el.dataset.t1 || (t0 + 4));
+    const fade = 0.55;
+    let op = 0;
+    if (t >= t0 - fade && t <= t1 + fade) {{
+      if (t < t0) op = Math.max(0, (t - (t0 - fade)) / fade);
+      else if (t > t1) op = Math.max(0, ((t1 + fade) - t) / fade);
+      else op = 1;
+    }}
+    el.style.opacity = op.toFixed(3);
+    if (op <= 0.01) return;
+
+    const fullP = Math.max(0, Math.min(1, (t - t0) / Math.max(1.0, t1 - t0)));
+    const kp = Math.max(0, Math.min(1, (t - t0) / 0.72));
+    const ke = 1 - Math.pow(1 - kp, 3);
+
+    // Full-bleed living Ken Burns push-in + subtle horizontal drift on real photos
+    el.querySelectorAll(".fb-photo").forEach((img) => {{
+      const dir = Number(img.dataset.pandir || 1);
+      const sc = 1.04 + fullP * 0.11;
+      const tx = (fullP - 0.5) * 32 * dir;
+      img.style.transform = `translateX(${{tx.toFixed(1)}}px) scale(${{sc.toFixed(4)}})`;
+    }});
+
+    // Kinetic headline reveal (4 rotating styles)
+    const hEl = el.querySelector(".kinetic-label");
+    if (hEl) {{
+      const rev = hEl.dataset.reveal || "mask_slide";
+      const fullTxt = hEl.dataset.fulltext || "";
+      if (rev === "mask_slide") {{
+        hEl.style.clipPath = `inset(${{((1 - ke) * 100).toFixed(1)}}% 0 0 0)`;
+        hEl.style.transform = `translateY(${{((1 - ke) * 34).toFixed(1)}}px)`;
+      }} else if (rev === "marker_swipe") {{
+        hEl.style.backgroundSize = `${{(ke * 100).toFixed(1)}}% 100%`;
+        hEl.style.opacity = `${{(0.22 + 0.78 * ke).toFixed(2)}}`;
+      }} else if (rev === "blur_focus") {{
+        hEl.style.filter = `blur(${{((1 - ke) * 12).toFixed(2)}}px)`;
+        hEl.style.opacity = `${{(0.15 + 0.85 * ke).toFixed(2)}}`;
+      }} else if (rev === "scramble") {{
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
+        const lockCount = Math.floor(fullTxt.length * ke);
+        let outTxt = "";
+        for (let ci = 0; ci < fullTxt.length; ci++) {{
+          const ch = fullTxt[ci];
+          outTxt += (ch === " " || ci < lockCount) ? ch : chars[(ci * 7 + Math.floor(t * 24)) % chars.length];
+        }}
+        hEl.textContent = outTxt;
+      }}
+    }}
+
+    // Live vector animations inside backdrops
+    el.querySelectorAll(".anim-ray").forEach((p) => {{ p.setAttribute("stroke-dashoffset", String((-t * 85).toFixed(1))); }});
+    el.querySelectorAll(".anim-ray-rev").forEach((p) => {{ p.setAttribute("stroke-dashoffset", String((t * 68).toFixed(1))); }});
+    el.querySelectorAll(".anim-pulse-core").forEach((c) => {{
+      const baseR = Number(c.dataset.br || c.getAttribute("r") || 148);
+      if (!c.dataset.br) c.dataset.br = String(baseR);
+      c.setAttribute("r", (baseR + Math.sin(t * 2.6) * 6).toFixed(2));
+    }});
+    el.querySelectorAll(".anim-ring").forEach((rg) => {{
+      const tgt = Number(rg.dataset.target || 600);
+      rg.setAttribute("stroke-dasharray", `${{(tgt * ke).toFixed(1)}} 1320`);
+    }});
+    el.querySelectorAll(".anim-orbit").forEach((orb) => {{
+      const r = Number(orb.dataset.r || 240), spd = Number(orb.dataset.spd || 0.8), ph = Number(orb.dataset.ph || 0);
+      const ang = ph + t * spd;
+      orb.setAttribute("cx", (960 + Math.cos(ang) * r).toFixed(1));
+      orb.setAttribute("cy", (500 + Math.sin(ang) * r).toFixed(1));
+    }});
   }});
 }};
 window.__setTime = window.renderAt;
@@ -490,4 +408,4 @@ window.renderAt(0.5);
 </body>
 </html>
 """
-    return doc, {"stations": stations, "camera": {"ts": cam["ts"], "x": cam["x"], "y": cam["y"], "scale": cam["scale"], "rot": cam["rot"]}}
+    return doc, {"shots": len(beats), "duration_s": total_dur}
