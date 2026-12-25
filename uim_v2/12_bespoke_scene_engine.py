@@ -63,11 +63,12 @@ Return ONLY a valid JSON array of exactly {num_beats} objects. Each object MUST 
 - "mood_palette": 3 hex colors [background, primary_accent, secondary_accent] unique to this beat's emotion.
 
 No markdown fences, no commentary — JSON array only."""
-    res = router.call_text(prompt, tier="director", temperature=0.85, max_tokens=1600)
-    raw = _strip_fences(res.get("text", ""))
-    data = json.loads(raw)
+    data, model_used = router.generate_json(prompt, role="director", temperature=0.85, timeout=60)
+    if isinstance(data, dict):
+        data = data.get("beats") or list(data.values())[0] if data else []
     if not isinstance(data, list) or len(data) < 2:
-        raise RuntimeError(f"Director returned invalid beats JSON: {raw[:200]}")
+        raise RuntimeError(f"Director ({model_used}) returned invalid beats JSON: {str(data)[:200]}")
+    print(f"  DIRECTOR model_used={model_used} beats={len(data[:num_beats])}")
     return data[:num_beats]
 
 
@@ -97,7 +98,7 @@ Palette (use these creatively): {beat.get('mood_palette', ['#090D16', '#38BDF8',
 MUST BE COMPLETELY DIFFERENT in composition, geometry, layout & motion from earlier beats: {avoid}
 
 STRICT TECHNICAL RULES:
-1. Return ONLY complete HTML starting with `<!DOCTYPE html>` (no markdown fences, no explanations).
+1. Return ONLY a JSON object with a single key `"html"` whose value is the complete HTML document starting with `<!DOCTYPE html>`.
 2. Body is EXACTLY `width: 1920px; height: 1080px; overflow: hidden; margin: 0; position: relative;`
 3. ZERO external CDNs, ZERO Google Fonts URLs, ZERO remote images (use system fonts like Georgia, 'Segoe UI', Arial, Impact, monospace).
 4. {photo_instruction}
@@ -107,11 +108,17 @@ STRICT TECHNICAL RULES:
    Also run `window.__seek(0)` on load so frame 0 is immediately rich and visible.
 7. Keep all important text well inside safe margins (top/bottom >= 110px, left/right >= 120px) so nothing clips!
 8. Strong contrast, high readability, dark documentary cinema polish — ZERO blank screens, ZERO overlapping unreadable text."""
-    res = router.call_text(prompt, tier="director", temperature=0.9, max_tokens=4500)
-    html = _strip_fences(res.get("text", ""))
-    if "<html" not in html.lower() or "__seek" not in html:
-        raise RuntimeError(f"Beat {beat_idx} HTML missing <html> or __seek hook")
-    return html
+    last_err = ""
+    for attempt in range(2):
+        data, model_used = router.generate_json(prompt, role="director", temperature=0.85 if attempt == 0 else 0.55, timeout=90)
+        html = ""
+        if isinstance(data, dict):
+            html = _strip_fences(str(data.get("html") or ""))
+        if "<html" in html.lower() and "__seek" in html:
+            print(f"  SCENE beat {beat_idx}: model={model_used} attempt={attempt+1} chars={len(html)}")
+            return html
+        last_err = f"attempt={attempt+1} model={model_used} len={len(html)} has_html={'<html' in html.lower()} has_seek={'__seek' in html}"
+    raise RuntimeError(f"Beat {beat_idx} HTML generation failed: {last_err}")
 
 
 def _render_html_beat_mp4(
