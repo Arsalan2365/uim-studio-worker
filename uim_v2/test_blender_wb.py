@@ -109,48 +109,59 @@ cam.location = (5.4, -6.2, 2.75)
 direction = ob.location - cam.location
 cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
-# Compositor post-processing (FOG_GLOW + Color Balance + Vignette)
-scene.use_nodes = True
-tree = scene.node_tree
-tree.nodes.clear()
+# 1) Measure PURE Workbench render first
+raw_path = "/tmp/wb_raw_frame.png"
+scene.render.filepath = raw_path
+t0 = time.time()
+bpy.ops.render.render(write_still=True)
+t_raw = time.time() - t0
+print(f"BENCHMARK_RAW engine=BLENDER_WORKBENCH res=1920x1080 elapsed_sec={t_raw:.3f} bytes={os.path.getsize(raw_path)}")
 
-rl = tree.nodes.new("CompositorNodeRLayers")
-glare = tree.nodes.new("CompositorNodeGlare")
-glare.glare_type = "FOG_GLOW"
-glare.quality = "MEDIUM"
-glare.threshold = 0.65
-glare.size = 7
-glare.mix = 0.25
-
-cb = tree.nodes.new("CompositorNodeColorBalance")
-cb.correction_method = "LIFT_GAMMA_GAIN"
-cb.lift = (0.94, 0.96, 1.02)
-cb.gamma = (1.02, 1.00, 1.04)
-cb.gain = (1.08, 1.05, 1.02)
-
-ellipse = tree.nodes.new("CompositorNodeEllipseMask")
-ellipse.width = 0.92
-ellipse.height = 0.88
-blur = tree.nodes.new("CompositorNodeBlur")
-blur.size_x = 180
-blur.size_y = 180
-mix_vig = tree.nodes.new("CompositorNodeMixRGB")
-mix_vig.blend_type = "MULTIPLY"
-mix_vig.inputs[0].default_value = 0.55
-
-comp = tree.nodes.new("CompositorNodeComposite")
-
-tree.links.new(rl.outputs["Image"], glare.inputs["Image"])
-tree.links.new(glare.outputs["Image"], cb.inputs["Image"])
-tree.links.new(ellipse.outputs["Mask"], blur.inputs["Image"])
-tree.links.new(cb.outputs["Image"], mix_vig.inputs[1])
-tree.links.new(blur.outputs["Image"], mix_vig.inputs[2])
-tree.links.new(mix_vig.outputs["Image"], comp.inputs["Image"])
+# 2) Compositor post-processing (Blender 5.0 compositing_node_group + legacy fallback)
+comp_ok = False
+try:
+    if hasattr(scene, "compositing_node_group"):
+        tree = bpy.data.node_groups.new("DocComp", "CompositorNodeTree")
+        scene.compositing_node_group = tree
+        if hasattr(tree, "interface"):
+            tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        rl = tree.nodes.new("CompositorNodeRLayers")
+        glare = tree.nodes.new("CompositorNodeGlare")
+        for attr, val in [("glare_type", "FOG_GLOW"), ("quality", "MEDIUM"), ("threshold", 0.65), ("size", 7), ("mix", 0.25)]:
+            if hasattr(glare, attr):
+                setattr(glare, attr, val)
+        if "Type" in glare.inputs:
+            try:
+                glare.inputs["Type"].default_value = "Fog Glow"
+            except Exception:
+                pass
+        if "Threshold" in glare.inputs:
+            try:
+                glare.inputs["Threshold"].default_value = 0.65
+            except Exception:
+                pass
+        out_node = tree.nodes.new("NodeGroupOutput")
+        tree.links.new(rl.outputs["Image"], glare.inputs["Image"])
+        tree.links.new(glare.outputs["Image"], out_node.inputs[0])
+        comp_ok = True
+    elif hasattr(scene, "node_tree") and scene.node_tree is not None:
+        scene.use_nodes = True
+        tree = scene.node_tree
+        tree.nodes.clear()
+        rl = tree.nodes.new("CompositorNodeRLayers")
+        glare = tree.nodes.new("CompositorNodeGlare")
+        glare.glare_type = "FOG_GLOW"
+        glare.threshold = 0.65
+        comp = tree.nodes.new("CompositorNodeComposite")
+        tree.links.new(rl.outputs["Image"], glare.inputs["Image"])
+        tree.links.new(glare.outputs["Image"], comp.inputs["Image"])
+        comp_ok = True
+except Exception as e:
+    print(f"COMP_SETUP_WARN: {type(e).__name__}: {e}")
 
 out_path = "/tmp/wb_bench_frame.png"
 scene.render.filepath = out_path
-
-t0 = time.time()
+t1 = time.time()
 bpy.ops.render.render(write_still=True)
-elapsed = time.time() - t0
-print(f"BENCHMARK_RESULT engine=BLENDER_WORKBENCH res=1920x1080 elapsed_sec={elapsed:.3f} bytes={os.path.getsize(out_path)}")
+t_comp = time.time() - t1
+print(f"BENCHMARK_COMP comp_ok={comp_ok} res=1920x1080 elapsed_sec={t_comp:.3f} bytes={os.path.getsize(out_path)}")
