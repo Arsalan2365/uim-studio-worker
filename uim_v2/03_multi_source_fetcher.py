@@ -179,9 +179,16 @@ def _try_loc_photos(query: str, dest: str, seen_md5: set[str], allow_docs: bool 
     if not results:
         return False, "loc_no_results", "", ""
     reasons = []
-    for res in results[:6]:
+    for res in results[:8]:
+        r_title = str(res.get("title") or "").lower()
+        if any(bt in r_title for bt in ("volume ", "vol. ", "edition", "title page", "book", "table of contents")):
+            reasons.append("loc_book_title_skip")
+            continue
         imgs = res.get("image_url") or []
         if not imgs:
+            continue
+        if any(bad in str(imgs[-1]).lower() for bad in ("gdcmassbookdig", "/book/", "lchead")):
+            reasons.append("loc_book_scan_skip")
             continue
         img_url = imgs[-1]
         if not isinstance(img_url, str) or not img_url.startswith("http"):
@@ -193,6 +200,23 @@ def _try_loc_photos(query: str, dest: str, seen_md5: set[str], allow_docs: bool 
     return False, "loc_exhausted:" + ",".join(reasons[:3]), "", ""
 
 
+def _query_variants(query: str) -> list[str]:
+    words = [w for w in str(query or "").strip().split() if len(w) > 1]
+    out = [query.strip()]
+    if len(words) >= 3:
+        out.append(" ".join(words[:2]))
+    if len(words) >= 2:
+        out.append(words[0])
+    seen = set()
+    uniq = []
+    for q in out:
+        ql = q.lower()
+        if q and ql not in seen:
+            seen.add(ql)
+            uniq.append(q)
+    return uniq
+
+
 def fetch_archival_image(
     query: str,
     niche: str,
@@ -200,22 +224,23 @@ def fetch_archival_image(
     seen_md5: set[str],
     allow_docs: bool = False,
 ) -> dict[str, Any]:
-    """Real Evidence Ladder: Wikimedia -> NASA -> Library of Congress; explicit diagnostics."""
+    """Real Evidence Ladder with progressive query simplification: Wikimedia -> NASA -> Library of Congress."""
     ladder = [
         ("wikimedia", _try_wikimedia),
         ("nasa", _try_nasa),
         ("loc", _try_loc_photos),
     ]
     reasons: list[str] = []
-    for name, fn in ladder:
-        ok, reason, src, md5 = fn(query, dest, seen_md5, allow_docs=allow_docs)
-        if ok:
-            return {"ok": True, "source": name, "reason": reason, "url": src, "md5": md5, "path": dest}
-        reasons.append(reason)
+    for q_try in _query_variants(query):
+        for name, fn in ladder:
+            ok, reason, src, md5 = fn(q_try, dest, seen_md5, allow_docs=allow_docs)
+            if ok:
+                return {"ok": True, "source": name, "reason": f"{reason} (q={q_try})", "url": src, "md5": md5, "path": dest}
+            reasons.append(f"{q_try}:{reason}")
     return {
         "ok": False,
         "source": "none",
-        "reason": " | ".join(reasons),
+        "reason": " | ".join(reasons[:6]),
         "url": "",
         "md5": "",
         "path": None,
