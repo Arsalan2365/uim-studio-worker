@@ -103,9 +103,9 @@ def main() -> None:
     # 1. Fetch real archival photos through the white-chart-filtered 3-source ladder
     seen_md5: set[str] = set()
     queries = [
-        ("Himalayas mountains aerial view", "history"),
-        ("Kanyakumari coastline ocean", "ocean"),
-        ("old vintage survey map archive", "history"),
+        ("Mount Everest Himalayas", "history"),
+        ("Kanyakumari Vivekananda Rock", "ocean"),
+        ("1909 map India vintage", "history"),
     ]
     fetched: list[dict[str, Any]] = []
     for i, (q, niche) in enumerate(queries):
@@ -120,7 +120,17 @@ def main() -> None:
             im = _fit_cover(Image.open(r["path"]).convert("RGB"), int(w * 1.15), int(h * 1.15))
             im = ImageEnhance.Brightness(ImageEnhance.Contrast(im).enhance(1.12)).enhance(0.68)
         else:
-            im = Image.new("RGB", (int(w * 1.15), int(h * 1.15)), (14, 18, 28))
+            # Textured gradient fallback (never flat solid color!)
+            fw, fh = int(w * 1.15), int(h * 1.15)
+            rng = np.random.default_rng(100 + i)
+            yy = np.linspace(0, 1, fh)[:, None]
+            xx = np.linspace(0, 1, fw)[None, :]
+            base = np.zeros((fh, fw, 3), dtype=np.float32)
+            base[:, :, 0] = 10 + 22 * yy + 14 * np.sin(xx * 4.2)
+            base[:, :, 1] = 16 + 26 * yy + 16 * np.cos(yy * 3.8)
+            base[:, :, 2] = 28 + 38 * (1 - yy)
+            base += rng.normal(0, 3.0, size=base.shape)
+            im = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
         plates.append(im)
 
     # 2. Load real georeferenced Natural Earth GeoJSON + exact EPSG:4326 Blue Marble raster
