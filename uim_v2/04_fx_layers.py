@@ -459,3 +459,203 @@ def render_doc_fx_overlay(
         d.rectangle([(bx0, by0 + bh - 4), (bx0 + bw, by0 + bh)], fill=(accent[0], accent[1], accent[2], 240))
 
     return Image.alpha_composite(base, ov).convert("RGB")
+
+
+def _draw_dashed_line(
+    draw: ImageDraw.ImageDraw,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    fill: tuple[int, int, int, int],
+    width: int = 5,
+    dash_len: float = 16.0,
+    gap_len: float = 10.0,
+    progress: float = 1.0,
+) -> tuple[float, float]:
+    """Draw animated dashed line from p0 toward p1; returns current endpoint."""
+    t = _clamp(progress)
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    dist = math.hypot(dx, dy)
+    if dist < 1.0:
+        return p0
+    max_d = dist * t
+    ux, uy = dx / dist, dy / dist
+    cur = 0.0
+    while cur < max_d:
+        seg_end = min(max_d, cur + dash_len)
+        sx, sy = p0[0] + ux * cur, p0[1] + uy * cur
+        ex, ey = p0[0] + ux * seg_end, p0[1] + uy * seg_end
+        draw.line([(sx, sy), (ex, ey)], fill=fill, width=width)
+        cur += dash_len + gap_len
+    return (p0[0] + ux * max_d, p0[1] + uy * max_d)
+
+
+def _draw_elbow_callout(
+    draw: ImageDraw.ImageDraw,
+    anchor: tuple[float, float],
+    elbow: tuple[float, float],
+    end_x: float,
+    label: str,
+    accent: tuple[int, int, int],
+    *,
+    font_size: int = 22,
+    progress: float = 1.0,
+) -> None:
+    """Crisp angled elbow leader callout pointing directly at a verified coordinate."""
+    t = _ease_out_cubic(progress)
+    if t <= 0.05:
+        return
+    alpha = int(250 * t)
+    ax, ay = anchor
+    ex, ey = elbow
+    draw.ellipse([(ax - 7, ay - 7), (ax + 7, ay + 7)], fill=(255, 255, 255, alpha), outline=(accent[0], accent[1], accent[2], alpha), width=3)
+    draw.line([(ax, ay), (ex, ey), (end_x, ey)], fill=(255, 255, 255, alpha), width=3)
+    f = _font(font_size, serif=False, bold=True)
+    tb = draw.textbbox((0, 0), label, font=f)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    tx = min(ex, end_x) + 6 if end_x >= ex else end_x
+    ty = ey - th - 10
+    draw.rounded_rectangle([(tx - 8, ty - 5), (tx + tw + 8, ty + th + 6)], radius=5, fill=(10, 12, 16, int(225 * t)), outline=(accent[0], accent[1], accent[2], int(220 * t)), width=2)
+    draw.text((tx, ty), label, font=f, fill=(accent[0], accent[1], accent[2], alpha))
+
+
+def render_terrain_map_mode(
+    terrain_bg: Image.Image,
+    polygons_px: list[dict[str, Any]],
+    *,
+    style_mode: str = "satellite_glow",
+    dashed_routes: list[dict[str, Any]] | None = None,
+    callouts: list[dict[str, Any]] | None = None,
+    frontline_markers: list[dict[str, Any]] | None = None,
+    progress: float = 1.0,
+) -> Image.Image:
+    """Shorts-inspired real-terrain map engine (3 distinct anti-template styles).
+
+    style_mode:
+      - `satellite_glow`     : Warm satellite relief + Screen-blend inner glow + neon border (Short 1 look)
+      - `monochrome_measure` : Desaturated grey relief + multi-color translucent regions + dashed lines + elbow callouts (Short 2 look)
+      - `rival_frontline`    : Natural satellite relief + bold rival multi-color fills + moving frontline badges (Short 3 look)
+    polygons_px items: { "pts": [(x, y), ...], "color": "#F59E0B", "fill_alpha": 105, "border_width": 4, "label": "" }
+    """
+    from PIL import ImageEnhance
+
+    w, h = terrain_bg.size
+    t = _ease_out_cubic(progress)
+    base_rgb = terrain_bg.convert("RGB")
+    if style_mode == "monochrome_measure":
+        base_rgb = ImageEnhance.Color(base_rgb).enhance(0.08)
+        base_rgb = ImageEnhance.Brightness(base_rgb).enhance(0.72)
+        base_rgb = ImageEnhance.Contrast(base_rgb).enhance(1.22)
+    elif style_mode == "satellite_glow":
+        base_rgb = ImageEnhance.Brightness(base_rgb).enhance(0.78)
+        base_rgb = ImageEnhance.Contrast(base_rgb).enhance(1.12)
+    else:
+        base_rgb = ImageEnhance.Brightness(base_rgb).enhance(0.88)
+
+    base = base_rgb.convert("RGBA")
+
+    # Render each polygon region with translucent fill (terrain shows through!) + Screen-blend inner glow
+    for idx, poly in enumerate(polygons_px):
+        pts = poly.get("pts") or []
+        if len(pts) < 3:
+            continue
+        col_hex = poly.get("color") or pick_territory_color(idx)
+        accent = _hex_to_rgb(col_hex)
+        fill_a = int(poly.get("fill_alpha", 98) * t)
+        bw = int(poly.get("border_width", 5))
+
+        # Translucent color tint over real terrain so mountains/texture remain visible
+        fill_ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        fd = ImageDraw.Draw(fill_ov)
+        fd.polygon(pts, fill=(accent[0], accent[1], accent[2], fill_a))
+        base = Image.alpha_composite(base, fill_ov)
+
+        # True Screen-blend inner glow clipped inside polygon
+        mask = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(mask).polygon(pts, fill=255)
+        inner = Image.new("RGB", (w, h), (0, 0, 0))
+        ImageDraw.Draw(inner).line(pts + [pts[0]], fill=accent, width=22, joint="curve")
+        inner_b = inner.filter(ImageFilter.GaussianBlur(radius=16))
+        cur_rgb = base.convert("RGB")
+        scr = ImageChops.screen(cur_rgb, inner_b)
+        scaled_m = mask.point(lambda px: int(px * _clamp(t * 0.85)))
+        base = Image.composite(scr, cur_rgb, scaled_m).convert("RGBA")
+
+        # Glowing outer neon border draw-in
+        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gld = ImageDraw.Draw(glow)
+        closed = pts + [pts[0]]
+        count = max(2, int(len(closed) * t))
+        seg = closed[:count]
+        gld.line(seg, fill=(accent[0], accent[1], accent[2], 235), width=bw + 6, joint="curve")
+        base = Image.alpha_composite(base, glow.filter(ImageFilter.GaussianBlur(radius=6)))
+
+        crisp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(crisp).line(seg, fill=(255, 255, 255, 245) if style_mode == "monochrome_measure" else (accent[0], accent[1], accent[2], 255), width=max(2, bw - 1), joint="curve")
+        base = Image.alpha_composite(base, crisp)
+
+        lbl = str(poly.get("label") or "").strip()
+        if lbl and t > 0.35:
+            cx = sum(p[0] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+            fl = _font(max(22, int(h * 0.052)), serif=False, bold=True)
+            td = ImageDraw.Draw(base)
+            tb = td.textbbox((0, 0), lbl, font=fl)
+            tw, th = tb[2] - tb[0], tb[3] - tb[1]
+            td.text((cx - tw / 2 + 2, cy - th / 2 + 2), lbl, font=fl, fill=(0, 0, 0, 200))
+            td.text((cx - tw / 2, cy - th / 2), lbl, font=fl, fill=(255, 255, 255, int(250 * t)))
+
+    # Dashed route / measurement lines (Short 2 style)
+    if dashed_routes:
+        ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        rd = ImageDraw.Draw(ov)
+        for rt in dashed_routes:
+            col = _hex_to_rgb(rt.get("color", "#EF4444"))
+            _draw_dashed_line(
+                rd,
+                rt["p0"],
+                rt["p1"],
+                fill=(col[0], col[1], col[2], 245),
+                width=int(rt.get("width", 5)),
+                progress=progress,
+            )
+        base = Image.alpha_composite(base, ov)
+
+    # Angled elbow callout leaders pointing to exact points (Short 2 style)
+    if callouts:
+        ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(ov)
+        for co in callouts:
+            col = _hex_to_rgb(co.get("color", "#FACC15"))
+            _draw_elbow_callout(
+                cd,
+                co["anchor"],
+                co["elbow"],
+                co["end_x"],
+                co["label"],
+                col,
+                font_size=int(co.get("font_size", 22)),
+                progress=progress,
+            )
+        base = Image.alpha_composite(base, ov)
+
+    # Moving frontline markers / badges (Short 3 style)
+    if frontline_markers:
+        ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        md = ImageDraw.Draw(ov)
+        for mk in frontline_markers:
+            p0, p1 = mk["start"], mk["end"]
+            mx = p0[0] + (p1[0] - p0[0]) * t
+            my = p0[1] + (p1[1] - p0[1]) * t
+            col = _hex_to_rgb(mk.get("color", "#F43F5E"))
+            bw_m, bh_m = int(mk.get("w", 46)), int(mk.get("h", 30))
+            x0, y0 = int(mx - bw_m / 2), int(my - bh_m / 2)
+            md.rounded_rectangle([(x0 + 2, y0 + 3), (x0 + bw_m + 2, y0 + bh_m + 3)], radius=4, fill=(0, 0, 0, 170))
+            md.rounded_rectangle([(x0, y0), (x0 + bw_m, y0 + bh_m)], radius=4, fill=(col[0], col[1], col[2], 250), outline=(255, 255, 255, 245), width=2)
+            tag = str(mk.get("tag") or "").upper()[:4]
+            if tag:
+                ft = _font(14, serif=False, bold=True)
+                tb = md.textbbox((0, 0), tag, font=ft)
+                md.text((mx - (tb[2] - tb[0]) / 2, my - (tb[3] - tb[1]) / 2 - 1), tag, font=ft, fill=(255, 255, 255, 250))
+        base = Image.alpha_composite(base, ov)
+
+    return base.convert("RGB")
