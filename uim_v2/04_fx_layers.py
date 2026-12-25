@@ -27,6 +27,31 @@ def _ease_out_cubic(t: float) -> float:
     return 1.0 - (1.0 - t) ** 3
 
 
+def _ease_out_back(t: float, overshoot: float = 1.45) -> float:
+    t = _clamp(t)
+    c3 = overshoot + 1.0
+    return 1.0 + c3 * ((t - 1.0) ** 3) + overshoot * ((t - 1.0) ** 2)
+
+
+# Distinct high-contrast color cycle so multiple territories/maps in ONE script never look identical
+TERRITORY_COLOR_CYCLE: tuple[str, ...] = (
+    "#4FD1FF",  # Cyan
+    "#F59E0B",  # Amber Gold
+    "#F43F5E",  # Crimson Rose
+    "#34D399",  # Emerald
+    "#A78BFA",  # Violet
+    "#38BDF8",  # Sky Blue
+    "#FB923C",  # Burnt Orange
+    "#FACC15",  # Editorial Yellow
+)
+
+
+def pick_territory_color(index: int = 0, seed: int = 0, explicit_hex: str | None = None) -> str:
+    if explicit_hex and explicit_hex.strip().startswith("#") and len(explicit_hex.strip()) == 7:
+        return explicit_hex.strip()
+    return TERRITORY_COLOR_CYCLE[(abs(int(index)) + abs(int(seed))) % len(TERRITORY_COLOR_CYCLE)]
+
+
 def _hex_to_rgb(h: str, fallback: tuple[int, int, int] = (230, 179, 90)) -> tuple[int, int, int]:
     s = (h or "").strip().lstrip("#")
     if len(s) == 6:
@@ -102,10 +127,12 @@ def render_map_extrude_layer(
     *,
     progress: float = 1.0,
     target_name: str = "",
-    accent_hex: str = "#4FD1FF",
+    accent_hex: str | None = None,
+    territory_index: int = 0,
+    variant_seed: int = 0,
     pin_lonlat: tuple[float, float] | None = None,
     pin_label: str = "",
-    extrude_depth: int = 12,
+    extrude_depth: int = 14,
 ) -> Image.Image:
     """Real GeoJSON 3D territory extrusion + translucent fill + glowing border draw-in + verified pin."""
     if not geojson_data:
@@ -121,7 +148,8 @@ def render_map_extrude_layer(
         return canvas
 
     w, h = canvas.size
-    accent = _hex_to_rgb(accent_hex, (79, 209, 255))
+    chosen_hex = pick_territory_color(territory_index, variant_seed, explicit_hex=accent_hex)
+    accent = _hex_to_rgb(chosen_hex, (79, 209, 255))
     all_pts = [pt for ring in rings for pt in ring]
     lons = [p[0] for p in all_pts]
     lats = [p[1] for p in all_pts]
@@ -132,7 +160,8 @@ def render_map_extrude_layer(
 
     base = canvas.convert("RGBA")
     t = _ease_out_cubic(progress)
-    depth = max(2, int(round(extrude_depth * t)))
+    t_rise = _ease_out_back(min(1.0, progress * 1.15), overshoot=1.15)
+    depth = max(2, int(round(extrude_depth * _clamp(t_rise, 0.1, 1.25))))
 
     # Subtle dark map grid backdrop
     grid = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -153,8 +182,8 @@ def render_map_extrude_layer(
             continue
         for step in range(depth, 0, -2):
             shifted = [(x + step * 0.6, y + step) for (x, y) in scr]
-            shade = max(12, int(40 - step * 1.4))
-            ed.polygon(shifted, fill=(shade, shade + 8, shade + 18, 175))
+            falloff = max(0.18, 0.48 - (step / max(1, depth)) * 0.28)
+            ed.polygon(shifted, fill=(int(accent[0] * falloff), int(accent[1] * falloff), int(accent[2] * falloff), 195))
         ed.polygon(scr, fill=(accent[0], accent[1], accent[2], int(88 * t)))
     base = Image.alpha_composite(base, ext_layer)
 
@@ -229,7 +258,8 @@ def render_timeline_bar(
         frac = 0.0 if n == 1 else idx / (n - 1)
         nx = int(x0 + (x1 - x0) * frac)
         lit = _clamp(progress) >= frac * 0.92
-        r = 10 if lit else 7
+        local_pop = _ease_out_back(_clamp((progress - frac * 0.85) / 0.18), overshoot=1.6) if lit else 0.0
+        r = int(7 + 5 * _clamp(local_pop, 0.0, 1.35)) if lit else 7
         col = (accent[0], accent[1], accent[2], 255) if lit else (160, 170, 185, 190)
         d.ellipse([(nx - r, y - r), (nx + r, y + r)], fill=col, outline=(12, 16, 24, 255), width=2)
         yb = d.textbbox((0, 0), year, font=fy)
@@ -332,7 +362,9 @@ def render_quote_overlay(
 
     d.rectangle([(x - 24, y0), (x - 16, y0 + int(total_h * t))], fill=(accent[0], accent[1], accent[2], alpha))
     for i, ln in enumerate(lines[:5]):
-        d.text((x, y0 + i * line_h), ln, font=fq, fill=(248, 250, 252, alpha))
+        lt = _ease_out_cubic(_clamp((progress - i * 0.12) / 0.55))
+        slide_y = int((1.0 - lt) * 18)
+        d.text((x, y0 + i * line_h + slide_y), ln, font=fq, fill=(248, 250, 252, int(255 * lt)))
     if attribution:
         d.text((x, y0 + len(lines[:5]) * line_h + 18), f"— {attribution}", font=fa, fill=(accent[0], accent[1], accent[2], alpha))
 
@@ -359,23 +391,33 @@ def render_doc_fx_overlay(
         stamp_w, stamp_h = int(w * 0.28), int(h * 0.11)
         box = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
         bd = ImageDraw.Draw(box)
-        bd.rectangle([(4, 4), (stamp_w - 4, stamp_h - 4)], outline=(220, 52, 52, int(235 * t)), width=6)
+        s_alpha = int(240 * _clamp(progress * 2.2))
+        bd.rectangle([(4, 4), (stamp_w - 4, stamp_h - 4)], outline=(220, 52, 52, s_alpha), width=6)
         fs = _font(max(20, int(h * 0.044)), serif=False, bold=True)
         txt = (label_text or "VERIFIED").upper()[:16]
         tb = bd.textbbox((0, 0), txt, font=fs)
-        bd.text(((stamp_w - (tb[2] - tb[0])) // 2, (stamp_h - (tb[3] - tb[1])) // 2 - 4), txt, font=fs, fill=(220, 52, 52, int(235 * t)))
-        rot = box.rotate(12, resample=Image.BICUBIC, expand=True)
-        ov.paste(rot, (w - rot.width - int(w * 0.08), int(h * 0.12)), rot)
+        bd.text(((stamp_w - (tb[2] - tb[0])) // 2, (stamp_h - (tb[3] - tb[1])) // 2 - 4), txt, font=fs, fill=(220, 52, 52, s_alpha))
+        # Real kinetic slam: 2.1x scale -> 1.0x settle with elastic bounce
+        slam_scale = 1.0 + 1.1 * (1.0 - _clamp(_ease_out_back(progress, overshoot=0.95), 0.0, 1.08))
+        sw, sh = max(20, int(stamp_w * slam_scale)), max(12, int(stamp_h * slam_scale))
+        scaled = box.resize((sw, sh), resample=Image.BICUBIC)
+        angle = 9 + (abs(hash(txt)) % 9)  # varies subtly across stamps
+        rot = scaled.rotate(angle, resample=Image.BICUBIC, expand=True)
+        px = w - rot.width - int(w * 0.08) + int((1.0 - t) * 18)
+        py = int(h * 0.12) - int((1.0 - t) * 20)
+        ov.paste(rot, (max(8, px), max(8, py)), rot)
     elif fx_mode == "doc_redact":
         bx0, by0 = int(w * 0.16), int(h * 0.44)
         bw, bh = int(w * 0.68), int(h * 0.065)
         bar_w = int(bw * (1.0 - t * 0.55))  # partially slides away to reveal evidence
         d.rectangle([(bx0, by0), (bx0 + bar_w, by0 + bh)], fill=(12, 12, 14, 240))
     elif fx_mode == "doc_magnifying":
-        cx, cy = int(w * (0.35 + 0.30 * t)), int(h * 0.48)
+        # Smooth curved sweep + subtle glass tint (never a rigid linear slide)
+        cx = int(w * (0.28 + 0.44 * _ease_out_cubic(progress)))
+        cy = int(h * (0.48 + 0.07 * math.sin(progress * math.pi * 2.0)))
         r = int(min(w, h) * 0.15)
-        d.ellipse([(cx - r, cy - r), (cx + r, cy + r)], outline=(accent[0], accent[1], accent[2], 235), width=5)
-        d.line([(cx + int(r * 0.72), cy + int(r * 0.72)), (cx + int(r * 1.28), cy + int(r * 1.28))], fill=(accent[0], accent[1], accent[2], 235), width=10)
+        d.ellipse([(cx - r, cy - r), (cx + r, cy + r)], fill=(255, 255, 255, 24), outline=(accent[0], accent[1], accent[2], 240), width=5)
+        d.line([(cx + int(r * 0.72), cy + int(r * 0.72)), (cx + int(r * 1.28), cy + int(r * 1.28))], fill=(accent[0], accent[1], accent[2], 240), width=10)
     elif fx_mode == "doc_typewriter":
         ft = _font(max(18, int(h * 0.036)), serif=True, bold=False)
         shown = label_text[: max(1, int(len(label_text) * t))]
