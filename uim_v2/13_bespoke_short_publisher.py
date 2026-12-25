@@ -145,16 +145,18 @@ def _call_raw_html(router, prompt: str, timeout: int = 75) -> tuple[str, str]:
     api_key = getattr(router, "api_key", "") or os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return "", ""
-    candidates = list(router.pick_models("director")) + [
-        m for m in router.pick_models("workhorse") if m not in router.pick_models("director")
-    ]
+    dir_pool = list(router.pick_models("director"))
+    work_pool = list(router.pick_models("workhorse"))
+    # Prefer fast non-truncating models that consistently finish full HTML+SVG+__seek in 1 call
+    preferred = [m for m in ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.1-flash-lite"] if m in dir_pool + work_pool]
+    candidates = preferred + [m for m in dir_pool + work_pool if m not in preferred]
     ua = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
     for mid in candidates[:6]:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={api_key}"
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.85, "maxOutputTokens": 8192},
+                "generationConfig": {"temperature": 0.85, "maxOutputTokens": 24576},
             }
             req = urllib.request.Request(
                 url,
@@ -247,7 +249,7 @@ Palette: {beat.get('mood_palette', ['#080C16', '#F59E0B', '#38BDF8'])}
 DO NOT repeat visual concepts of other beats: {avoid}
 
 QUALITY BAR — THINK LIKE A $5,000 VOX / KURZGESAGT / MAGNATESMEDIA FRAME:
-- Rich multi-layer composition (>= 10,000 chars of clean HTML + CSS + inline SVG).
+- Rich multi-layer composition (target 10,000–16,000 chars of clean, complete HTML + CSS + inline SVG — ALWAYS close </script></body></html>!).
 - Include intricate inline `<svg>` technical/scientific/editorial illustrations, dashed orbital/grid guides, animated glowing indicators, callout badges, subtle data bars/waveforms/ticks, and clean geometric framing matching THIS exact narration!
 - Follow **Bang Motion anti-slide rules**: ONE continuous living scene where elements move with depth parallax and camera drift — NEVER a static fade slide!
 
@@ -263,7 +265,7 @@ STRICT TECHNICAL RULES:
     last_reason = ""
     best_html = ""
     best_note = ""
-    for attempt in range(3):
+    for attempt in range(2):
         html, model_used = _call_raw_html(router, prompt, timeout=75)
         if len(html) > len(best_html) and "<html" in html.lower() and "__seek" in html:
             best_html = html
