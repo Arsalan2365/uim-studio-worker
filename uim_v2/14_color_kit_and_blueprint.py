@@ -98,10 +98,18 @@ def validate_palette_pair(color_a: str, color_b: str, allow_profit_loss: bool = 
 
 def get_niche_color_system(niche: str) -> dict[str, Any]:
     key = (niche or "history").strip().lower()
+    chosen_name, chosen_cfg = "history", NICHE_COLOR_SYSTEMS["history"]
     for name, cfg in NICHE_COLOR_SYSTEMS.items():
         if name in key or key in name:
-            return {"niche": name, **cfg}
-    return {"niche": "history", **NICHE_COLOR_SYSTEMS["history"]}
+            chosen_name, chosen_cfg = name, cfg
+            break
+    return {
+        "niche": chosen_name,
+        **chosen_cfg,
+        "primary_hex": chosen_cfg["mood_60"],
+        "secondary_hex": chosen_cfg["subject_30"],
+        "accent_hex": chosen_cfg["hook_10"],
+    }
 
 
 def check_thumbnail_color_qa(image_path: str | pathlib.Path) -> dict[str, Any]:
