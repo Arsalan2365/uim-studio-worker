@@ -388,7 +388,7 @@ def upload_to_drive_if_configured(local_path: pathlib.Path, topic: str, folder_n
         else:
             from google.oauth2.credentials import Credentials  # type: ignore
             from google.auth.transport.requests import Request  # type: ignore
-            creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive.file"])
+            creds = Credentials.from_authorized_user_info(info)
             if not creds.valid and creds.refresh_token:
                 creds.refresh(Request())
         svc = build("drive", "v3", credentials=creds, cache_discovery=False)
