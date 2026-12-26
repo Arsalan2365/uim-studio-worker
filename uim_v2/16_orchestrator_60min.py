@@ -263,14 +263,28 @@ def generate_chapter_script_beats(
         "what_viewer_sees, why_it_matters, viewer_takeaway, visual_mode (photo_motion|physics_mg|threejs_3d).\n"
         "Return ONLY valid JSON array, no markdown fences."
     )
-    raw_res = router.generate_raw_text(prompt, role="script_director", max_output_tokens=8192)
+    parsed, used_m = router.generate_json(prompt, role="script_director", temperature=0.5, timeout=90)
+    if isinstance(parsed, list) and parsed:
+        print(f"[script] OK generate_json model={used_m} beats={len(parsed)}")
+        return parsed[:world_count]
+    if isinstance(parsed, dict):
+        for k in ("beats", "script", "chapters", "items"):
+            if isinstance(parsed.get(k), list) and parsed[k]:
+                print(f"[script] OK generate_json dict[{k}] model={used_m} beats={len(parsed[k])}")
+                return parsed[k][:world_count]
+    raw_res = router.generate_raw_text(prompt, role="script_director", max_output_tokens=8192, timeout=90, retries=2)
     raw = raw_res[0] if isinstance(raw_res, tuple) else str(raw_res)
+    raw_m = raw_res[1] if isinstance(raw_res, tuple) else ""
     cleaned = str(raw).strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+    if cleaned and "[" in cleaned and "]" in cleaned:
+        cleaned = cleaned[cleaned.find("["):cleaned.rfind("]") + 1]
+    if not cleaned:
+        raise RuntimeError(f"script_director returned empty text (json_model={used_m!r}, raw_model={raw_m!r})")
     beats = json.loads(cleaned)
     if not isinstance(beats, list) or not beats:
-        raise ValueError("script_director returned empty beats list")
+        raise ValueError(f"script_director returned empty beats list (model={raw_m!r})")
     return beats[:world_count]
 
 
