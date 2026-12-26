@@ -191,8 +191,9 @@ def capture_doc_screenshot(
             ul.harmonize_asset_to_world(
                 str(out_png),
                 str(out_png),
-                primary_hex=color_sys.get("primary_hex", "#0D0D0D"),
-                is_document=True,
+                kind="SS",
+                mood_60=color_sys.get("mood_60") or color_sys.get("primary_hex") or "#0D0D0D",
+                subject_30=color_sys.get("subject_30") or color_sys.get("secondary_hex") or "#E2E2E2",
             )
         except Exception:
             pass
@@ -282,6 +283,7 @@ def render_html_to_mp4(
     aspect: str = "16:9",
     capture_fps: int = 8,
     out_fps: int = 24,
+    ass_path: pathlib.Path | None = None,
 ) -> dict[str, Any]:
     """Capture headless Playwright frames (16:9 or 9:16) and encode to 1080p 24 FPS MP4 via FFmpeg."""
     from playwright.sync_api import sync_playwright  # type: ignore
@@ -336,13 +338,21 @@ def render_html_to_mp4(
         cmd += ["-i", str(audio_wav), "-c:a", "aac", "-b:a", "192k", "-shortest"]
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-c:a", "aac", "-shortest"]
-    cmd += [
-        "-vf", f"fps={out_fps},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart",
-        str(out_mp4),
-    ]
-    subprocess.run(cmd, check=True)
-    return {"ok": True, "width": w, "height": h, "fps": out_fps, "frames": total_frames, "mp4": str(out_mp4)}
+    base_vf = f"fps={out_fps},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+    captions_burned = False
+    if ass_path and pathlib.Path(ass_path).exists() and pathlib.Path(ass_path).stat().st_size > 20:
+        esc_ass = str(pathlib.Path(ass_path).resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        vf_with_sub = f"{base_vf},ass='{esc_ass}',format=yuv420p"
+        cmd_sub = cmd + ["-vf", vf_with_sub, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", str(out_mp4)]
+        res = subprocess.run(cmd_sub, capture_output=True, text=True, check=False)
+        if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 1000:
+            captions_burned = True
+        else:
+            print(f"[render_html_to_mp4] WARN caption burn-in fallback: {res.stderr[-220:]}")
+    if not captions_burned:
+        cmd_plain = cmd + ["-vf", f"{base_vf},format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", str(out_mp4)]
+        subprocess.run(cmd_plain, check=True)
+    return {"ok": True, "width": w, "height": h, "fps": out_fps, "frames": total_frames, "captions_burned": captions_burned, "mp4": str(out_mp4)}
 
 
 def upload_to_drive_if_configured(local_path: pathlib.Path, topic: str, folder_name: str = "UniverseInMinute_Studio") -> dict[str, Any]:
@@ -385,7 +395,8 @@ def upload_to_drive_if_configured(local_path: pathlib.Path, topic: str, folder_n
         projects_id = _ensure_folder("projects", root_id)
         topic_id = _ensure_folder(_safe_slug(topic), projects_id)
 
-        mime = "video/mp4" if local_path.suffix == ".mp4" else "application/json"
+        suf = local_path.suffix.lower()
+        mime = {".mp4": "video/mp4", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".srt": "text/plain", ".ass": "text/plain"}.get(suf, "application/json")
         media = MediaFileUpload(str(local_path), mimetype=mime, resumable=True)
         created = svc.files().create(
             body={"name": local_path.name, "parents": [topic_id]},
@@ -523,12 +534,17 @@ def cmd_plan(args: argparse.Namespace) -> int:
         try:
             mr = _load_mod("uim_router", "00_model_router.py")
             router = mr.ModelRouter()
-            blueprint_halves = ck.build_60min_blueprint_halves(
+            seed_script = (
+                f"60-minute {args.niche} documentary outline for: {args.topic}. "
+                f"Divide into {len(chapters)} cohesive chapters covering context, evidence, turning points, "
+                f"mechanisms, and modern takeaway for a mature USA/UK male 30-45 audience."
+            )
+            blueprint_halves, _bp_meta = ck.build_60min_blueprint_halves(
                 router=router,
-                topic=args.topic,
+                full_script=seed_script,
                 niche=args.niche,
-                color_system=color_sys,
-                budget_guard=budget,
+                topic=args.topic,
+                budget=budget,
             )
         except Exception as exc:
             print(f"[plan] Live blueprint fallback to structured skeleton: {exc}")
@@ -630,11 +646,11 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
     ul = _load_mod("uim_ledger", "15_unified_world_ledger.py")
     ledger_path = work_dir / "ledger.json"
     ledger = ul.UnifiedAntiRepeatLedger()
-    if ledger_path.exists() and hasattr(ledger, "load"):
+    if ledger_path.exists() and hasattr(ul.UnifiedAntiRepeatLedger, "load"):
         try:
-            ledger.load(str(ledger_path))
-        except Exception:
-            pass
+            ledger = ul.UnifiedAntiRepeatLedger.load(str(ledger_path), image_window=999, style_window=6, dhash_threshold=6)
+        except Exception as exc:
+            print(f"[render-chapter] WARN ledger load failed: {exc}")
 
     ch = ch_map[args.chapter_id]
     color_sys = blueprint["color_system"]
@@ -690,6 +706,7 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
             "ss_used": bool(ss_info.get("used")),
             "ss_domain": ss_info.get("domain") if ss_info.get("used") else None,
             "ss_reveal_style": ss_info.get("reveal_style") if ss_info.get("used") else None,
+            "ss_png_path": ss_info.get("png_path") if ss_info.get("used") else None,
         })
 
     if args.dry_run:
@@ -735,11 +752,24 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
             style_brief=style_brief,
             topic=blueprint["topic"],
             min_bytes=12000,
+            aspect=blueprint["aspect"],
         )
         html_path = ch_out_dir / f"{args.chapter_id}_world.html"
         ppt_ok, ppt_issues = lint_no_ppt_or_cheap_dots(world_html)
         if not ppt_ok:
             print(f"[render-chapter] WARN anti-ppt/dot lint flags on {args.chapter_id}: {ppt_issues}")
+        # If a real proof screenshot snippet was captured for this chapter, surface its domain badge inside the HTML meta comment/manifest
+        ss_entries = [w for w in worlds_log if w.get("ss_used") and w.get("ss_domain")]
+        if ss_entries and "uim-ss-domain" not in world_html:
+            ss_card_dom = ss_entries[0]["ss_domain"]
+            ss_badge = (
+                f'<div id="uim-proof-badge" style="position:fixed;right:48px;top:40px;z-index:50;'
+                f'background:rgba(13,13,13,0.78);color:{color_sys.get("subject_30","#E2E2E2")};'
+                f'border:1px solid {color_sys.get("hook_10","#E1251B")};border-radius:8px;'
+                f'padding:6px 14px;font:700 14px/1.2 Inter,Arial,sans-serif;letter-spacing:0.08em;'
+                f'text-transform:uppercase;">SOURCE: {ss_card_dom}</div>'
+            )
+            world_html = world_html.replace("</body>", ss_badge + "\n</body>", 1) if "</body>" in world_html else (world_html + ss_badge)
         html_path.write_text(world_html, encoding="utf-8")
         render_html_to_mp4(
             html_path=html_path,
@@ -748,6 +778,7 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
             duration_sec=total_dur,
             audio_wav=vo_wav,
             aspect=blueprint["aspect"],
+            ass_path=ch_out_dir / f"{args.chapter_id}.ass",
         )
 
     sc = _load_mod("uim_critic", "17_self_critic_and_taste_diary.py")
