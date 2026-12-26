@@ -61,8 +61,8 @@ def generate_seo_and_thumb_specs_with_lite(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Generate A/B titles, 2-4 word non-repeating thumbnail texts, Flux prompts & SEO via flash-lite ONLY."""
-    primary = color_sys.get("primary_hex", "#0D0D0D")
-    accent = color_sys.get("accent_hex", "#E1251B")
+    primary = color_sys.get("mood_60") or color_sys.get("primary_hex") or "#0D0D0D"
+    accent = color_sys.get("hook_10") or color_sys.get("accent_hex") or "#E1251B"
     fallback: dict[str, Any] = {
         "model_used": "deterministic_dry_run" if dry_run else "deterministic_fallback",
         "titles": [
@@ -113,6 +113,7 @@ def generate_seo_and_thumb_specs_with_lite(
                 timeout=25,
             )
             if not resp.ok:
+                print(f"[seo_lite] HTTP {resp.status_code} on {model}: {resp.text[:160]}")
                 continue
             raw = (
                 resp.json().get("candidates", [{}])[0]
@@ -124,8 +125,8 @@ def generate_seo_and_thumb_specs_with_lite(
             if isinstance(parsed, dict) and parsed.get("thumb_a") and parsed.get("thumb_b"):
                 parsed["model_used"] = model
                 return parsed
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[seo_lite] fallback after error: {exc.__class__.__name__}: {exc}")
     return fallback
 
 
@@ -169,8 +170,8 @@ def generate_cf_flux_image(
         err = "dry_run_gradient" if dry_run else "cf_credentials_missing"
 
     # Clean matte editorial fallback background respecting 60/30/10 palette
-    p_rgb = _hex_rgb(color_sys.get("primary_hex", "#0D0D0D"), (13, 13, 13))
-    a_rgb = _hex_rgb(color_sys.get("accent_hex", "#E1251B"), (225, 37, 27))
+    p_rgb = _hex_rgb(color_sys.get("mood_60") or color_sys.get("primary_hex") or "#0D0D0D", (13, 13, 13))
+    a_rgb = _hex_rgb(color_sys.get("hook_10") or color_sys.get("accent_hex") or "#E1251B", (225, 37, 27))
     im = Image.new("RGB", (1280, 720), p_rgb)
     draw = ImageDraw.Draw(im)
     # Subtle off-center spotlight band so B&W contrast + shadow checks stay realistic
@@ -205,8 +206,8 @@ def compose_thumbnail_with_text(
     im = Image.alpha_composite(im, overlay).convert("RGB")
 
     draw = ImageDraw.Draw(im)
-    sec_rgb = _hex_rgb(color_sys.get("secondary_hex", "#E2E2E2"), (226, 226, 226))
-    acc_rgb = _hex_rgb(color_sys.get("accent_hex", "#E1251B"), (225, 37, 27))
+    sec_rgb = _hex_rgb(color_sys.get("subject_30") or color_sys.get("secondary_hex") or "#E2E2E2", (226, 226, 226))
+    acc_rgb = _hex_rgb(color_sys.get("hook_10") or color_sys.get("accent_hex") or "#E1251B", (225, 37, 27))
 
     words = [w for w in str(hook_text or "THE TRUTH").upper().split() if w][:4]
     lines = [" ".join(words[:2]), " ".join(words[2:])] if len(words) > 2 else [" ".join(words)]
