@@ -163,7 +163,7 @@ const DeskProps: React.FC = () => (
 
 const FlipCalendar: React.FC<{ date: { year: number; month: number; day: number }; opener: string }> = ({ date, opener }) => {
   const { s } = useSec();
-  const yrStr = String(Math.max(1000, Math.min(2099, date.year || 1982))).padStart(4, "0");
+  const yrStr = String(Math.max(1, Math.min(2099, date.year || 1900))).padStart(4, "0");
   const mTarget = MONTHS[Math.max(0, Math.min(11, (date.month || 1) - 1))];
   const dTarget = String(Math.max(1, Math.min(31, date.day || 1))).padStart(2, "0");
   const mSeq: Flip[] = React.useMemo(() => flipSeq("JAN", mTarget, 1.35, 10, 0.08, MONTHS, "vm"), [mTarget]);

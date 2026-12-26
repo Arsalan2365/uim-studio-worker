@@ -92,7 +92,7 @@ def generate_full_package(router, topic: str, niche: str, target_minutes: int) -
         "{\n"
         '  "narration": "Full spoken documentary script",\n'
         '  "subtitle": "3-5 UPPERCASE WORDS",\n'
-        '  "date": {"year": 1982, "month": 4, "day": 2},\n'
+        '  "date": {"year": <actual historical year integer, e.g. 125 for Roman Pantheon or 1912 for Titanic>, "month": <1-12>, "day": <1-31>},\n'
         '  "geo": {\n'
         '    "globe_borders": ["Exact Natural Earth country name 1", "Country 2", "Country 3"],\n'
         '    "detail": ["Primary Country 1", "Primary Country 2"],\n'
@@ -106,7 +106,7 @@ def generate_full_package(router, topic: str, niche: str, target_minutes: int) -
         '    "label": "UPPERCASE FOCAL OBJECT",\n'
         '    "count_label": "UPPERCASE METRIC",\n'
         '    "count_to": 120,\n'
-        '    "mode": "sea or land"\n'
+        '    "mode": "land for ancient/monuments/architecture/history-on-land/inventions/space, sea ONLY for naval/ocean/shipwreck topics"\n'
         "  },\n"
         f'  "cards": [ EXACTLY {card_count} objects: {{"label": "2-3 UPPERCASE WORDS", "headline": "4-8 UPPERCASE WORDS", "stat_to": 0, "stat_unit": "UNIT", "stamp": "VERIFIED or DISPUTED or empty"}} ]\n'
         "}\n"
@@ -341,7 +341,7 @@ def build_spec_and_timeline(
     sfx.append({"name": "pen", "t": round(pullback_start + 0.45, 2), "gain": 0.46})
 
     raw_date = pkg.get("date") or {}
-    year = int(_safe_num(raw_date.get("year"), 1982, 1000, 2099))
+    year = int(_safe_num(raw_date.get("year"), 125 if niche.lower() == "ancient" else 1900, 1, 2099))
     month = int(_safe_num(raw_date.get("month"), 4, 1, 12))
     day = int(_safe_num(raw_date.get("day"), 2, 1, 31))
 
@@ -354,7 +354,7 @@ def build_spec_and_timeline(
         "sky": "#ece3cc",
         "sea0": "#c9bb9b",
         "sea1": "#9f8f70",
-        "mode": "land" if str(raw_dio.get("mode", "")).lower().startswith("l") else "sea",
+        "mode": "land" if (str(raw_dio.get("mode", "")).lower().startswith("l") or niche.lower() in ("ancient", "inventions", "universe")) else "sea",
         "t0": dio_start,
         "t1": dio_end,
     }
