@@ -297,14 +297,35 @@ def render_html_to_mp4(
         page = browser.new_page(viewport={"width": w, "height": h})
         page.goto(file_url, wait_until="load", timeout=45000)
         for idx in range(total_frames):
-            t_ms = int((idx / capture_fps) * 1000)
+            t_sec = (idx / max(1, total_frames - 1)) * duration_sec
             try:
-                page.evaluate(f"if (window.__uimSeek) window.__uimSeek({t_ms / 1000.0});")
+                page.evaluate(f"""(() => {{
+                    if (typeof window.__seek === 'function') {{ window.__seek({t_sec:.4f}); }}
+                    else if (typeof window.__uimSeek === 'function') {{ window.__uimSeek({t_sec:.4f}); }}
+                    else if (typeof window.renderFrame === 'function') {{ window.renderFrame({t_sec:.4f}); }}
+                    if (document.getAnimations) {{
+                        document.getAnimations().forEach(a => {{ try {{ a.pause(); a.currentTime = {t_sec*1000:.1f}; }} catch(e){{}} }});
+                    }}
+                }})()""")
             except Exception:
                 pass
-            page.wait_for_timeout(int(1000 / capture_fps) if idx == 0 else 25)
+            if idx == 0:
+                page.wait_for_timeout(120)
             page.screenshot(path=str(frames_dir / f"f_{idx:05d}.jpg"), type="jpeg", quality=88)
         browser.close()
+
+    # Motion check: log frame delta between start, mid, and end so a static freeze is caught loudly
+    try:
+        from PIL import Image  # type: ignore
+        import numpy as np  # type: ignore
+        f0 = np.asarray(Image.open(frames_dir / "f_00000.jpg").convert("RGB"), dtype=np.float32)
+        fm = np.asarray(Image.open(frames_dir / f"f_{total_frames // 2:05d}.jpg").convert("RGB"), dtype=np.float32)
+        fe = np.asarray(Image.open(frames_dir / f"f_{total_frames - 1:05d}.jpg").convert("RGB"), dtype=np.float32)
+        delta_mid = float(np.abs(fm - f0).mean())
+        delta_end = float(np.abs(fe - f0).mean())
+        print(f"[render_html_to_mp4] MOTION_CHECK delta_mid={delta_mid:.2f} delta_end={delta_end:.2f}")
+    except Exception:
+        pass
 
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -336,9 +357,16 @@ def upload_to_drive_if_configured(local_path: pathlib.Path, topic: str, folder_n
         from googleapiclient.http import MediaFileUpload  # type: ignore
 
         info = json.loads(raw_creds)
-        creds = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/drive.file"]
-        )
+        if "client_email" in info:
+            creds = service_account.Credentials.from_service_account_info(
+                info, scopes=["https://www.googleapis.com/auth/drive.file"]
+            )
+        else:
+            from google.oauth2.credentials import Credentials  # type: ignore
+            from google.auth.transport.requests import Request  # type: ignore
+            creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive.file"])
+            if not creds.valid and creds.refresh_token:
+                creds.refresh(Request())
         svc = build("drive", "v3", credentials=creds, cache_discovery=False)
 
         def _ensure_folder(name: str, parent_id: str | None = None) -> str:
@@ -787,7 +815,9 @@ def cmd_stitch(args: argparse.Namespace) -> int:
             cand = work_dir / "chapters" / cid / f"{cid}.mp4"
         if cand.exists():
             chapter_mp4s.append(cand)
-        meta_path = work_dir / "chapters" / cid / f"{cid}_meta.json"
+        meta_path = pathlib.Path(args.chapters_in) / f"{cid}_meta.json"
+        if not meta_path.exists():
+            meta_path = work_dir / "chapters" / cid / f"{cid}_meta.json"
         if meta_path.exists():
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             total_ss += int(meta.get("ss_used_count", 0))
