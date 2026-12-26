@@ -47,8 +47,8 @@ jobs:
         name: Build 2-half 60-min blueprint & chapter matrix
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
         run: |
           python3 uim_v2/16_orchestrator_60min.py \
             --mode plan \
@@ -99,8 +99,8 @@ jobs:
       - name: Render chapter ${{ matrix.chapter_id }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
         run: |
           RESUME_FLAG=""
           if [ "${{ inputs.resume }}" = "true" ]; then
