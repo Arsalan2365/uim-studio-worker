@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import pathlib
 import sys
 import subprocess
@@ -367,6 +368,106 @@ def upload_to_drive_if_configured(local_path: pathlib.Path, topic: str, folder_n
         return {"uploaded": False, "reason": f"{exc.__class__.__name__}: {exc}"}
 
 
+
+def route_beat_visual_intent(beat: dict[str, Any]) -> str:
+    """Classify a script beat into exact documentary visual treatment.
+
+    Returns one of:
+      'proof_ss' | 'location_map' | 'timeline_motion' | 'numbers_kinetic' | 'custom_metaphor_mg'
+    """
+    text = " ".join([
+        str(beat.get("narration", "")),
+        str(beat.get("what_viewer_sees", "")),
+        str(beat.get("why_it_matters", "")),
+    ]).lower()
+
+    if re.search(r"\b(report|study|archive|treaty|lawsuit|filing|document|newspaper|headline|letter|transcript|memo|according to|published in|journal|census|official record)\b", text):
+        return "proof_ss"
+    if re.search(r"\b(map|border|strait|ocean|river|empire|territory|route|invasion|march|coast|continent|island|city of|kingdom|germany|rome|europe|asia|america|london|berlin|paris|moscow|tokyo|egypt|greece|mediterranean|atlantic|pacific|india|china|russia|britain|france)\b", text):
+        return "location_map"
+    if re.search(r"\b(\d{3,4}\s*(ad|bc|bce|ce)?|century|decade|timeline|chronolog|era|by\s+1[0-9]{3}|by\s+20[0-9]{2}|in\s+1[0-9]{3}|in\s+20[0-9]{2})\b", text):
+        return "timeline_motion"
+    if re.search(r"(\$\d|\d+\s*(%|percent|million|billion|trillion|thousand|fold|times|km|miles|tons|degrees|years ago)|\b(ratio|gdp|inflation|debt|rate|index|share|drop|surge|collapse)\b)", text):
+        return "numbers_kinetic"
+    return "custom_metaphor_mg"
+
+
+def search_proof_url_for_beat(topic: str, beat: dict[str, Any], dry_run: bool = False) -> str:
+    """Resolve a real Wikipedia/primary reference URL for a proof beat (zero hardcoded placeholder)."""
+    query = " ".join([
+        str(topic or "").strip(),
+        str(beat.get("what_viewer_sees", "")).strip(),
+    ]).strip()[:90]
+    if dry_run or not query:
+        slug = urllib.parse.quote(str(topic or "History").strip().replace(" ", "_"))
+        return f"https://en.wikipedia.org/wiki/{slug}"
+    try:
+        import requests  # type: ignore
+        ua = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
+        r = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "opensearch", "search": query, "limit": 1, "namespace": 0, "format": "json"},
+            headers={"User-Agent": ua},
+            timeout=10,
+        )
+        if r.ok:
+            data = r.json()
+            if isinstance(data, list) and len(data) >= 4 and data[3]:
+                return str(data[3][0])
+    except Exception:
+        pass
+    slug = urllib.parse.quote(str(topic or "History").strip().replace(" ", "_"))
+    return f"https://en.wikipedia.org/wiki/{slug}"
+
+
+def lint_no_ppt_or_cheap_dots(html: str) -> tuple[bool, list[str]]:
+    """Flag static PPT-style slides or cheap random floating dot/particle filler."""
+    low = (html or "").lower()
+    issues: list[str] = []
+    if not any(k in low for k in ["translate3d", "translate(", "scale(", "camera", "parallax"]):
+        issues.append("missing_continuous_camera_travel")
+    if re.search(r'particle(s)?-bg|random-dots|constellation-dots|floating-dots|stroke-dasharray="2\s*,\s*4"', low):
+        issues.append("cheap_dot_or_dashed_filler_detected")
+    if low.count("<li") >= 5:
+        issues.append("ppt_bullet_list_detected")
+    return (len(issues) == 0), issues
+
+
+def build_director_style_brief(
+    color_sys: dict[str, Any],
+    aspect: str,
+    worlds_log: list[dict[str, Any]],
+) -> str:
+    """Build strict Helium/Hydrogen visual prompt enforcing camera travel, routed intents & anti-PPT rules."""
+    routing_lines = []
+    for w in worlds_log:
+        line = (
+            f"  - World {w['world_index']}: intent={w.get('intent', 'custom_metaphor_mg')}, "
+            f"camera={w.get('motion_move', 'z_push_drift')}, text={w.get('text_anim', 'kinetic_mask_rise')}"
+        )
+        if w.get("ss_used"):
+            line += f", proof_ss={w.get('ss_domain')} (reveal={w.get('ss_reveal_style')})"
+        routing_lines.append(line)
+    return (
+        f"60/30/10 palette: primary={color_sys.get('primary_hex','#0D0D0D')}, "
+        f"secondary={color_sys.get('secondary_hex','#E2E2E2')}, "
+        f"accent={color_sys.get('accent_hex','#E1251B')}. "
+        f"Aspect {aspect}. Mature USA/UK male 30-45 documentary pacing.\n"
+        "MANDATORY CONTINUOUS CAMERA TRAVEL (NO PPT / NO SLIDESHOW): "
+        "Place ALL beats inside ONE unified spatial canvas with continuous translate3d/scale/parallax camera travel "
+        "connecting beat to beat seamlessly. Use 3 depth planes (background, midground, foreground). "
+        "EXPLICITLY FORBIDDEN: static slides, opacity-only crossfades, bullet lists, cheap floating dot/particle fields, "
+        "thin dotted rings/crosshairs, or generic neon lines.\n"
+        "BEAT-BY-BEAT VISUAL ROUTING (MUST FOLLOW):\n"
+        + "\n".join(routing_lines) + "\n"
+        "For location_map -> stylized geo map with animated route/highlight; "
+        "timeline_motion -> horizontal/vertical gliding year spine; "
+        "numbers_kinetic -> odometer count-up / bold typographic scale impact; "
+        "proof_ss -> clean domain-only documentary evidence card with animated highlight reveal; "
+        "custom_metaphor_mg -> tactile layered physical-object SVG/3D metaphor graphics (never cheap lines/dots)."
+    )
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     work_dir = pathlib.Path(args.work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -492,14 +593,24 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
         text_anim = ledger.pick_next_text_anim() if hasattr(ledger, "pick_next_text_anim") else "kinetic_mask_rise"
         motion_move = ledger.pick_next_motion() if hasattr(ledger, "pick_next_motion") else "z_push_drift"
 
-        # Candidate documentary SS check every ~7 worlds (never consecutive, <=15% total)
-        ss_info = {"used": False, "reason": "not_needed_for_world"}
-        if w_idx % 7 == 2:
+        # Route intent automatically (real beats will override in live mode below)
+        synth_hints = [
+            f"{blueprint['topic']} official report archive",
+            f"{blueprint['topic']} map border empire route",
+            f"{blueprint['topic']} timeline 1918 1939 century",
+            f"{blueprint['topic']} 45 percent million collapse",
+            f"{blueprint['topic']} hidden pressure tipping point",
+        ]
+        intent = route_beat_visual_intent({"narration": synth_hints[w_idx % len(synth_hints)]})
+
+        ss_info = {"used": False, "reason": "intent_not_proof"}
+        if intent == "proof_ss":
+            proof_url = search_proof_url_for_beat(blueprint["topic"], {"what_viewer_sees": blueprint["topic"]}, dry_run=args.dry_run)
             ss_info = capture_doc_screenshot(
-                url="https://www.britannica.com/topic/world-history",
+                url=proof_url,
                 out_png=ch_out_dir / f"world_{w_idx:02d}_ss.png",
-                headline=f"{blueprint['topic']} — Primary Archive Evidence",
-                highlight_phrase="Primary Archive Evidence",
+                headline=f"{blueprint['topic']} — Primary Source Record",
+                highlight_phrase="Primary Source Record",
                 ledger=ledger,
                 color_sys=color_sys,
                 aspect=blueprint["aspect"],
@@ -515,6 +626,7 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
         worlds_log.append({
             "world_index": w_idx,
             "mode": "continuous_60s",
+            "intent": intent,
             "text_anim": text_anim,
             "motion_move": motion_move,
             "ss_used": bool(ss_info.get("used")),
@@ -553,12 +665,11 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
 
         per_dur = round(total_dur / max(1, len(beats)), 2)
         beat_durs = [per_dur] * len(beats)
-        style_brief = (
-            f"60/30/10 palette: primary={color_sys.get('primary_hex','#0D0D0D')}, "
-            f"secondary={color_sys.get('secondary_hex','#E2E2E2')}, "
-            f"accent={color_sys.get('accent_hex','#E1251B')}. "
-            f"Mature USA/UK male 30-45 documentary pacing. Aspect {blueprint['aspect']}."
-        )
+        # Re-route intents from the REAL generated narration beats before visual coding!
+        for i, real_beat in enumerate(beats):
+            if i < len(worlds_log):
+                worlds_log[i]["intent"] = route_beat_visual_intent(real_beat)
+        style_brief = build_director_style_brief(color_sys, blueprint["aspect"], worlds_log)
         world_html, _used_model, _timeline = pub._generate_continuous_world_html(
             router=router,
             beats=beats,
@@ -568,6 +679,9 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
             min_bytes=12000,
         )
         html_path = ch_out_dir / f"{args.chapter_id}_world.html"
+        ppt_ok, ppt_issues = lint_no_ppt_or_cheap_dots(world_html)
+        if not ppt_ok:
+            print(f"[render-chapter] WARN anti-ppt/dot lint flags on {args.chapter_id}: {ppt_issues}")
         html_path.write_text(world_html, encoding="utf-8")
         render_html_to_mp4(
             html_path=html_path,
