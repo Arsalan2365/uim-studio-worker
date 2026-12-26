@@ -255,8 +255,10 @@ class ModelRouter:
                         self.mark_used(mid)
                         return text, mid
                 except urllib.error.HTTPError as e:
+                    print(f"[ModelRouter:{role}] HTTP {e.code} on {mid}")
                     self.mark_cooldown(mid, 90.0 if e.code == 429 else (3600.0 if e.code in (400, 404) else 25.0))
-                except Exception:
+                except Exception as exc:
+                    print(f"[ModelRouter:{role}] ERR {exc.__class__.__name__} on {mid}: {exc}")
                     self.mark_cooldown(mid, 25.0)
             if attempt + 1 < retries:
                 time.sleep(6)
