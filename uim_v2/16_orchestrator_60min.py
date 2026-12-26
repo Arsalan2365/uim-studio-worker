@@ -828,6 +828,22 @@ def cmd_stitch(args: argparse.Namespace) -> int:
         "thumbnail_color_qa": thumb_qa,
         "final_mp4": str(out_mp4),
     }
+    # Build A/B Cloudflare Flux thumbnails + free flash-lite SEO packaging
+    th_mod = _load_mod("uim_thumbs", "18_thumbnails_and_seo_pack.py")
+    seo_bundle = th_mod.build_ab_thumbnails_and_seo(
+        topic=str(blueprint.get("topic", "Documentary")),
+        niche=str(blueprint.get("niche", "history")),
+        color_sys=blueprint.get("color_system", {}),
+        out_dir=out_mp4.parent,
+        dry_run=args.dry_run,
+    )
+    publish_pack["seo_and_thumbnails"] = seo_bundle
+    if not args.dry_run:
+        for tkey in ("thumb_a", "thumb_b"):
+            tp = pathlib.Path(seo_bundle["thumbnails"][tkey]["path"])
+            if tp.exists():
+                publish_pack.setdefault("drive_thumbs_upload", {})[tkey] = upload_to_drive_if_configured(tp, str(blueprint.get("topic", "video")))
+
     sc = _load_mod("uim_critic", "17_self_critic_and_taste_diary.py")
     diary_path = work_dir / sc.TASTE_DIARY_FILENAME
     diary = sc.DriveTasteDiary.load(diary_path)
