@@ -23,22 +23,59 @@ from typing import Any
 from PIL import Image
 
 TEXT_ANIMATIONS: list[str] = [
-    "kinetic_mask_rise",     # Crisp word slides up out of an invisible baseline clip mask
-    "highlighter_sweep",     # Animated accent sweep highlighting ONE key word/stat
-    "odometer_count",        # Smooth numeric count-up landing cleanly on exact voiceover word
-    "leader_callout",        # Thin leader line draws out to a 2-3 word label near the hero object
-    "scale_impact_settle",   # Subtle bold scale-in (1.12 -> 1.00) with gentle overshoot settle
-    "focus_word_dim_shift",  # Only the spoken key word brightens while neighboring words stay muted
+    "kinetic_mask_rise",       # Crisp word slides up out of an invisible baseline clip mask
+    "highlighter_sweep",       # Animated accent sweep highlighting ONE key word/stat
+    "odometer_count",          # Smooth numeric count-up landing cleanly on exact voiceover word
+    "leader_callout",          # Thin leader line draws out to a 2-3 word label near the hero object
+    "scale_impact_settle",     # Subtle bold scale-in (1.12 -> 1.00) with gentle overshoot settle
+    "focus_word_dim_shift",    # Only the spoken key word brightens while neighboring words stay muted
+    "split_baseline_stagger",  # Top/bottom line split arriving on consecutive spoken words
+    "tracking_compress_lock",  # Wide letter-spacing pulls tight into a grounded documentary lock
+    "cutout_paper_stamp",      # Matte archival label settles gently with subtle rotation stop
+    "vertical_slot_roll",      # Date/figure rolls vertically into place like a mechanical counter
+    "type_reveal_no_cursor",   # Clean ink-mask reveal left-to-right (no blinking cursor cliche)
+    "edge_slide_snap",         # Tight edge entry locked against a rule bar, zero bounce
+]
+
+MAP_STYLES: list[str] = [
+    "map_curved_route",          # Animated curved arc with moving head over real borders
+    "map_3d_extrude",            # Real country polygon lifts subtly with shadow depth
+    "map_satellite_zoom_dive",   # Wide continental zoom diving smoothly into city/region
+    "map_border_morph",          # Historical border expansion/retreat shading transition
+    "map_chokepoint_squeeze",    # Tight pinch-zoom framing a strait, pass, or canal
+    "map_split_before_after",    # Clean split wipe comparing two eras on the same geography
+    "map_globe_unfold_peel",     # Slow crisp 3D globe rotation unfolding flat (no pre-peel seam)
+    "map_corridor_flow",         # Directional supply/trade corridor arrows flowing along routes
+    "map_elevation_profile",     # Terrain contour + side-profile elevation cross-section
+    "map_archival_parchment_ink",# Muted cartographic ink wash harmonized to world palette
+]
+
+METAPHOR_FAMILIES: list[str] = [
+    "domino_pressure_chain",     # Sequential physical levers/blocks showing causal cascade
+    "balance_scale_shift",       # Weighted fulcrum tilting under competing forces
+    "cracked_foundation_cutaway",# Architectural cross-section revealing hidden stress fractures
+    "gearbox_bottleneck",        # Interlocking mechanical gears slowing or jamming under load
+    "reservoir_overflow_gauge",  # Physical level vessel approaching threshold spill point
+    "archival_dossier_stack",    # Layered paper plates separating in Z-depth to reveal core fact
+    "hourglass_erosion",         # Time/resource depletion measured cleanly in solid mass
+    "layered_glass_prism",       # Optical refraction splitting one cause into visible outcomes
+    "bridge_load_stress",        # Structural span bowing subtly under rising numeric weight
+    "blueprint_cross_section",   # Clean technical cutaway diagram with animated dimension callouts
 ]
 
 MOTION_MOVES: list[str] = [
     "z_push_drift",          # Slow continuous Z-axis push (scale 1.0 -> 1.09)
     "match_cut_bridge",      # Shared line/anchor from previous shot morphs into next shot
-    "map_curved_route",      # Animated curved arc with moving head over real borders
-    "map_3d_extrude",        # Real country polygon lifts subtly with shadow depth
-    "ss_dim_spotlight",      # Screenshot/doc dims background + sweeps ONE line + zooms in
     "threejs_slow_orbit",    # Slow deliberate 3D rotation / peel (low FOV, zero seam)
     "timeline_glide",        # Horizontal/vertical continuous spine glide synced to narration
+    "parallax_pan_left",     # Smooth 3-plane horizontal track left across unified canvas
+    "parallax_pan_right",    # Smooth 3-plane horizontal track right across unified canvas
+    "crane_drop_reveal",     # High-to-low vertical camera descent onto the hero evidence
+    "macro_pull_back",       # Extreme detail zoom-out revealing full system context
+    "dolly_zoom_focus",      # Gentle counter-scale creating depth tension on turning point
+    "orbital_arc_shift",     # Subtle curved camera arc around layered foreground plane
+    "depth_rack_focus",      # Foreground blurs gently as focus transfers to midground fact
+    "whip_morph_anchor",     # Controlled brisk glide locked onto a shared geometric anchor
 ]
 
 
@@ -80,7 +117,11 @@ SS_REVEAL_STYLES: list[str] = [
     "lift_and_pop_quote",    # Exact line detaches & lifts forward with soft drop shadow
     "hand_bracket_circle",   # Thin animated oval/bracket draws around key date or figure
     "mask_wipe_reveal",      # Editorial baseline wipe reveals the headline cleanly
-    "accent_sweep_once",     # Single hook_10 color sweep (rare — blocked for next 3 SS beats!)
+    "accent_sweep_once",     # Single hook_10 color sweep (rare — blocked for next 5 SS beats!)
+    "parallax_page_tilt",    # Subtle 3D perspective tilt lifting key paragraph into focus
+    "torn_clipping_lift",    # Archival excerpt detaches cleanly over dimmed world texture
+    "split_quote_extract",   # Source card splits aside while extracted sentence anchors center
+    "margin_callout_zoom",   # Camera tracks right margin into a crisp thin leader callout
 ]
 
 
@@ -334,3 +375,64 @@ def build_unified_glue_prompt_block(color_sys: dict[str, Any], text_anim: str, m
         "- Depth: keep real photos/screenshots alive with slow Z-drift (scale 1.0 -> 1.08) and subtle dim-spotlight contrast.\n"
         f"{manifest}"
     )
+
+
+class ChannelAntiTemplateMemory:
+    """Cross-video visual fingerprint memory preventing templates across 20-100+ videos."""
+
+    def __init__(self, max_videos: int = 12):
+        self.max_videos = int(max_videos)
+        self.videos: list[dict[str, Any]] = []
+
+    @classmethod
+    def load(cls, path: str | pathlib.Path) -> "ChannelAntiTemplateMemory":
+        obj = cls()
+        p = pathlib.Path(path)
+        if p.exists():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("videos"), list):
+                    obj.videos = data["videos"][-obj.max_videos:]
+            except Exception:
+                pass
+        return obj
+
+    def save(self, path: str | pathlib.Path) -> None:
+        p = pathlib.Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"videos": self.videos[-self.max_videos:]}, indent=2), encoding="utf-8")
+
+    def recent_banned(self, key: str, lookback: int = 3) -> set[str]:
+        banned: set[str] = set()
+        for v in self.videos[-lookback:]:
+            val = v.get(key)
+            if isinstance(val, str) and val:
+                banned.add(val)
+            elif isinstance(val, list):
+                banned.update(str(x) for x in val[:2] if x)
+        return banned
+
+    def pick_fresh(self, pool: list[str], key: str, lookback: int = 4) -> str:
+        banned = self.recent_banned(key, lookback=lookback)
+        n = len(pool)
+        start = len(self.videos) % n
+        for offset in range(n):
+            item = pool[(start + offset) % n]
+            if item not in banned:
+                return item
+        return pool[start]
+
+    def select_video_signature(self, topic: str, niche: str) -> dict[str, str]:
+        return {
+            "topic": topic,
+            "niche": niche,
+            "primary_map_style": self.pick_fresh(MAP_STYLES, "primary_map_style", lookback=5),
+            "primary_text_style": self.pick_fresh(TEXT_ANIMATIONS, "primary_text_style", lookback=5),
+            "primary_camera_grammar": self.pick_fresh(MOTION_MOVES, "primary_camera_grammar", lookback=5),
+            "primary_ss_reveal": self.pick_fresh(SS_REVEAL_STYLES, "primary_ss_reveal", lookback=4),
+            "primary_metaphor_family": self.pick_fresh(METAPHOR_FAMILIES, "primary_metaphor_family", lookback=5),
+        }
+
+    def record_video_signature(self, sig: dict[str, Any]) -> None:
+        self.videos.append(dict(sig))
+        self.videos = self.videos[-self.max_videos:]
