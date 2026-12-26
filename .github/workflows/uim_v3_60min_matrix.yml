@@ -49,6 +49,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           python3 uim_v2/16_orchestrator_60min.py \
             --mode plan \
@@ -162,4 +165,7 @@ jobs:
           path: |
             /tmp/uim_60min_work/final_out/uim_60min_final.mp4
             /tmp/uim_60min_work/final_out/publish_pack.json
+            /tmp/uim_60min_work/final_out/seo_and_thumbs.json
+            /tmp/uim_60min_work/final_out/thumb_a.png
+            /tmp/uim_60min_work/final_out/thumb_b.png
           retention-days: 7
