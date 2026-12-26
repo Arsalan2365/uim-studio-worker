@@ -1,35 +1,79 @@
 {
-  "title": "ROMAN COLUMNS",
+  "title": "ROMAN COLUMNS ARCHIVE",
   "niche": "ancient",
   "theme": "rajTeak",
-  "duration": 30,
-  "opener": "CASE FILE · 01",
-  "subtitle": "HOW 200-TON STONES MOVED",
+  "duration": 36.0,
+  "opener": "FILE · 0117 AD",
+  "subtitle": "ANCIENT ENGINEERING",
+  "chart_style": "sketch",
+  "date": { "year": 1900, "month": 1, "day": 1 },
+  "geo": {
+    "globe_borders": ["Italy", "Egypt"],
+    "detail": ["Italy", "Egypt"],
+    "box": [8.0, 22.0, 36.0, 44.0],
+    "center": [22.0, 33.0],
+    "region_label": "MEDITERRANEAN",
+    "route": [
+      { "name": "MONS CLAUDIANUS", "lon": 33.48, "lat": 26.81 },
+      { "name": "ALEXANDRIA", "lon": 29.91, "lat": 31.2 },
+      { "name": "ROME", "lon": 12.49, "lat": 41.9 }
+    ]
+  },
+  "diorama": {
+    "caption": "MEDITERRANEAN TRANSPORT",
+    "label": "STONE BARGE",
+    "count_label": "WEIGHT TONS",
+    "count_to": 200,
+    "sky": "#ece3cc",
+    "sea0": "#c9bb9b",
+    "sea1": "#9f8f70",
+    "mode": "sea",
+    "t0": 9.5,
+    "t1": 14.5
+  },
   "cards": [
     {
       "id": "c1",
-      "x": 980,
-      "y": 0,
+      "x": 1180,
+      "y": 3150,
       "w": 920,
       "h": 540,
       "rot": -1.6,
-      "t0": 2.2,
-      "label": "SOURCE · MONS CLAUDIANUS",
+      "t0": 22.0,
+      "label": "EVIDENCE 01",
       "headline": "GRANITE QUARRIED IN EGYPT",
       "stat_from": 0,
       "stat_to": 200,
       "stat_unit": "TONS",
-      "stamp": "VERIFIED"
+      "stamp": "VERIFIED",
+      "red_tape": false
     }
   ],
-  "pins": [{ "x": 980, "y": -230 }],
+  "pins": [{ "x": 1180, "y": 2908 }],
   "strings": [],
-  "burns": [2.0],
+  "burns": [3.1, 14.8],
+  "shakes": [{ "t": 2.0, "amp": 8, "dur": 0.35 }, { "t": 14.8, "amp": 16, "dur": 0.45 }],
   "cam": [
-    { "t": 0.0, "x": 0, "y": 20, "z": 1.05, "tilt": 26, "roll": -2.0 },
-    { "t": 2.0, "x": 0, "y": 0, "z": 1.18, "tilt": 20, "roll": -0.5, "e": "soft" },
-    { "t": 2.8, "x": 980, "y": 0, "z": 0.96, "tilt": 10, "roll": 0.8, "e": "io" },
-    { "t": 28.0, "x": 980, "y": 0, "z": 1.08, "tilt": 6, "roll": 0, "e": "soft" },
-    { "t": 30.0, "x": 490, "y": 0, "z": 0.56, "tilt": 14, "roll": -0.5, "e": "io" }
-  ]
+    { "t": 0.0, "x": 0, "y": 24, "z": 1.02, "tilt": 26, "roll": -2.0 },
+    { "t": 3.0, "x": 0, "y": 0, "z": 1.18, "tilt": 20, "roll": -0.6, "e": "soft" },
+    { "t": 4.2, "x": 1750, "y": -40, "z": 0.94, "tilt": 10, "roll": 0.0, "e": "io" },
+    { "t": 9.2, "x": 1750, "y": -40, "z": 1.08, "tilt": 6, "e": "soft" },
+    { "t": 10.2, "x": 3480, "y": -40, "z": 1.14, "tilt": 0, "e": "io" },
+    { "t": 14.2, "x": 3480, "y": -40, "z": 1.24, "tilt": 0, "e": "soft" },
+    { "t": 15.2, "x": 1050, "y": 1780, "z": 0.78, "tilt": 16, "roll": -0.8, "e": "io" },
+    { "t": 21.0, "x": 1050, "y": 1780, "z": 0.9, "tilt": 12, "e": "soft" },
+    { "t": 22.8, "x": 1180, "y": 3150, "z": 0.98, "tilt": 9, "e": "io" },
+    { "t": 30.0, "x": 1180, "y": 3150, "z": 1.08, "tilt": 6, "e": "soft" },
+    { "t": 36.0, "x": 1750, "y": -40, "z": 0.92, "tilt": 10, "roll": 0.0, "e": "io" }
+  ],
+  "timing": {
+    "cal_end": 3.4,
+    "globe_end": 9.6,
+    "dio_start": 9.6,
+    "dio_end": 14.6,
+    "chart_start": 14.6,
+    "chart_end": 21.6,
+    "cards_start": 21.6,
+    "pullback_start": 31.0
+  }
 }

@@ -3,7 +3,7 @@ import { Composition } from "remotion";
 import { SelfTest } from "./selftest/SelfTest";
 import { MapStyles } from "./selftest/MapStyles";
 import { Falklands1982, DURATION as FALK_DUR } from "./videos/_example-falklands-1982/World";
-import { DossierDynamic, DynamicSpec } from "./videos/dynamic/DossierDynamic";
+import { VintageDossierFull, FullVintageSpec } from "./videos/dynamic/World";
 import DEFAULT_SPEC from "./videos/dynamic/spec.json";
 
 export const Root: React.FC = () => <>
@@ -11,17 +11,17 @@ export const Root: React.FC = () => <>
   <Composition id="MapStyles" component={MapStyles} width={1920} height={1080} fps={30} durationInFrames={180} />
   <Composition id="ExampleFalklands1982" component={Falklands1982} width={1920} height={1080} fps={30} durationInFrames={FALK_DUR} />
   <Composition
-    id="DossierDynamic"
-    component={DossierDynamic}
+    id="VintageDossierFull"
+    component={VintageDossierFull}
     width={1920}
     height={1080}
     fps={30}
-    defaultProps={{ spec: DEFAULT_SPEC as unknown as DynamicSpec }}
-    durationInFrames={Math.max(150, Math.round((DEFAULT_SPEC as unknown as DynamicSpec).duration * 30))}
+    defaultProps={{ spec: DEFAULT_SPEC as unknown as FullVintageSpec }}
+    durationInFrames={Math.max(360, Math.round((DEFAULT_SPEC as unknown as FullVintageSpec).duration * 30))}
     calculateMetadata={({ props }) => {
-      const sp = (props as { spec?: DynamicSpec }).spec || (DEFAULT_SPEC as unknown as DynamicSpec);
+      const sp = (props as { spec?: FullVintageSpec }).spec || (DEFAULT_SPEC as unknown as FullVintageSpec);
       return {
-        durationInFrames: Math.max(150, Math.round((Number(sp.duration) || 30) * 30)),
+        durationInFrames: Math.max(360, Math.round((Number(sp.duration) || 30) * 30)),
       };
     }}
   />

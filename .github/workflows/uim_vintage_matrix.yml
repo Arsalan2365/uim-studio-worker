@@ -17,6 +17,16 @@ on:
         required: true
         default: "1"
         type: string
+      aspect:
+        description: "Aspect ratio (16:9 default)"
+        required: false
+        default: "16:9"
+        type: string
+      resume:
+        description: "Resume flag (unused for fresh matrix runs, kept for Vercel parity)"
+        required: false
+        default: "false"
+        type: string
 
 jobs:
   plan:
@@ -33,10 +43,10 @@ jobs:
           python-version: "3.11"
       - name: Install audio/system deps
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg rubberband-cli >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg rubberband-cli curl >/dev/null
           pip install -q numpy pillow scipy soundfile pyloudnorm requests
       - id: run_plan
-        name: Generate script, Charon TTS, spec, textures & -14 LUFS SFX mix
+        name: Fetch Natural Earth geo, generate script/Charon TTS/spec/geo.json/textures/-14 LUFS SFX
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -47,16 +57,16 @@ jobs:
             --topic "${{ inputs.topic }}" \
             --niche "${{ inputs.niche }}" \
             --target-minutes "${{ inputs.target_minutes }}"
-          cp vintage_dossier/00-setup/engine/public/desk_big.jpg /tmp/uim_vintage_work/desk_big.jpg || true
           CHUNKS=$(cat /tmp/uim_vintage_work/chunks_json.txt)
           echo "chunks=${CHUNKS}" >> "$GITHUB_OUTPUT"
-      - name: Upload vintage plan & studio mix
+      - name: Upload vintage plan, real geo.json & studio mix
         uses: actions/upload-artifact@v4
         with:
           name: uim-vintage-plan
           path: |
             /tmp/uim_vintage_work/plan_meta.json
             /tmp/uim_vintage_work/spec.json
+            /tmp/uim_vintage_work/geo.json
             /tmp/uim_vintage_work/timeline.json
             /tmp/uim_vintage_work/script.txt
             /tmp/uim_vintage_work/mix_out/mix.wav
@@ -82,16 +92,17 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Download plan & textures
+      - name: Download plan & real geo.json
         uses: actions/download-artifact@v4
         with:
           name: uim-vintage-plan
           path: /tmp/uim_vintage_plan
-      - name: Install Remotion & generate textures
+      - name: Install Remotion, sync spec.json + geo.json & typecheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
           pip install -q numpy pillow scipy
           cp /tmp/uim_vintage_plan/spec.json vintage_dossier/00-setup/engine/src/videos/dynamic/spec.json
+          cp /tmp/uim_vintage_plan/geo.json vintage_dossier/00-setup/engine/src/videos/dynamic/geo.json
           SEED=$(python3 -c "import json; print(json.load(open('/tmp/uim_vintage_plan/plan_meta.json'))['seed'])")
           python3 vintage_dossier/00-setup/tools/make_textures.py vintage_dossier/00-setup/engine/public --seed "$SEED"
           python3 vintage_dossier/00-setup/tools/make_textures_pro.py vintage_dossier/00-setup/engine/public --seed "$SEED"
@@ -102,7 +113,7 @@ jobs:
         working-directory: vintage_dossier/00-setup/engine
         run: |
           mkdir -p /tmp/chunks_out
-          npx remotion render DossierDynamic /tmp/chunks_out/chunk_${{ matrix.chunk.id }}.mp4 \
+          npx remotion render VintageDossierFull /tmp/chunks_out/chunk_${{ matrix.chunk.id }}.mp4 \
             --frames=${{ matrix.chunk.start }}-${{ matrix.chunk.end }} \
             --concurrency=$(nproc) --crf=18 --muted --log=error
       - name: Upload chunk artifact
