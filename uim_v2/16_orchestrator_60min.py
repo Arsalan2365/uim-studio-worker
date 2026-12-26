@@ -437,6 +437,7 @@ def build_director_style_brief(
     color_sys: dict[str, Any],
     aspect: str,
     worlds_log: list[dict[str, Any]],
+    signature: dict[str, str] | None = None,
 ) -> str:
     """Build strict Helium/Hydrogen visual prompt enforcing camera travel, routed intents & anti-PPT rules."""
     routing_lines = []
@@ -458,7 +459,8 @@ def build_director_style_brief(
         "connecting beat to beat seamlessly. Use 3 depth planes (background, midground, foreground). "
         "EXPLICITLY FORBIDDEN: static slides, opacity-only crossfades, bullet lists, cheap floating dot/particle fields, "
         "thin dotted rings/crosshairs, or generic neon lines.\n"
-        "BEAT-BY-BEAT VISUAL ROUTING (MUST FOLLOW):\n"
+        + (f"CROSS-VIDEO ANTI-TEMPLATE SIGNATURE (lead fresh with these): {json.dumps(signature)}\n" if signature else "")
+        + "BEAT-BY-BEAT VISUAL ROUTING (MUST FOLLOW):\n"
         + "\n".join(routing_lines) + "\n"
         "For location_map -> stylized geo map with animated route/highlight; "
         "timeline_motion -> horizontal/vertical gliding year spine; "
@@ -498,8 +500,15 @@ def cmd_plan(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"[plan] Live blueprint fallback to structured skeleton: {exc}")
 
+    ch_mem_path = work_dir / "channel_visual_history.json"
+    ch_mem = ul.ChannelAntiTemplateMemory.load(ch_mem_path)
+    video_sig = ch_mem.select_video_signature(args.topic, args.niche)
+    ch_mem.record_video_signature(video_sig)
+    ch_mem.save(ch_mem_path)
+
     blueprint = {
         "schema_version": "uim_v3_60min_orchestrator_1.0",
+        "video_visual_signature": video_sig,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "topic": args.topic,
         "niche": args.niche,
@@ -535,7 +544,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     }
     (work_dir / "handoff_state.json").write_text(json.dumps(handoff, indent=2), encoding="utf-8")
 
-    ledger = ul.UnifiedAntiRepeatLedger(image_window=999, style_window=3, dhash_threshold=6)
+    ledger = ul.UnifiedAntiRepeatLedger(image_window=999, style_window=6, dhash_threshold=6)
     if hasattr(ledger, "save"):
         ledger.save(str(work_dir / "ledger.json"))
     else:
@@ -673,7 +682,7 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
         for i, real_beat in enumerate(beats):
             if i < len(worlds_log):
                 worlds_log[i]["intent"] = route_beat_visual_intent(real_beat)
-        style_brief = build_director_style_brief(color_sys, blueprint["aspect"], worlds_log)
+        style_brief = build_director_style_brief(color_sys, blueprint["aspect"], worlds_log, blueprint.get("video_visual_signature"))
         world_html, _used_model, _timeline = pub._generate_continuous_world_html(
             router=router,
             beats=beats,
