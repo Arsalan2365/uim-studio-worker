@@ -262,8 +262,9 @@ def generate_chapter_script_beats(
         "what_viewer_sees, why_it_matters, viewer_takeaway, visual_mode (photo_motion|physics_mg|threejs_3d).\n"
         "Return ONLY valid JSON array, no markdown fences."
     )
-    raw = router.generate_raw_text(prompt, role="script_director", max_output_tokens=8192)
-    cleaned = raw.strip()
+    raw_res = router.generate_raw_text(prompt, role="script_director", max_output_tokens=8192)
+    raw = raw_res[0] if isinstance(raw_res, tuple) else str(raw_res)
+    cleaned = str(raw).strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
     beats = json.loads(cleaned)
