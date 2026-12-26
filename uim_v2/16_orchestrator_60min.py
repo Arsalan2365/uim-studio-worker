@@ -439,6 +439,7 @@ def build_director_style_brief(
     worlds_log: list[dict[str, Any]],
     signature: dict[str, str] | None = None,
     taste_ban_context: str = "",
+    editing_study_notes: str = "",
 ) -> str:
     """Build strict Helium/Hydrogen visual prompt enforcing camera travel, routed intents & anti-PPT rules."""
     routing_lines = []
@@ -462,6 +463,7 @@ def build_director_style_brief(
         "thin dotted rings/crosshairs, or generic neon lines.\n"
         + (f"CROSS-VIDEO ANTI-TEMPLATE SIGNATURE (lead fresh with these): {json.dumps(signature)}\n" if signature else "")
         + (f"{taste_ban_context}\n" if taste_ban_context else "")
+        + (f"LIVE YOUTUBE EDITING STUDY (fresh niche references): {editing_study_notes}\n" if editing_study_notes else "")
         + "BEAT-BY-BEAT VISUAL ROUTING (MUST FOLLOW):\n"
         + "\n".join(routing_lines) + "\n"
         "For location_map -> stylized geo map with animated route/highlight; "
@@ -515,8 +517,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
         diary.sync_download_from_drive(diary_path)
     diary.save(diary_path)
     taste_ban_ctx = diary.build_taste_ban_context(last_n=5)
+    yt_study = sc.study_live_youtube_editing(args.topic, args.niche, dry_run=args.dry_run)
 
     blueprint = {
+        "live_editing_study": yt_study,
         "critic_mode": args.critic_mode,
         "taste_ban_context": taste_ban_ctx,
         "schema_version": "uim_v3_60min_orchestrator_1.0",
@@ -694,7 +698,7 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
         for i, real_beat in enumerate(beats):
             if i < len(worlds_log):
                 worlds_log[i]["intent"] = route_beat_visual_intent(real_beat)
-        style_brief = build_director_style_brief(color_sys, blueprint["aspect"], worlds_log, blueprint.get("video_visual_signature"), blueprint.get("taste_ban_context", ""))
+        style_brief = build_director_style_brief(color_sys, blueprint["aspect"], worlds_log, blueprint.get("video_visual_signature"), blueprint.get("taste_ban_context", ""), str((blueprint.get("live_editing_study") or {}).get("editing_notes", "")))
         world_html, _used_model, _timeline = pub._generate_continuous_world_html(
             router=router,
             beats=beats,
@@ -718,14 +722,25 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
         )
 
     sc = _load_mod("uim_critic", "17_self_critic_and_taste_diary.py")
-    critic_frames = [] if args.dry_run else sc.sample_key_frames_from_mp4(ch_mp4, ch_out_dir / "critic_frames", count=3)
+    if args.dry_run:
+        grid_path, critic_frames = None, []
+        ffmpeg_defects = {"scanned": False, "freeze_events": 0, "black_events": 0, "silence_events": 0, "defects": []}
+    else:
+        grid_path, critic_frames = sc.build_12frame_contact_sheet(ch_mp4, ch_out_dir / "critic_frames", count=12, cols=4)
+        ffmpeg_defects = sc.detect_ffmpeg_defects(ch_mp4)
     critic_report = sc.critique_frames_with_gemma(
-        frame_paths=critic_frames,
+        frame_paths=[grid_path] if grid_path else critic_frames,
         topic=blueprint["topic"],
         chapter_id=args.chapter_id,
         mode=args.critic_mode or blueprint.get("critic_mode", "observe"),
         dry_run=args.dry_run,
     )
+    critic_report["frames_sampled_total"] = len(critic_frames)
+    critic_report["ffmpeg_defects"] = ffmpeg_defects
+    if ffmpeg_defects.get("defects"):
+        critic_report.setdefault("flaws", []).extend(ffmpeg_defects["defects"])
+        if critic_report.get("verdict") == "pass":
+            critic_report["verdict"] = "warn"
     (ch_out_dir / f"{args.chapter_id}_critic.json").write_text(json.dumps(critic_report, indent=2), encoding="utf-8")
 
     meta = {
