@@ -302,6 +302,75 @@ def enrich_and_rank_outliers(
     return ranked
 
 
+
+EVERGREEN_SEEDS: dict[str, list[str]] = {
+    "universe": [
+        "Why Voyager 1 Still Works Billions of Miles Away",
+        "What Happens If Earth Lost Its Magnetic Field",
+        "How Scientists Actually Weighed the Entire Earth",
+    ],
+    "history": [
+        "How One Forgotten Map Redrew Modern Europe",
+        "Why the Roman Supply Chain Collapsed Overnight",
+        "The Paper Crisis That Nearly Halted World War II",
+    ],
+    "mystery": [
+        "The Unsolved Signal That Still Puzzles Astronomers",
+        "Why an Entire Crew Abandoned the Mary Celeste",
+        "The Missing Submarine Tracked by Sound Alone",
+    ],
+    "ocean": [
+        "What Actually Survives Inside the Mariana Trench",
+        "Why Deep-Sea Cables Keep Breaking Every Year",
+        "How Submarines Navigate Without Any GPS Underwater",
+    ],
+    "ancient": [
+        "How Roman Concrete Lasts Longer Than Modern Steel",
+        "Why the Bronze Age Collapsed in Just One Lifetime",
+        "How Ancient Builders Moved 80-Ton Stone Blocks",
+    ],
+    "inventions": [
+        "How the Transistor Secretly Built the Modern World",
+        "Why the Shipping Container Changed Every Economy",
+        "How GPS Computes Your Exact Spot From Orbit",
+    ],
+    "general_facts": [
+        "Why Airplanes Still Avoid Flying Over Tibet",
+        "How One Time Zone Error Cost Millions in Trade",
+        "Why Undersea Fiber Beats Satellites for Speed",
+    ],
+}
+
+def _split_three_buckets(
+    ranked: list[dict[str, Any]],
+    rss_id_set: set[str],
+    niche: str,
+    top_n: int = 10,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split ranked results into exact 3 Vercel UI dropdown buckets: outliers, rss_feed, evergreen."""
+    outliers_bucket: list[dict[str, Any]] = []
+    rss_bucket: list[dict[str, Any]] = []
+    for item in ranked:
+        vid = str(item.get("video_id") or "")
+        url = str(item.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else ""))
+        mult = item.get("outlier_mult")
+        vsr = item.get("vsr")
+        is_breakout = (mult is not None and mult >= 2.0) or (vsr is not None and vsr >= 3.0)
+        enriched = {**item, "url": url}
+        if is_breakout:
+            outliers_bucket.append({**enriched, "bucket": "outliers", "origin": enriched.get("outlier_tier") or "Outlier"})
+        if vid in rss_id_set:
+            rss_bucket.append({**enriched, "bucket": "rss", "origin": "Creator RSS"})
+
+    rss_bucket.sort(key=lambda x: (x.get("published_at") or "", x.get("vph") or 0.0), reverse=True)
+    evergreen_titles = EVERGREEN_SEEDS.get(niche, EVERGREEN_SEEDS["general_facts"])
+    evergreen_bucket = [
+        {"title": t, "bucket": "evergreen", "origin": "Evergreen", "score": 90, "hook": "Timeless"}
+        for t in evergreen_titles
+    ]
+    return outliers_bucket[:top_n], rss_bucket[:top_n], evergreen_bucket
+
+
 def scan_niche_outliers(
     niche: str,
     api_key: str,
@@ -309,11 +378,17 @@ def scan_niche_outliers(
     target_sec: int = 900,
     min_candidates: int = 10,
     top_n: int = 10,
+    always_discover: bool = True,
 ) -> dict[str, Any]:
+    """Scan RSS feeds PLUS always-on 14-day fresh YouTube search for rising/small breakout channels."""
     seed = NICHE_SEED_HANDLES.get(niche, NICHE_SEED_HANDLES["general_facts"])
     source = "rss_only"
-    ids = fetch_rss_video_ids(seed["handles"], api_key)
-    if len(ids) < min_candidates:
+    rss_ids = fetch_rss_video_ids(seed["handles"], api_key)
+    rss_id_set = set(rss_ids)
+    ids = list(rss_ids)
+
+    # Always-on 14-day discovery search so small/rising breakout channels are caught daily!
+    if always_discover or len(ids) < min_candidates:
         pub_after = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
         q = query.strip() or seed["query"]
         s_url = (
@@ -321,18 +396,25 @@ def scan_niche_outliers(
             f"?part=id&type=video&order=viewCount&maxResults=30&relevanceLanguage=en&regionCode=US"
             f"&publishedAfter={urllib.parse.quote(pub_after)}&q={urllib.parse.quote(q)}&key={urllib.parse.quote(api_key)}"
         )
-        s_data = _http_json(s_url)
-        search_ids = [(it.get("id") or {}).get("videoId", "") for it in (s_data.get("items") or [])]
+        try:
+            s_data = _http_json(s_url)
+            search_ids = [(it.get("id") or {}).get("videoId", "") for it in (s_data.get("items") or [])]
+        except Exception:
+            search_ids = []
         ids = list(dict.fromkeys(ids + [x for x in search_ids if x]))
-        source = "rss_plus_search" if search_ids else source
+        source = "rss_plus_14d_discovery" if search_ids else source
+
     details = fetch_video_details(ids[:40], api_key)
     ranked = enrich_and_rank_outliers(details, api_key, target_sec=target_sec)
+    outliers_b, rss_b, evergreen_b = _split_three_buckets(ranked, rss_id_set, niche=niche, top_n=top_n)
     return {
         "niche": niche,
         "source": source,
         "target_sec": target_sec,
         "scanned": len(details),
-        "outliers": ranked[:top_n],
+        "outliers": outliers_b,
+        "rss_feed": rss_b,
+        "evergreen": evergreen_b,
     }
 
 
