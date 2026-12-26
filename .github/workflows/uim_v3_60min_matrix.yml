@@ -1,0 +1,163 @@
+name: UIM v3 60-Min Documentary Matrix (20 Runners)
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Documentary topic"
+        required: true
+        type: string
+      niche:
+        description: "One of 7 niches (universe, history, mystery, ocean, ancient, inventions, facts)"
+        required: true
+        default: "history"
+        type: string
+      aspect:
+        description: "Aspect ratio (16:9 or 9:16)"
+        required: true
+        default: "16:9"
+        type: string
+      target_minutes:
+        description: "Target runtime in minutes (default 60)"
+        required: true
+        default: "60"
+        type: string
+      resume:
+        description: "Resume previously completed chapters (true/false)"
+        required: false
+        default: "false"
+        type: string
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      chapters: ${{ steps.build_plan.outputs.chapters }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python deps
+        run: pip install -q pillow numpy requests google-genai
+      - id: build_plan
+        name: Build 2-half 60-min blueprint & chapter matrix
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          python3 uim_v2/16_orchestrator_60min.py \
+            --mode plan \
+            --work-dir /tmp/uim_60min_work \
+            --topic "${{ inputs.topic }}" \
+            --niche "${{ inputs.niche }}" \
+            --aspect "${{ inputs.aspect }}" \
+            --target-minutes "${{ inputs.target_minutes }}"
+          CHAPTERS=$(cat /tmp/uim_60min_work/chapters_json.txt)
+          echo "chapters=${CHAPTERS}" >> "$GITHUB_OUTPUT"
+      - name: Upload blueprint & ledger state
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-60min-blueprint
+          path: |
+            /tmp/uim_60min_work/blueprint.json
+            /tmp/uim_60min_work/ledger.json
+            /tmp/uim_60min_work/handoff_state.json
+          retention-days: 7
+
+  render-chapter:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chapter_id: ${{ fromJSON(needs.plan.outputs.chapters) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg, fonts & Playwright Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-liberation fonts-dejavu >/dev/null
+          pip install -q pillow numpy requests google-genai playwright
+          python -m playwright install --with-deps chromium
+      - name: Download blueprint & ledger
+        uses: actions/download-artifact@v4
+        with:
+          name: uim-60min-blueprint
+          path: /tmp/uim_60min_work
+      - name: Render chapter ${{ matrix.chapter_id }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          RESUME_FLAG=""
+          if [ "${{ inputs.resume }}" = "true" ]; then
+            RESUME_FLAG="--resume"
+          fi
+          python3 uim_v2/16_orchestrator_60min.py \
+            --mode render-chapter \
+            --work-dir /tmp/uim_60min_work \
+            --chapter-id "${{ matrix.chapter_id }}" \
+            $RESUME_FLAG
+      - name: Upload chapter artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chapter-${{ matrix.chapter_id }}
+          path: |
+            /tmp/uim_60min_work/chapters/${{ matrix.chapter_id }}/${{ matrix.chapter_id }}.mp4
+            /tmp/uim_60min_work/chapters/${{ matrix.chapter_id }}/${{ matrix.chapter_id }}_meta.json
+          retention-days: 7
+
+  stitch:
+    needs: render-chapter
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg & deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q pillow numpy
+      - name: Download blueprint
+        uses: actions/download-artifact@v4
+        with:
+          name: uim-60min-blueprint
+          path: /tmp/uim_60min_work
+      - name: Download all chapter artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chapter-*
+          path: /tmp/uim_60min_work/chapters_in
+          merge-multiple: true
+      - name: Lossless stitch & publish pack
+        run: |
+          python3 uim_v2/16_orchestrator_60min.py \
+            --mode stitch \
+            --work-dir /tmp/uim_60min_work \
+            --chapters-in /tmp/uim_60min_work/chapters_in \
+            --out-mp4 /tmp/uim_60min_work/final_out/uim_60min_final.mp4
+      - name: Upload final 60-min video + publish pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-60min-final
+          path: |
+            /tmp/uim_60min_work/final_out/uim_60min_final.mp4
+            /tmp/uim_60min_work/final_out/publish_pack.json
+          retention-days: 7
