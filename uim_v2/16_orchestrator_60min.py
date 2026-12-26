@@ -438,6 +438,7 @@ def build_director_style_brief(
     aspect: str,
     worlds_log: list[dict[str, Any]],
     signature: dict[str, str] | None = None,
+    taste_ban_context: str = "",
 ) -> str:
     """Build strict Helium/Hydrogen visual prompt enforcing camera travel, routed intents & anti-PPT rules."""
     routing_lines = []
@@ -460,6 +461,7 @@ def build_director_style_brief(
         "EXPLICITLY FORBIDDEN: static slides, opacity-only crossfades, bullet lists, cheap floating dot/particle fields, "
         "thin dotted rings/crosshairs, or generic neon lines.\n"
         + (f"CROSS-VIDEO ANTI-TEMPLATE SIGNATURE (lead fresh with these): {json.dumps(signature)}\n" if signature else "")
+        + (f"{taste_ban_context}\n" if taste_ban_context else "")
         + "BEAT-BY-BEAT VISUAL ROUTING (MUST FOLLOW):\n"
         + "\n".join(routing_lines) + "\n"
         "For location_map -> stylized geo map with animated route/highlight; "
@@ -506,7 +508,17 @@ def cmd_plan(args: argparse.Namespace) -> int:
     ch_mem.record_video_signature(video_sig)
     ch_mem.save(ch_mem_path)
 
+    sc = _load_mod("uim_critic", "17_self_critic_and_taste_diary.py")
+    diary_path = work_dir / sc.TASTE_DIARY_FILENAME
+    diary = sc.DriveTasteDiary.load(diary_path)
+    if not args.dry_run:
+        diary.sync_download_from_drive(diary_path)
+    diary.save(diary_path)
+    taste_ban_ctx = diary.build_taste_ban_context(last_n=5)
+
     blueprint = {
+        "critic_mode": args.critic_mode,
+        "taste_ban_context": taste_ban_ctx,
         "schema_version": "uim_v3_60min_orchestrator_1.0",
         "video_visual_signature": video_sig,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -682,7 +694,7 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
         for i, real_beat in enumerate(beats):
             if i < len(worlds_log):
                 worlds_log[i]["intent"] = route_beat_visual_intent(real_beat)
-        style_brief = build_director_style_brief(color_sys, blueprint["aspect"], worlds_log, blueprint.get("video_visual_signature"))
+        style_brief = build_director_style_brief(color_sys, blueprint["aspect"], worlds_log, blueprint.get("video_visual_signature"), blueprint.get("taste_ban_context", ""))
         world_html, _used_model, _timeline = pub._generate_continuous_world_html(
             router=router,
             beats=beats,
@@ -705,9 +717,23 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
             aspect=blueprint["aspect"],
         )
 
+    sc = _load_mod("uim_critic", "17_self_critic_and_taste_diary.py")
+    critic_frames = [] if args.dry_run else sc.sample_key_frames_from_mp4(ch_mp4, ch_out_dir / "critic_frames", count=3)
+    critic_report = sc.critique_frames_with_gemma(
+        frame_paths=critic_frames,
+        topic=blueprint["topic"],
+        chapter_id=args.chapter_id,
+        mode=args.critic_mode or blueprint.get("critic_mode", "observe"),
+        dry_run=args.dry_run,
+    )
+    (ch_out_dir / f"{args.chapter_id}_critic.json").write_text(json.dumps(critic_report, indent=2), encoding="utf-8")
+
     meta = {
         "chapter_id": args.chapter_id,
         "status": "completed",
+        "critic_verdict": critic_report.get("verdict", "pass"),
+        "critic_mode": critic_report.get("mode", "observe"),
+        "critic_report": critic_report,
         "worlds_rendered": len(worlds_log),
         "ss_used_count": ss_used_here,
         "worlds": worlds_log,
@@ -736,6 +762,7 @@ def cmd_stitch(args: argparse.Namespace) -> int:
     blueprint = json.loads(bp_path.read_text(encoding="utf-8"))
 
     chapter_mp4s = []
+    chapter_critiques = []
     total_ss = 0
     for ch in blueprint["chapters"]:
         cid = ch["chapter_id"]
@@ -748,6 +775,8 @@ def cmd_stitch(args: argparse.Namespace) -> int:
         if meta_path.exists():
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             total_ss += int(meta.get("ss_used_count", 0))
+            if isinstance(meta.get("critic_report"), dict):
+                chapter_critiques.append(meta["critic_report"])
 
     out_mp4 = pathlib.Path(args.out_mp4)
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -784,6 +813,24 @@ def cmd_stitch(args: argparse.Namespace) -> int:
         "thumbnail_color_qa": thumb_qa,
         "final_mp4": str(out_mp4),
     }
+    sc = _load_mod("uim_critic", "17_self_critic_and_taste_diary.py")
+    diary_path = work_dir / sc.TASTE_DIARY_FILENAME
+    diary = sc.DriveTasteDiary.load(diary_path)
+    diary_entry = diary.record_video_lessons(
+        topic=str(blueprint.get("topic", "")),
+        niche=str(blueprint.get("niche", "")),
+        chapter_critiques=chapter_critiques,
+        visual_signature=blueprint.get("video_visual_signature"),
+    )
+    diary.save(diary_path)
+    publish_pack["critic_summary"] = {
+        "mode": blueprint.get("critic_mode", "observe"),
+        "chapters_reviewed": diary_entry["chapters_reviewed"],
+        "warn_or_redo_chapters": diary_entry["warn_or_redo_chapters"],
+        "lessons_recorded": len(diary_entry["lessons"]),
+    }
+    if not args.dry_run:
+        publish_pack["drive_taste_diary_upload"] = diary.sync_upload_to_drive(diary_path)
     pack_path = out_mp4.parent / "publish_pack.json"
     if not args.dry_run:
         publish_pack["drive_mp4_upload"] = upload_to_drive_if_configured(out_mp4, str(blueprint.get("topic", "video")))
@@ -809,6 +856,7 @@ def main() -> int:
     parser.add_argument("--out-mp4", default="/tmp/uim_60min_work/final_out/uim_60min_final.mp4")
     parser.add_argument("--thumbnail", default="")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--critic-mode", choices=["observe", "auto_redo"], default="observe")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
