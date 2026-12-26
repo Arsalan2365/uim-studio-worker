@@ -23,6 +23,7 @@ import importlib.util
 import json
 import math
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -51,40 +52,111 @@ DESK_TINTS = ["teak", "slate", "olive", "mahogany", "baize", "blueprint", "obsid
 LEDGER_FILE = VD_ROOT / "02-videos" / "_ledger.md"
 
 
-def fetch_wikimedia_archival_photo(query: str, out_jpg: pathlib.Path, used_urls: set[str]) -> str:
-    """Fetch 1 landscape public-domain/CC photo from Wikimedia Commons (Rs 0, no API key)."""
-    import urllib.parse, urllib.request
-    ua = "UniverseInMinuteStudio/2.0 (https://github.com/Arsalan2365/uim-studio-worker)"
-    q = urllib.parse.quote(f"{query} filetype:bitmap")
-    api = (
-        f"https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search"
-        f"&gsrnamespace=6&gsrsearch={q}&gsrlimit=8&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1600"
-    )
+def _download_valid_landscape(url: str, out_jpg: pathlib.Path, ua: str) -> bool:
+    import urllib.request
+    from io import BytesIO
     try:
-        req = urllib.request.Request(api, headers={"User-Agent": ua})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        pages = list((data.get("query") or {}).get("pages", {}).values())
-        for pg in pages:
-            ii = (pg.get("imageinfo") or [{}])[0]
-            mime = str(ii.get("mime", ""))
-            w = int(ii.get("thumbwidth") or ii.get("width") or 0)
-            h = int(ii.get("thumbheight") or ii.get("height") or 0)
-            url = str(ii.get("thumburl") or ii.get("url") or "")
-            if not url or url in used_urls or mime not in ("image/jpeg", "image/png"):
-                continue
-            if w < 700 or h < 420 or w < h * 1.1:
-                continue
-            dl_req = urllib.request.Request(url, headers={"User-Agent": ua})
-            with urllib.request.urlopen(dl_req, timeout=25) as ir:
-                raw = ir.read()
-            if len(raw) < 25_000:
-                continue
+        req = urllib.request.Request(url, headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=25) as ir:
+            raw = ir.read()
+        if len(raw) < 20_000:
+            return False
+        try:
+            from PIL import Image
+            im = Image.open(BytesIO(raw)).convert("RGB")
+            w, h = im.size
+            if w < 600 or h < 360 or w < h * 1.05:
+                return False
+            im.save(out_jpg, format="JPEG", quality=90)
+        except Exception:
             out_jpg.write_bytes(raw)
-            print(f"[vintage_bridge] archival photo ok ({len(raw)} B) -> {out_jpg.name}")
-            return url
-    except Exception as exc:
-        print(f"[vintage_bridge] archival photo fallback (SVG diorama): {exc}")
+        return True
+    except Exception:
+        return False
+
+
+def fetch_archival_photo(query: str, niche: str, out_jpg: pathlib.Path, used_urls: set[str]) -> str:
+    """
+    3-source public-domain archival photo chain (Rs 0, zero API keys):
+      1. NASA Image API (first for universe/space topics, fallback otherwise)
+      2. Wikimedia Commons API (primary for ancient/history/mystery/ocean/inventions/facts)
+      3. Internet Archive image search (fallback across all niches)
+    Returns winning URL (or "" -> graceful SVG diorama fallback).
+    """
+    import urllib.parse, urllib.request
+    ua = "UniverseInMinuteStudio/2.1 (https://github.com/Arsalan2365/uim-studio-worker)"
+    stop = {"how", "the", "did", "was", "were", "why", "what", "when", "where", "built", "moved", "made", "about", "into", "from", "with", "that", "this", "chapter", "part"}
+    core_words = [w for w in re.sub(r"[^A-Za-z0-9 ]+", " ", query).split() if w.lower() not in stop and len(w) > 2]
+    clean_q = " ".join(core_words[:5]) or query.strip()
+    short_q = " ".join(core_words[:3]) or clean_q
+
+    def try_nasa() -> str:
+        for q_try in (clean_q, short_q):
+            try:
+                api = f"https://images-api.nasa.gov/search?q={urllib.parse.quote(q_try)}&media_type=image&page_size=6"
+                data = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": ua}), timeout=18).read().decode("utf-8"))
+                for item in (data.get("collection", {}).get("items") or []):
+                    for lnk in (item.get("links") or []):
+                        url = str(lnk.get("href") or "")
+                        if not url or url in used_urls or not url.lower().endswith((".jpg", ".jpeg", ".png")):
+                            continue
+                        if _download_valid_landscape(url, out_jpg, ua):
+                            print(f"[vintage_bridge] archival OK source=nasa url={url[:90]}")
+                            return url
+            except Exception as exc:
+                print(f"[vintage_bridge] nasa miss ({q_try}): {exc}")
+        return ""
+
+    def try_wikimedia() -> str:
+        for q_try in (clean_q, short_q):
+            try:
+                api = (
+                    "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search"
+                    f"&gsrnamespace=6&gsrsearch={urllib.parse.quote(q_try + ' filetype:bitmap')}&gsrlimit=8"
+                    "&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280"
+                )
+                data = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": ua}), timeout=18).read().decode("utf-8"))
+                pages = list((data.get("query") or {}).get("pages", {}).values())
+                for pg in pages:
+                    ii = (pg.get("imageinfo") or [{}])[0]
+                    mime = str(ii.get("mime") or "")
+                    url = str(ii.get("thumburl") or ii.get("url") or "")
+                    if not url or url in used_urls or mime not in ("image/jpeg", "image/png"):
+                        continue
+                    if _download_valid_landscape(url, out_jpg, ua):
+                        print(f"[vintage_bridge] archival OK source=wikimedia url={url[:90]}")
+                        return url
+            except Exception as exc:
+                print(f"[vintage_bridge] wikimedia miss ({q_try}): {exc}")
+        return ""
+
+    def try_ia() -> str:
+        for q_try in (clean_q, short_q):
+            try:
+                q_enc = urllib.parse.quote(f"{q_try} AND mediatype:image")
+                api = f"https://archive.org/advancedsearch.php?q={q_enc}&fl[]=identifier&rows=6&output=json"
+                data = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": ua}), timeout=18).read().decode("utf-8"))
+                for doc in ((data.get("response") or {}).get("docs") or []):
+                    ident = str(doc.get("identifier") or "").strip()
+                    if not ident:
+                        continue
+                    url = f"https://archive.org/services/img/{ident}"
+                    if url in used_urls:
+                        continue
+                    if _download_valid_landscape(url, out_jpg, ua):
+                        print(f"[vintage_bridge] archival OK source=internet_archive url={url[:90]}")
+                        return url
+            except Exception as exc:
+                print(f"[vintage_bridge] internet_archive miss ({q_try}): {exc}")
+        return ""
+
+    order = (try_nasa, try_wikimedia, try_ia) if (niche or "").lower() == "universe" else (try_wikimedia, try_ia, try_nasa)
+    for fn in order:
+        hit = fn()
+        if hit:
+            used_urls.add(hit)
+            return hit
+    print(f"[vintage_bridge] archival fallback -> SVG diorama (q={clean_q})")
     return ""
 
 
@@ -544,7 +616,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         total_dur += dur
 
         used_urls = set()
-        archival_url = fetch_wikimedia_archival_photo(" ".join(w for w in str(ch.get("title") or args.topic).split() if w.lower() not in {"how","the","did","was","were","why","what","built","moved","made","about"}), ch_dir / "archival.jpg", used_urls)
+        archival_url = fetch_archival_photo(f"{ch.get('title') or args.topic}", args.niche, ch_dir / "archival.jpg", used_urls)
         photo_file = "archival.jpg" if archival_url else ""
         spec, timeline = build_spec_and_timeline(
             str(ch.get("title") or args.topic), args.niche, theme, chart_style, dur, pkg, geo_clean, idx,
