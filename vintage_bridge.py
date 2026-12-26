@@ -269,9 +269,9 @@ def build_spec_and_timeline(
     }
     sfx: list[dict[str, Any]] = [
         {"name": "paper", "t": 0.08, "gain": 0.52},
-        {"name": "flap", "t": 1.15, "gain": 0.45},
-        {"name": "flap", "t": 1.48, "gain": 0.45},
-        {"name": "flap", "t": 1.82, "gain": 0.48},
+        {"name": "flap0", "t": 1.15, "gain": 0.45},
+        {"name": "flap1", "t": 1.48, "gain": 0.45},
+        {"name": "flap2", "t": 1.82, "gain": 0.48},
         {"name": "pen", "t": round(cal_end + 0.35, 2), "gain": 0.44},
         {"name": "ink", "t": round(cal_end + 0.75, 2), "gain": 0.42},
         {"name": "paper", "t": round(dio_start + 0.12, 2), "gain": 0.5},
@@ -429,6 +429,20 @@ def cmd_plan(args: argparse.Namespace) -> int:
     subprocess.run(["python3", str(VD_ROOT / "00-setup/tools/make_textures.py"), str(ENGINE / "public"), "--seed", str(seed)], check=True)
     subprocess.run(["python3", str(VD_ROOT / "00-setup/tools/make_textures_pro.py"), str(ENGINE / "public"), "--seed", str(seed)], check=True)
     subprocess.run(["python3", str(VD_ROOT / "00-setup/tools/make_sfx_studio.py"), str(sfx_dir)], check=True)
+    # Verify every timeline SFX cue maps to an actual generated .wav file (e.g. flap -> flap0)
+    avail = {fp.stem for fp in sfx_dir.glob("*.wav")}
+    valid_sfx = []
+    for item in timeline.get("sfx", []):
+        nm = str(item.get("name", ""))
+        if nm in avail:
+            valid_sfx.append(item)
+        elif f"{nm}0" in avail:
+            item["name"] = f"{nm}0"
+            valid_sfx.append(item)
+        else:
+            print(f"[vintage_bridge] skipping unavailable sfx={nm}")
+    timeline["sfx"] = valid_sfx
+    (wd / "timeline.json").write_text(json.dumps(timeline, indent=2), encoding="utf-8")
     subprocess.run(["python3", str(VD_ROOT / "00-setup/tools/mix_studio.py"), str(wd / "timeline.json"), str(vo_wav), str(sfx_dir), str(mix_dir)], check=True)
 
     fps = 30
