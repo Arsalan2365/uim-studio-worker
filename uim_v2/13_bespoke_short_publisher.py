@@ -542,6 +542,7 @@ def _generate_continuous_world_html(
     style_brief: str,
     topic: str,
     min_bytes: int = 12000,
+    aspect: str = "9:16",
 ) -> tuple[str, str, list[dict[str, float]]]:
     """CONTINUOUS-WORLD WORKAROUND: 1 Helium/Hydrogen call = 35-60s seamless multi-beat world!
 
@@ -566,9 +567,17 @@ def _generate_continuous_world_html(
             f"Anchor=\"{b.get('on_screen_anchor', '')}\" | "
             f"Visual=\"{b.get('visual_concept', '')}\""
         )
+    is_wide = str(aspect).strip() == "16:9"
+    cw, ch = (1920, 1080) if is_wide else (720, 1280)
+    fmt_label = "widescreen 16:9 (`1920x1080`)" if is_wide else "vertical 9:16 (`720x1280`)"
+    safe_zone_line = (
+        "6. Documentary safe zone: keep all hero visuals and text inside `top:70px..bottom:120px` and `left:96px..right:96px`."
+        if is_wide else
+        "6. Shorts safe zone: keep all hero visuals and text inside `top:120px..bottom:260px` and `left:44px..right:96px`."
+    )
     prompt = (
         f"You are an elite documentary motion graphics director building ONE CONTINUOUS "
-        f"vertical 9:16 (`720x1280`) visual world spanning {total_dur:.2f}s across {len(beats)} timed narration beats.\n"
+        f"{fmt_label} visual world spanning {total_dur:.2f}s across {len(beats)} timed narration beats.\n"
         f"Topic: \"{topic}\"\n"
         f"Target Audience: mostly male, 30-45 years old, USA & UK (calm, mature, crystal-clear visual explanation).\n"
         f"Art direction: \"{style_brief}\"\n\n"
@@ -581,9 +590,9 @@ def _generate_continuous_world_html(
         "3. Maximum 6-8 visible words on screen at any moment (sequential 1-callout-at-a-time synced to timestamps).\n"
         "4. ZERO HUD/telemetry/FIG./SEC./SYS-ID clutter, ZERO paragraphs, ZERO dotted circles/crosshairs.\n"
         "5. If any beat uses a rotating/peeling 3D globe or sphere: SLOW deliberate rotation, crisp low-distortion sphere shape, zero pre-peel seam, labels outside hero with thin leader lines.\n"
-        "6. Shorts safe zone: keep all hero visuals and text inside `top:120px..bottom:260px` and `left:44px..right:96px`.\n"
+        f"{safe_zone_line}\n"
         "7. Return ONLY raw HTML starting directly with `<!DOCTYPE html>` (NO JSON, NO markdown fences).\n"
-        "8. Body EXACTLY `width:720px;height:1280px;overflow:hidden;margin:0;position:relative;`.\n"
+        f"8. Body EXACTLY `width:{cw}px;height:{ch}px;overflow:hidden;margin:0;position:relative;`.\n"
         "9. ZERO external CDNs, ZERO CSS blur/backdrop-filter/<feGaussianBlur>.\n"
         f"10. Expose deterministic `window.__seek(tSec)` for `0 <= tSec <= {total_dur:.2f}` updating ALL transforms, camera coords, SVG `stroke-dashoffset`, and beat opacities smoothly. Call `window.__seek(0)` on load!"
     )
