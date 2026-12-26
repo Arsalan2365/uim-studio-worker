@@ -316,3 +316,125 @@ class DriveTasteDiary:
             return {"uploaded": True, "file_id": res.get("id"), "webViewLink": res.get("webViewLink")}
         except Exception as exc:
             return {"uploaded": False, "reason": f"{exc.__class__.__name__}: {exc}"}
+
+
+def detect_ffmpeg_defects(mp4_path: pathlib.Path, freeze_sec: float = 2.0, black_sec: float = 0.5, silence_sec: float = 2.0) -> dict[str, Any]:
+    """Scan 100% of a chapter MP4 via FFmpeg (zero AI quota) for frozen slides, black gaps, and silence."""
+    res: dict[str, Any] = {
+        "scanned": False,
+        "freeze_events": 0,
+        "black_events": 0,
+        "silence_events": 0,
+        "defects": [],
+    }
+    if not mp4_path.exists() or mp4_path.stat().st_size < 1024:
+        return res
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-nostats", "-i", str(mp4_path),
+                "-vf", f"freezedetect=n=-60dB:d={freeze_sec},blackdetect=d={black_sec}:pix_th=0.10",
+                "-af", f"silencedetect=noise=-45dB:d={silence_sec}",
+                "-f", "null", "-",
+            ],
+            capture_output=True, text=True, check=False, timeout=90,
+        )
+        log = (proc.stderr or "") + "\n" + (proc.stdout or "")
+        freeze_n = log.count("freeze_start:")
+        black_n = log.count("black_start:")
+        silence_n = log.count("silence_start:")
+        defects: list[str] = []
+        if freeze_n:
+            defects.append(f"frozen_slide_x{freeze_n}")
+        if black_n:
+            defects.append(f"black_gap_x{black_n}")
+        if silence_n:
+            defects.append(f"silence_gap_x{silence_n}")
+        res.update({
+            "scanned": True,
+            "freeze_events": freeze_n,
+            "black_events": black_n,
+            "silence_events": silence_n,
+            "defects": defects,
+        })
+    except Exception as exc:
+        res["defects"].append(f"ffmpeg_scan_error:{exc.__class__.__name__}")
+    return res
+
+
+def build_12frame_contact_sheet(
+    mp4_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    count: int = 12,
+    cols: int = 4,
+    tile_w: int = 420,
+    tile_h: int = 236,
+) -> tuple[pathlib.Path | None, list[pathlib.Path]]:
+    """Extract 12 evenly spaced frames across the chapter and stitch into 1 single 4x3 probe grid."""
+    frames = sample_key_frames_from_mp4(mp4_path, out_dir, count=count)
+    if not frames:
+        return None, []
+    try:
+        from PIL import Image, ImageDraw  # type: ignore
+
+        rows = (len(frames) + cols - 1) // cols
+        canvas = Image.new("RGB", (cols * tile_w, rows * tile_h), (13, 13, 13))
+        draw = ImageDraw.Draw(canvas)
+        for idx, fp in enumerate(frames):
+            with Image.open(fp) as im:
+                im = im.convert("RGB")
+                im.thumbnail((tile_w - 6, tile_h - 6))
+                x = (idx % cols) * tile_w + (tile_w - im.width) // 2
+                y = (idx // cols) * tile_h + (tile_h - im.height) // 2
+                canvas.paste(im, (x, y))
+                draw.rectangle([x, y, x + 36, y + 20], fill=(13, 13, 13))
+                draw.text((x + 6, y + 4), f"F{idx+1:02d}", fill=(226, 226, 226))
+        grid_path = out_dir / "critic_12frame_grid.jpg"
+        canvas.save(grid_path, quality=86)
+        return grid_path, frames
+    except Exception:
+        return (frames[0] if frames else None), frames
+
+
+def study_live_youtube_editing(
+    topic: str,
+    niche: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Fetch 2-3 fresh niche outlier YouTube videos and study real editing rhythm via free Gemini URL API."""
+    result: dict[str, Any] = {
+        "studied": False,
+        "urls": [],
+        "editing_notes": "",
+        "mode": "dry_run" if dry_run else "live_youtube_url_api",
+    }
+    if dry_run:
+        result["editing_notes"] = "Dry-run placeholder: live run will study 2-3 fresh niche YouTube outliers for camera pacing, transitions & visual ideas."
+        return result
+    try:
+        import importlib.util, sys
+        here = pathlib.Path(__file__).resolve().parent
+
+        def _lm(name: str, fn: str):
+            spec = importlib.util.spec_from_file_location(name, str(here / fn))
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        scanner = _lm("uim_scanner_live", "00_outlier_scanner.py")
+        router_mod = _lm("uim_router_live", "00_model_router.py")
+        scan = scanner.scan_niche_outliers(niche=niche, max_results=6) if hasattr(scanner, "scan_niche_outliers") else {}
+        buckets = scan.get("outliers", []) if isinstance(scan, dict) else []
+        urls = [str(x.get("url", "")) for x in buckets if x.get("url") and "youtube.com/watch" in str(x.get("url"))][:3]
+        if not urls:
+            result["mode"] = "no_fresh_urls_found"
+            return result
+        router = router_mod.ModelRouter()
+        if hasattr(router, "analyze_youtube_outliers"):
+            dna = router.analyze_youtube_outliers(urls=urls, niche=niche, topic=topic)
+            notes = json.dumps(dna)[:900] if isinstance(dna, dict) else str(dna)[:900]
+            result.update({"studied": True, "urls": urls, "editing_notes": notes})
+    except Exception as exc:
+        result["mode"] = f"skipped:{exc.__class__.__name__}"
+    return result
