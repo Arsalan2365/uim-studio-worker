@@ -589,6 +589,10 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
     last_was_ss = False
     total_worlds = int(blueprint.get("total_worlds", 60))
 
+    # Parallel-safe global 15% SS cap: only first N evenly spaced chapters get an SS slot
+    max_global_ss = int(total_worlds * 0.15)
+    total_ch = max(1, len(blueprint.get("chapters", [])))
+    ch_allows_ss = ((ch["index"] * max_global_ss) // total_ch) < (((ch["index"] + 1) * max_global_ss) // total_ch) if max_global_ss < total_ch else True
     for w_idx in range(ch["world_start"], ch["world_end"]):
         text_anim = ledger.pick_next_text_anim() if hasattr(ledger, "pick_next_text_anim") else "kinetic_mask_rise"
         motion_move = ledger.pick_next_motion() if hasattr(ledger, "pick_next_motion") else "z_push_drift"
@@ -604,7 +608,7 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
         intent = route_beat_visual_intent({"narration": synth_hints[w_idx % len(synth_hints)]})
 
         ss_info = {"used": False, "reason": "intent_not_proof"}
-        if intent == "proof_ss":
+        if intent == "proof_ss" and ch_allows_ss and ss_used_here == 0:
             proof_url = search_proof_url_for_beat(blueprint["topic"], {"what_viewer_sees": blueprint["topic"]}, dry_run=args.dry_run)
             ss_info = capture_doc_screenshot(
                 url=proof_url,
