@@ -1,4 +1,4 @@
-name: UIM VintageDossier PRO Matrix (20 Runners)
+name: UIM VintageDossier PRO Matrix (20 Runners, up to 60 Min)
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ on:
       target_minutes:
         description: "Target runtime in minutes (1 to 60)"
         required: true
-        default: "1"
+        default: "60"
         type: string
       aspect:
         description: "Aspect ratio (16:9 default)"
@@ -23,7 +23,7 @@ on:
         default: "16:9"
         type: string
       resume:
-        description: "Resume flag (unused for fresh matrix runs, kept for Vercel parity)"
+        description: "Resume flag (kept for Vercel parity)"
         required: false
         default: "false"
         type: string
@@ -31,9 +31,9 @@ on:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     outputs:
-      chunks: ${{ steps.run_plan.outputs.chunks }}
+      chapters: ${{ steps.run_plan.outputs.chapters }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg rubberband-cli curl >/dev/null
           pip install -q numpy pillow scipy soundfile pyloudnorm requests
       - id: run_plan
-        name: Fetch Natural Earth geo, generate script/Charon TTS/spec/geo.json/textures/-14 LUFS SFX
+        name: Build chapter outline, real Natural Earth geo.json, Charon TTS & -14 LUFS SFX per chapter
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -57,30 +57,30 @@ jobs:
             --topic "${{ inputs.topic }}" \
             --niche "${{ inputs.niche }}" \
             --target-minutes "${{ inputs.target_minutes }}"
-          CHUNKS=$(cat /tmp/uim_vintage_work/chunks_json.txt)
-          echo "chunks=${CHUNKS}" >> "$GITHUB_OUTPUT"
-      - name: Upload vintage plan, real geo.json & studio mix
+          CHAPTERS=$(cat /tmp/uim_vintage_work/chapters_json.txt)
+          echo "chapters=${CHAPTERS}" >> "$GITHUB_OUTPUT"
+      - name: Upload vintage chapter plan & mixes
         uses: actions/upload-artifact@v4
         with:
           name: uim-vintage-plan
           path: |
             /tmp/uim_vintage_work/plan_meta.json
-            /tmp/uim_vintage_work/spec.json
-            /tmp/uim_vintage_work/geo.json
-            /tmp/uim_vintage_work/timeline.json
-            /tmp/uim_vintage_work/script.txt
-            /tmp/uim_vintage_work/mix_out/mix.wav
+            /tmp/uim_vintage_work/ch*/spec.json
+            /tmp/uim_vintage_work/ch*/geo.json
+            /tmp/uim_vintage_work/ch*/timeline.json
+            /tmp/uim_vintage_work/ch*/script.txt
+            /tmp/uim_vintage_work/ch*/mix_out/mix.wav
           retention-days: 7
 
-  render-chunk:
+  render-chapter:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       max-parallel: 20
       matrix:
-        chunk: ${{ fromJSON(needs.plan.outputs.chunks) }}
+        chapter: ${{ fromJSON(needs.plan.outputs.chapters) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -92,41 +92,47 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Download plan & real geo.json
+      - name: Download chapter plan
         uses: actions/download-artifact@v4
         with:
           name: uim-vintage-plan
           path: /tmp/uim_vintage_plan
-      - name: Install Remotion, sync spec.json + geo.json & typecheck
+      - name: Install Remotion, sync chapter spec.json + geo.json & typecheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
           pip install -q numpy pillow scipy
-          cp /tmp/uim_vintage_plan/spec.json vintage_dossier/00-setup/engine/src/videos/dynamic/spec.json
-          cp /tmp/uim_vintage_plan/geo.json vintage_dossier/00-setup/engine/src/videos/dynamic/geo.json
+          cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/spec.json vintage_dossier/00-setup/engine/src/videos/dynamic/spec.json
+          cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/geo.json vintage_dossier/00-setup/engine/src/videos/dynamic/geo.json
           SEED=$(python3 -c "import json; print(json.load(open('/tmp/uim_vintage_plan/plan_meta.json'))['seed'])")
           python3 vintage_dossier/00-setup/tools/make_textures.py vintage_dossier/00-setup/engine/public --seed "$SEED"
           python3 vintage_dossier/00-setup/tools/make_textures_pro.py vintage_dossier/00-setup/engine/public --seed "$SEED"
           cd vintage_dossier/00-setup/engine
           npm install --no-audit --no-fund --loglevel=error
           npx tsc -p .
-      - name: Render chunk ${{ matrix.chunk.id }} (${{ matrix.chunk.start }}-${{ matrix.chunk.end }})
-        working-directory: vintage_dossier/00-setup/engine
+      - name: Render & mux ${{ matrix.chapter.id }} (${{ matrix.chapter.frames }} frames, crf=23)
         run: |
-          mkdir -p /tmp/chunks_out
-          npx remotion render VintageDossierFull /tmp/chunks_out/chunk_${{ matrix.chunk.id }}.mp4 \
-            --frames=${{ matrix.chunk.start }}-${{ matrix.chunk.end }} \
-            --concurrency=$(nproc) --crf=18 --muted --log=error
-      - name: Upload chunk artifact
+          mkdir -p /tmp/ch_out
+          cd vintage_dossier/00-setup/engine
+          npx remotion render VintageDossierFull /tmp/ch_out/${{ matrix.chapter.id }}_muted.mp4 \
+            --concurrency=$(nproc) --crf=23 --muted --log=error
+          ffmpeg -y -hide_banner -loglevel error \
+            -i /tmp/ch_out/${{ matrix.chapter.id }}_muted.mp4 \
+            -i /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/mix_out/mix.wav \
+            -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest \
+            -movflags +faststart /tmp/ch_out/${{ matrix.chapter.id }}_final.mp4
+          rm -f /tmp/ch_out/${{ matrix.chapter.id }}_muted.mp4
+          ls -lh /tmp/ch_out/${{ matrix.chapter.id }}_final.mp4
+      - name: Upload chapter MP4 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vchunk-${{ matrix.chunk.id }}
-          path: /tmp/chunks_out/chunk_${{ matrix.chunk.id }}.mp4
+          name: vch-${{ matrix.chapter.id }}
+          path: /tmp/ch_out/${{ matrix.chapter.id }}_final.mp4
           retention-days: 7
 
   stitch:
-    needs: render-chunk
+    needs: render-chapter
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -138,18 +144,18 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
           pip install -q pillow numpy requests google-api-python-client google-auth
-      - name: Download plan & mix
+      - name: Download plan manifest
         uses: actions/download-artifact@v4
         with:
           name: uim-vintage-plan
           path: /tmp/uim_vintage_work
-      - name: Download all rendered chunks
+      - name: Download all rendered chapters
         uses: actions/download-artifact@v4
         with:
-          pattern: vchunk-*
+          pattern: vch-*
           path: /tmp/uim_vintage_work/chunks_in
           merge-multiple: true
-      - name: Lossless stitch, mix.wav mux, Flux thumbs & Drive upload
+      - name: Lossless concat, Cloudflare Flux thumbs & Google Drive upload
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -161,7 +167,7 @@ jobs:
             --work-dir /tmp/uim_vintage_work \
             --chunks-in /tmp/uim_vintage_work/chunks_in \
             --out-dir /tmp/uim_vintage_work/final_out
-      - name: Upload final VintageDossier video + publish pack
+      - name: Upload final 60-min VintageDossier pack
         uses: actions/upload-artifact@v4
         with:
           name: uim-vintage-final
