@@ -1,0 +1,675 @@
+{
+ "duration": 30.0,
+ "ev": {
+  "L_file": {
+   "kind": "type",
+   "t": 0.25,
+   "cps": 34,
+   "text": "FILE 1982/04 \u00b7 SOUTH ATLANTIC"
+  },
+  "L_arg": {
+   "kind": "type",
+   "t": 3.2,
+   "cps": 26,
+   "text": "ARGENTINA"
+  },
+  "L_ros": {
+   "kind": "type",
+   "t": 4.3,
+   "cps": 30,
+   "text": "OPERATION ROSARIO"
+  },
+  "L_falk": {
+   "kind": "type",
+   "t": 6.2,
+   "cps": 30,
+   "text": "FALKLAND ISLANDS"
+  },
+  "L_malv": {
+   "kind": "type",
+   "t": 6.6,
+   "cps": 30,
+   "text": "ISLAS MALVINAS"
+  },
+  "L_uk": {
+   "kind": "type",
+   "t": 10.05,
+   "cps": 28,
+   "text": "UNITED KINGDOM"
+  },
+  "L_date2": {
+   "kind": "type",
+   "t": 14.7,
+   "cps": 24,
+   "text": "04 MAY 1982"
+  },
+  "L_sheff": {
+   "kind": "type",
+   "t": 15.35,
+   "cps": 30,
+   "text": "HMS SHEFFIELD"
+  },
+  "L_rg": {
+   "kind": "type",
+   "t": 15.85,
+   "cps": 34,
+   "text": "RIO GRANDE AIR BASE"
+  },
+  "L_exo": {
+   "kind": "type",
+   "t": 16.45,
+   "cps": 30,
+   "text": "AM39 EXOCET"
+  },
+  "L_bp1": {
+   "kind": "type",
+   "t": 18.35,
+   "cps": 32,
+   "text": "HMS SHEFFIELD (D80)"
+  },
+  "L_bp2": {
+   "kind": "type",
+   "t": 18.75,
+   "cps": 32,
+   "text": "TYPE 42 DESTROYER"
+  },
+  "L_bp3": {
+   "kind": "type",
+   "t": 19.25,
+   "cps": 30,
+   "text": "20 CREW KILLED"
+  },
+  "L_day": {
+   "kind": "type",
+   "t": 20.62,
+   "cps": 20,
+   "text": "DAY"
+  },
+  "L_stan": {
+   "kind": "type",
+   "t": 21.8,
+   "cps": 28,
+   "text": "STANLEY"
+  },
+  "L_cas": {
+   "kind": "type",
+   "t": 23.3,
+   "cps": 30,
+   "text": "LIVES LOST \u00b7 1982"
+  },
+  "L_lg1": {
+   "kind": "type",
+   "t": 24.35,
+   "cps": 32,
+   "text": "649 ARGENTINE"
+  },
+  "L_lg2": {
+   "kind": "type",
+   "t": 24.7,
+   "cps": 32,
+   "text": "255 BRITISH"
+  },
+  "L_lg3": {
+   "kind": "type",
+   "t": 25.05,
+   "cps": 32,
+   "text": "3 ISLANDERS"
+  },
+  "R_miles": {
+   "kind": "roll",
+   "t": 8.15,
+   "t2": 9.05,
+   "from": 0,
+   "to": 8000
+  },
+  "R_days": {
+   "kind": "roll",
+   "t": 20.62,
+   "t2": 21.25,
+   "from": 1,
+   "to": 74
+  },
+  "R_lives": {
+   "kind": "roll",
+   "t": 23.22,
+   "t2": 24.8,
+   "from": 0,
+   "to": 907
+  },
+  "L_dio": {
+   "kind": "type",
+   "t": 11.2,
+   "cps": 36,
+   "text": "05 APRIL 1982 \u00b7 PORTSMOUTH"
+  },
+  "L_herm": {
+   "kind": "type",
+   "t": 11.85,
+   "cps": 28,
+   "text": "HMS HERMES"
+  },
+  "L_tf2": {
+   "kind": "type",
+   "t": 12.4,
+   "cps": 60,
+   "text": "TASK FORCE \u00b7 127 SHIPS"
+  }
+ },
+ "flips": {
+  "month": {
+   "init": "MAR",
+   "land": "APR",
+   "t": 0.38,
+   "spins": 5,
+   "step": 0.06
+  },
+  "day": {
+   "init": "31",
+   "land": "02",
+   "t": 0.62,
+   "spins": 6,
+   "step": 0.06
+  },
+  "y1": {
+   "init": "1",
+   "land": "1",
+   "t": 1.22,
+   "spins": 6,
+   "step": 0.055
+  },
+  "y2": {
+   "init": "9",
+   "land": "9",
+   "t": 1.4,
+   "spins": 8,
+   "step": 0.055
+  },
+  "y3": {
+   "init": "8",
+   "land": "8",
+   "t": 1.82,
+   "spins": 9,
+   "step": 0.05
+  },
+  "y4": {
+   "init": "1",
+   "land": "2",
+   "t": 2.0,
+   "spins": 10,
+   "step": 0.05
+  },
+  "ff": {
+   "t0": 20.62,
+   "t1": 21.25
+  }
+ },
+ "sfx": [
+  {
+   "name": "projector",
+   "t": 0,
+   "gain": -29,
+   "loop": true
+  },
+  {
+   "name": "drone",
+   "t": 0,
+   "gain": -27,
+   "loop": true
+  },
+  {
+   "name": "sub",
+   "t": 2.0,
+   "gain": -14
+  },
+  {
+   "name": "stamp",
+   "t": 2.0,
+   "gain": -20
+  },
+  {
+   "name": "ink",
+   "t": 3.0,
+   "gain": -16
+  },
+  {
+   "name": "pen",
+   "t": 3.0,
+   "gain": -20
+  },
+  {
+   "name": "paper",
+   "t": 3.25,
+   "gain": -24
+  },
+  {
+   "name": "pen",
+   "t": 3.77,
+   "gain": -17
+  },
+  {
+   "name": "string",
+   "t": 4.6,
+   "gain": -22
+  },
+  {
+   "name": "ink",
+   "t": 5.73,
+   "gain": -16
+  },
+  {
+   "name": "sub",
+   "t": 6.3,
+   "gain": -15
+  },
+  {
+   "name": "pen",
+   "t": 8.0,
+   "gain": -21
+  },
+  {
+   "name": "ink",
+   "t": 9.71,
+   "gain": -16
+  },
+  {
+   "name": "pen",
+   "t": 9.71,
+   "gain": -20
+  },
+  {
+   "name": "sea",
+   "t": 11.0,
+   "gain": -19
+  },
+  {
+   "name": "horn",
+   "t": 11.3,
+   "gain": -15
+  },
+  {
+   "name": "rotor",
+   "t": 11.4,
+   "gain": -22
+  },
+  {
+   "name": "gull",
+   "t": 11.7,
+   "gain": -24
+  },
+  {
+   "name": "gull",
+   "t": 12.5,
+   "gain": -26
+  },
+  {
+   "name": "pen",
+   "t": 13.3,
+   "gain": -20
+  },
+  {
+   "name": "pin",
+   "t": 13.62,
+   "gain": -24
+  },
+  {
+   "name": "sub",
+   "t": 14.45,
+   "gain": -10
+  },
+  {
+   "name": "paper",
+   "t": 14.6,
+   "gain": -20
+  },
+  {
+   "name": "paper",
+   "t": 14.75,
+   "gain": -22
+  },
+  {
+   "name": "pen",
+   "t": 15.0,
+   "gain": -22
+  },
+  {
+   "name": "pin",
+   "t": 15.05,
+   "gain": -22
+  },
+  {
+   "name": "jet",
+   "t": 15.55,
+   "gain": -13
+  },
+  {
+   "name": "missile",
+   "t": 16.7,
+   "gain": -12
+  },
+  {
+   "name": "impact",
+   "t": 17.23,
+   "gain": -6
+  },
+  {
+   "name": "boom",
+   "t": 17.25,
+   "gain": -12
+  },
+  {
+   "name": "paper",
+   "t": 18.05,
+   "gain": -14
+  },
+  {
+   "name": "pen",
+   "t": 18.2,
+   "gain": -22
+  },
+  {
+   "name": "pen",
+   "t": 19.0,
+   "gain": -15
+  },
+  {
+   "name": "ink",
+   "t": 19.05,
+   "gain": -15
+  },
+  {
+   "name": "burst",
+   "t": 19.1,
+   "gain": -20
+  },
+  {
+   "name": "paper",
+   "t": 20.45,
+   "gain": -18
+  },
+  {
+   "name": "clock",
+   "t": 20.6,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.64,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.679,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.717,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.754,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.79,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.825,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.859,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.892,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.925,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.956,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 20.986,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.014,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.042,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.069,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.094,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.118,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.141,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.163,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.183,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.202,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.219,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.234,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.248,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.26,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.269,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.277,
+   "gain": -21
+  },
+  {
+   "name": "clock",
+   "t": 21.28,
+   "gain": -21
+  },
+  {
+   "name": "pen",
+   "t": 21.6,
+   "gain": -17
+  },
+  {
+   "name": "beep",
+   "t": 21.62,
+   "gain": -27
+  },
+  {
+   "name": "pen",
+   "t": 21.75,
+   "gain": -19
+  },
+  {
+   "name": "string",
+   "t": 21.75,
+   "gain": -22
+  },
+  {
+   "name": "string",
+   "t": 22.07,
+   "gain": -21
+  },
+  {
+   "name": "ink",
+   "t": 22.26,
+   "gain": -15
+  },
+  {
+   "name": "stamp",
+   "t": 22.26,
+   "gain": -8
+  },
+  {
+   "name": "sub",
+   "t": 22.26,
+   "gain": -12
+  },
+  {
+   "name": "paper",
+   "t": 23.05,
+   "gain": -15
+  },
+  {
+   "name": "tick",
+   "t": 23.32,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 23.472,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 23.617,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 23.756,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 23.888,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.013,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.131,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.241,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.344,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.44,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.527,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.606,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.676,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.738,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.789,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.829,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.857,
+   "gain": -24
+  },
+  {
+   "name": "tick",
+   "t": 24.87,
+   "gain": -24
+  },
+  {
+   "name": "pen",
+   "t": 27.92,
+   "gain": -15
+  },
+  {
+   "name": "sub",
+   "t": 28.5,
+   "gain": -18
+  }
+ ]
+}

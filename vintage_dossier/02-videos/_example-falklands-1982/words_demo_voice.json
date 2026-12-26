@@ -1,0 +1,337 @@
+[
+ {
+  "word": "April",
+  "start": 0.06,
+  "end": 0.38
+ },
+ {
+  "word": "the",
+  "start": 0.38,
+  "end": 0.46
+ },
+ {
+  "word": "second",
+  "start": 0.46,
+  "end": 0.95
+ },
+ {
+  "word": "nineteen",
+  "start": 0.95,
+  "end": 1.35
+ },
+ {
+  "word": "eighty-two",
+  "start": 1.35,
+  "end": 1.92
+ },
+ {
+  "word": "Argentina",
+  "start": 2.88,
+  "end": 3.44
+ },
+ {
+  "word": "seizes",
+  "start": 3.44,
+  "end": 3.85
+ },
+ {
+  "word": "a",
+  "start": 4.23,
+  "end": 4.29
+ },
+ {
+  "word": "cluster",
+  "start": 4.29,
+  "end": 4.76
+ },
+ {
+  "word": "of",
+  "start": 4.76,
+  "end": 4.87
+ },
+ {
+  "word": "windswept",
+  "start": 4.87,
+  "end": 5.38
+ },
+ {
+  "word": "islands",
+  "start": 5.78,
+  "end": 6.26
+ },
+ {
+  "word": "in",
+  "start": 6.26,
+  "end": 6.33
+ },
+ {
+  "word": "the",
+  "start": 6.33,
+  "end": 6.4
+ },
+ {
+  "word": "South",
+  "start": 6.4,
+  "end": 6.72
+ },
+ {
+  "word": "Atlantic",
+  "start": 6.72,
+  "end": 7.23
+ },
+ {
+  "word": "Eight",
+  "start": 7.98,
+  "end": 8.2
+ },
+ {
+  "word": "thousand",
+  "start": 8.2,
+  "end": 8.56
+ },
+ {
+  "word": "miles",
+  "start": 8.56,
+  "end": 8.91
+ },
+ {
+  "word": "away",
+  "start": 8.91,
+  "end": 9.32
+ },
+ {
+  "word": "Britain",
+  "start": 9.72,
+  "end": 10.05
+ },
+ {
+  "word": "answers",
+  "start": 10.05,
+  "end": 10.5
+ },
+ {
+  "word": "A",
+  "start": 10.93,
+  "end": 10.99
+ },
+ {
+  "word": "task",
+  "start": 10.99,
+  "end": 11.36
+ },
+ {
+  "word": "force",
+  "start": 11.36,
+  "end": 11.66
+ },
+ {
+  "word": "of",
+  "start": 12.11,
+  "end": 12.21
+ },
+ {
+  "word": "more",
+  "start": 12.21,
+  "end": 12.44
+ },
+ {
+  "word": "than",
+  "start": 12.44,
+  "end": 12.57
+ },
+ {
+  "word": "a",
+  "start": 12.57,
+  "end": 12.62
+ },
+ {
+  "word": "hundred",
+  "start": 12.62,
+  "end": 13.07
+ },
+ {
+  "word": "ships",
+  "start": 13.07,
+  "end": 13.55
+ },
+ {
+  "word": "sails",
+  "start": 13.55,
+  "end": 13.91
+ },
+ {
+  "word": "south",
+  "start": 13.91,
+  "end": 14.34
+ },
+ {
+  "word": "On",
+  "start": 14.52,
+  "end": 14.68
+ },
+ {
+  "word": "May",
+  "start": 14.68,
+  "end": 14.87
+ },
+ {
+  "word": "the",
+  "start": 14.87,
+  "end": 14.96
+ },
+ {
+  "word": "fourth",
+  "start": 14.96,
+  "end": 15.37
+ },
+ {
+  "word": "a",
+  "start": 15.67,
+  "end": 15.73
+ },
+ {
+  "word": "single",
+  "start": 15.73,
+  "end": 16.17
+ },
+ {
+  "word": "Exocet",
+  "start": 16.17,
+  "end": 16.75
+ },
+ {
+  "word": "missile",
+  "start": 16.75,
+  "end": 17.13
+ },
+ {
+  "word": "slams",
+  "start": 17.13,
+  "end": 17.68
+ },
+ {
+  "word": "into",
+  "start": 17.68,
+  "end": 18.02
+ },
+ {
+  "word": "HMS",
+  "start": 18.02,
+  "end": 18.53
+ },
+ {
+  "word": "Sheffield",
+  "start": 18.53,
+  "end": 19.16
+ },
+ {
+  "word": "Seventy-four",
+  "start": 19.88,
+  "end": 20.57
+ },
+ {
+  "word": "days",
+  "start": 20.57,
+  "end": 20.87
+ },
+ {
+  "word": "later",
+  "start": 20.87,
+  "end": 21.31
+ },
+ {
+  "word": "Argentina",
+  "start": 21.59,
+  "end": 22.21
+ },
+ {
+  "word": "surrenders",
+  "start": 22.21,
+  "end": 22.96
+ },
+ {
+  "word": "Nine",
+  "start": 23.24,
+  "end": 23.59
+ },
+ {
+  "word": "hundred",
+  "start": 23.59,
+  "end": 23.94
+ },
+ {
+  "word": "and",
+  "start": 23.94,
+  "end": 24.08
+ },
+ {
+  "word": "seven",
+  "start": 24.08,
+  "end": 24.45
+ },
+ {
+  "word": "lives",
+  "start": 24.79,
+  "end": 25.4
+ },
+ {
+  "word": "For",
+  "start": 25.59,
+  "end": 25.77
+ },
+ {
+  "word": "islands",
+  "start": 25.77,
+  "end": 26.18
+ },
+ {
+  "word": "most",
+  "start": 26.18,
+  "end": 26.52
+ },
+ {
+  "word": "of",
+  "start": 26.52,
+  "end": 26.59
+ },
+ {
+  "word": "the",
+  "start": 26.59,
+  "end": 26.65
+ },
+ {
+  "word": "world",
+  "start": 26.65,
+  "end": 26.98
+ },
+ {
+  "word": "could",
+  "start": 27.57,
+  "end": 27.74
+ },
+ {
+  "word": "not",
+  "start": 27.74,
+  "end": 27.94
+ },
+ {
+  "word": "find",
+  "start": 27.94,
+  "end": 28.38
+ },
+ {
+  "word": "on",
+  "start": 28.38,
+  "end": 28.5
+ },
+ {
+  "word": "a",
+  "start": 28.5,
+  "end": 28.53
+ },
+ {
+  "word": "map",
+  "start": 28.53,
+  "end": 28.95
+ }
+]
