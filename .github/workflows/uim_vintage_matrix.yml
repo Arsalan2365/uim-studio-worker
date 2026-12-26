@@ -60,8 +60,6 @@ jobs:
             /tmp/uim_vintage_work/timeline.json
             /tmp/uim_vintage_work/script.txt
             /tmp/uim_vintage_work/mix_out/mix.wav
-            vintage_dossier/00-setup/engine/public/*.jpg
-            vintage_dossier/00-setup/engine/public/*.png
           retention-days: 7
 
   render-chunk:
