@@ -19,6 +19,7 @@ import importlib.util
 import json
 import pathlib
 import sys
+import subprocess
 import urllib.parse
 from datetime import datetime, timezone
 from typing import Any
@@ -234,6 +235,138 @@ def _split_into_chapters(target_minutes: int = 60, chapter_minutes: int = 5) -> 
     return chapters
 
 
+
+def _safe_slug(text: str) -> str:
+    keep = "".join(ch.lower() if ch.isalnum() else "_" for ch in (text or "video"))
+    while "__" in keep:
+        keep = keep.replace("__", "_")
+    return keep.strip("_")[:48] or "video"
+
+
+def generate_chapter_script_beats(
+    router,
+    topic: str,
+    niche: str,
+    chapter_id: str,
+    world_count: int,
+    start_min: int,
+    end_min: int,
+) -> list[dict[str, Any]]:
+    """Generate mature USA/UK male 30-45 explain-first beats using script_director pool ONLY."""
+    prompt = (
+        f"Write {world_count} documentary script beats as strict JSON array for chapter {chapter_id} "
+        f"(minutes {start_min}-{end_min}) of a {niche} documentary titled: {topic}.\n"
+        "Target audience: calm, mature USA/UK male 30-45. Explain-first, zero fluff, zero clickbait.\n"
+        "Each JSON object MUST have keys: beat_id, narration (120-145 words for ~55-60s), "
+        "what_viewer_sees, why_it_matters, viewer_takeaway, visual_mode (photo_motion|physics_mg|threejs_3d).\n"
+        "Return ONLY valid JSON array, no markdown fences."
+    )
+    raw = router.generate_raw_text(prompt, role="script_director", max_output_tokens=8192)
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+    beats = json.loads(cleaned)
+    if not isinstance(beats, list) or not beats:
+        raise ValueError("script_director returned empty beats list")
+    return beats[:world_count]
+
+
+def render_html_to_mp4(
+    html_path: pathlib.Path,
+    out_mp4: pathlib.Path,
+    frames_dir: pathlib.Path,
+    duration_sec: float,
+    audio_wav: pathlib.Path | None = None,
+    aspect: str = "16:9",
+    capture_fps: int = 8,
+    out_fps: int = 24,
+) -> dict[str, Any]:
+    """Capture headless Playwright frames (16:9 or 9:16) and encode to 1080p 24 FPS MP4 via FFmpeg."""
+    from playwright.sync_api import sync_playwright  # type: ignore
+
+    w, h = (1920, 1080) if aspect == "16:9" else (1080, 1920)
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    total_frames = max(2, int(round(duration_sec * capture_fps)))
+    file_url = html_path.resolve().as_uri()
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": w, "height": h})
+        page.goto(file_url, wait_until="load", timeout=45000)
+        for idx in range(total_frames):
+            t_ms = int((idx / capture_fps) * 1000)
+            try:
+                page.evaluate(f"if (window.__uimSeek) window.__uimSeek({t_ms / 1000.0});")
+            except Exception:
+                pass
+            page.wait_for_timeout(int(1000 / capture_fps) if idx == 0 else 25)
+            page.screenshot(path=str(frames_dir / f"f_{idx:05d}.jpg"), type="jpeg", quality=88)
+        browser.close()
+
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-framerate", str(capture_fps),
+        "-i", str(frames_dir / "f_%05d.jpg"),
+    ]
+    if audio_wav and audio_wav.exists():
+        cmd += ["-i", str(audio_wav), "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    else:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-c:a", "aac", "-shortest"]
+    cmd += [
+        "-vf", f"fps={out_fps},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart",
+        str(out_mp4),
+    ]
+    subprocess.run(cmd, check=True)
+    return {"ok": True, "width": w, "height": h, "fps": out_fps, "frames": total_frames, "mp4": str(out_mp4)}
+
+
+def upload_to_drive_if_configured(local_path: pathlib.Path, topic: str, folder_name: str = "UniverseInMinute_Studio") -> dict[str, Any]:
+    """Upload deliverable to Google Drive using GOOGLE_DRIVE_CREDENTIALS secret (service account JSON)."""
+    import os
+    raw_creds = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+    if not raw_creds or not local_path.exists():
+        return {"uploaded": False, "reason": "credentials_or_file_missing"}
+    try:
+        from google.oauth2 import service_account  # type: ignore
+        from googleapiclient.discovery import build  # type: ignore
+        from googleapiclient.http import MediaFileUpload  # type: ignore
+
+        info = json.loads(raw_creds)
+        creds = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/drive.file"]
+        )
+        svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+        def _ensure_folder(name: str, parent_id: str | None = None) -> str:
+            q = f"mimeType='application/vnd.google-apps.folder' and name='{name}' and trashed=false"
+            if parent_id:
+                q += f" and '{parent_id}' in parents"
+            hits = svc.files().list(q=q, fields="files(id,name)", pageSize=5).execute().get("files", [])
+            if hits:
+                return hits[0]["id"]
+            meta = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
+            if parent_id:
+                meta["parents"] = [parent_id]
+            return svc.files().create(body=meta, fields="id").execute()["id"]
+
+        root_id = _ensure_folder(folder_name)
+        projects_id = _ensure_folder("projects", root_id)
+        topic_id = _ensure_folder(_safe_slug(topic), projects_id)
+
+        mime = "video/mp4" if local_path.suffix == ".mp4" else "application/json"
+        media = MediaFileUpload(str(local_path), mimetype=mime, resumable=True)
+        created = svc.files().create(
+            body={"name": local_path.name, "parents": [topic_id]},
+            media_body=media,
+            fields="id,webViewLink",
+        ).execute()
+        return {"uploaded": True, "file_id": created.get("id"), "webViewLink": created.get("webViewLink")}
+    except Exception as exc:
+        return {"uploaded": False, "reason": f"{exc.__class__.__name__}: {exc}"}
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     work_dir = pathlib.Path(args.work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -391,6 +524,59 @@ def cmd_render_chapter(args: argparse.Namespace) -> int:
 
     if args.dry_run:
         ch_mp4.write_bytes(b"DRY_RUN_MP4_PLACEHOLDER")
+    else:
+        mr = _load_mod("uim_router", "00_model_router.py")
+        st = _load_mod("uim_stitch", "06_tts_captions_stitch.py")
+        pub = _load_mod("uim_pub", "13_bespoke_short_publisher.py")
+        router = mr.ModelRouter()
+
+        beats = generate_chapter_script_beats(
+            router=router,
+            topic=blueprint["topic"],
+            niche=blueprint["niche"],
+            chapter_id=args.chapter_id,
+            world_count=len(worlds_log),
+            start_min=ch["start_min"],
+            end_min=ch["end_min"],
+        )
+        full_narration = " ".join(str(b.get("narration", "")).strip() for b in beats if b.get("narration"))
+        vo_wav = ch_out_dir / f"{args.chapter_id}_vo.wav"
+        st.synthesize_charon_tts(full_narration, vo_wav, voice_name="Charon")
+        total_dur = max(12.0, st.get_wav_duration_sec(vo_wav)) if vo_wav.exists() else float(len(beats) * 55)
+        word_timings = st.build_weighted_word_timestamps(full_narration, total_dur)
+        st.export_captions_srt_ass(
+            word_timings,
+            ch_out_dir / f"{args.chapter_id}.srt",
+            ch_out_dir / f"{args.chapter_id}.ass",
+            play_res=(1920, 1080) if blueprint["aspect"] == "16:9" else (1080, 1920),
+        )
+
+        per_dur = round(total_dur / max(1, len(beats)), 2)
+        beat_durs = [per_dur] * len(beats)
+        style_brief = (
+            f"60/30/10 palette: primary={color_sys.get('primary_hex','#0D0D0D')}, "
+            f"secondary={color_sys.get('secondary_hex','#E2E2E2')}, "
+            f"accent={color_sys.get('accent_hex','#E1251B')}. "
+            f"Mature USA/UK male 30-45 documentary pacing. Aspect {blueprint['aspect']}."
+        )
+        world_html, _used_model, _timeline = pub._generate_continuous_world_html(
+            router=router,
+            beats=beats,
+            beat_durs=beat_durs,
+            style_brief=style_brief,
+            topic=blueprint["topic"],
+            min_bytes=12000,
+        )
+        html_path = ch_out_dir / f"{args.chapter_id}_world.html"
+        html_path.write_text(world_html, encoding="utf-8")
+        render_html_to_mp4(
+            html_path=html_path,
+            out_mp4=ch_mp4,
+            frames_dir=ch_out_dir / "frames",
+            duration_sec=total_dur,
+            audio_wav=vo_wav,
+            aspect=blueprint["aspect"],
+        )
 
     meta = {
         "chapter_id": args.chapter_id,
@@ -472,7 +658,12 @@ def cmd_stitch(args: argparse.Namespace) -> int:
         "final_mp4": str(out_mp4),
     }
     pack_path = out_mp4.parent / "publish_pack.json"
-    pack_path.write_text(json.dumps(publish_pack, indent=2), encoding="utf-8")
+    if not args.dry_run:
+        publish_pack["drive_mp4_upload"] = upload_to_drive_if_configured(out_mp4, str(blueprint.get("topic", "video")))
+        pack_path.write_text(json.dumps(publish_pack, indent=2), encoding="utf-8")
+        upload_to_drive_if_configured(pack_path, str(blueprint.get("topic", "video")))
+    else:
+        pack_path.write_text(json.dumps(publish_pack, indent=2), encoding="utf-8")
     print(f"[stitch] OK stitched={len(chapter_mp4s)}/{len(blueprint['chapters'])} ss={total_ss}/{total_worlds} ({ss_ratio*100:.1f}%)")
     return 0
 
