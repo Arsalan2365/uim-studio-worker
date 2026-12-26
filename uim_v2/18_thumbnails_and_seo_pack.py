@@ -66,9 +66,9 @@ def generate_seo_and_thumb_specs_with_lite(
     fallback: dict[str, Any] = {
         "model_used": "deterministic_dry_run" if dry_run else "deterministic_fallback",
         "titles": [
-            f"The Real Reason {topic}",
-            f"How {topic} Actually Happened",
-            f"What Nobody Tells You About {topic}",
+            f"{topic} — The Hidden Engineering",
+            f"Inside {topic}: What Historians Missed",
+            f"{topic} (Explained With Evidence)",
         ],
         "description": f"An explain-first documentary breaking down {topic} ({niche}). Calm, factual analysis built from primary records and visual storytelling.",
         "tags": [niche, "documentary", "history explained", "deep dive", topic.lower()[:40]],
@@ -148,7 +148,7 @@ def generate_cf_flux_image(
             resp = requests.post(
                 url,
                 headers={"Authorization": f"Bearer {tok}", "User-Agent": ua, "Content-Type": "application/json"},
-                json={"prompt": prompt, "num_steps": 4},
+                json={"prompt": prompt, "steps": 4},
                 timeout=60,
             )
             if resp.ok:
@@ -164,7 +164,7 @@ def generate_cf_flux_image(
         except Exception as exc:
             err = f"cf_flux_error:{exc.__class__.__name__}"
         else:
-            err = "cf_flux_empty_response"
+            err = f"cf_flux_http_{resp.status_code}:{resp.text[:140]}"
     else:
         err = "dry_run_gradient" if dry_run else "cf_credentials_missing"
 
