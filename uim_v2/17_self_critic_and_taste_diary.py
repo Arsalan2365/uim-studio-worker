@@ -438,17 +438,23 @@ def study_live_youtube_editing(
 
         scanner = _lm("uim_scanner_live", "00_outlier_scanner.py")
         router_mod = _lm("uim_router_live", "00_model_router.py")
-        scan = scanner.scan_niche_outliers(niche=niche, max_results=6) if hasattr(scanner, "scan_niche_outliers") else {}
+        yt_key = os.environ.get("YOUTUBE_API_KEY", "").strip()
+        if not yt_key:
+            result["mode"] = "missing_youtube_api_key"
+            return result
+        scan = scanner.scan_niche_outliers(niche=niche, api_key=yt_key, top_n=6) if hasattr(scanner, "scan_niche_outliers") else {}
         buckets = scan.get("outliers", []) if isinstance(scan, dict) else []
-        urls = [str(x.get("url", "")) for x in buckets if x.get("url") and "youtube.com/watch" in str(x.get("url"))][:3]
+        urls = [str(x.get("url", "")) for x in buckets if x.get("url") and ("youtube.com/watch" in str(x.get("url")) or "youtu.be/" in str(x.get("url")))][:3]
         if not urls:
             result["mode"] = "no_fresh_urls_found"
             return result
         router = router_mod.ModelRouter()
         if hasattr(router, "analyze_youtube_outliers"):
-            dna = router.analyze_youtube_outliers(urls=urls, niche=niche, topic=topic)
-            notes = json.dumps(dna)[:900] if isinstance(dna, dict) else str(dna)[:900]
-            result.update({"studied": True, "urls": urls, "editing_notes": notes})
+            res_dna = router.analyze_youtube_outliers(youtube_urls=urls, niche=niche, max_urls=3)
+            dna = res_dna[0] if isinstance(res_dna, tuple) else res_dna
+            if dna:
+                notes = json.dumps(dna)[:900] if isinstance(dna, dict) else str(dna)[:900]
+                result.update({"studied": True, "urls": urls, "editing_notes": notes})
     except Exception as exc:
         result["mode"] = f"skipped:{exc.__class__.__name__}"
     return result
