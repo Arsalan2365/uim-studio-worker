@@ -186,7 +186,7 @@ def build_spec_and_timeline(topic: str, niche: str, theme: str, duration: float,
         "burns": burns,
         "cam": cam,
     }
-    timeline = {"duration": dur, "ev": ev, "sfx": sfx}
+    timeline = {"duration": dur, "ev": ev, "sfx": sfx, "flips": {"ff": {"t0": 0.0, "t1": 0.0}}}
     return spec, timeline
 
 
