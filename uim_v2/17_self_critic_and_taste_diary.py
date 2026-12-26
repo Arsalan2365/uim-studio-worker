@@ -249,9 +249,16 @@ class DriveTasteDiary:
             import io
 
             info = json.loads(raw_creds)
-            creds = service_account.Credentials.from_service_account_info(
-                info, scopes=["https://www.googleapis.com/auth/drive.readonly"]
-            )
+            if "client_email" in info:
+                creds = service_account.Credentials.from_service_account_info(
+                    info, scopes=["https://www.googleapis.com/auth/drive.readonly"]
+                )
+            else:
+                from google.oauth2.credentials import Credentials  # type: ignore
+                from google.auth.transport.requests import Request  # type: ignore
+                creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive.readonly"])
+                if not creds.valid and creds.refresh_token:
+                    creds.refresh(Request())
             svc = build("drive", "v3", credentials=creds, cache_discovery=False)
             folders = svc.files().list(
                 q=f"mimeType='application/vnd.google-apps.folder' and name='{folder_name}' and trashed=false",
@@ -289,9 +296,16 @@ class DriveTasteDiary:
             from googleapiclient.http import MediaFileUpload  # type: ignore
 
             info = json.loads(raw_creds)
-            creds = service_account.Credentials.from_service_account_info(
-                info, scopes=["https://www.googleapis.com/auth/drive.file"]
-            )
+            if "client_email" in info:
+                creds = service_account.Credentials.from_service_account_info(
+                    info, scopes=["https://www.googleapis.com/auth/drive.file"]
+                )
+            else:
+                from google.oauth2.credentials import Credentials  # type: ignore
+                from google.auth.transport.requests import Request  # type: ignore
+                creds = Credentials.from_authorized_user_info(info, scopes=["https://www.googleapis.com/auth/drive.file"])
+                if not creds.valid and creds.refresh_token:
+                    creds.refresh(Request())
             svc = build("drive", "v3", credentials=creds, cache_discovery=False)
             folders = svc.files().list(
                 q=f"mimeType='application/vnd.google-apps.folder' and name='{folder_name}' and trashed=false",
