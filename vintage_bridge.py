@@ -146,7 +146,42 @@ def build_real_geo_json(geo_in: dict[str, Any], out_geo_path: pathlib.Path) -> d
     MAPS_DIR.mkdir(parents=True, exist_ok=True)
     fetch_sh = VD_ROOT / "00-setup" / "tools" / "fetch_geo.sh"
     make_geo = VD_ROOT / "00-setup" / "tools" / "make_geo.py"
-    subprocess.run(["bash", str(fetch_sh), str(MAPS_DIR)], check=True)
+    subprocess.run(["bash", str(fetch_sh), str(MAPS_DIR)], check=False)
+    # Guard against GitHub raw 468-byte rate-limit stubs by verifying size & falling back to CDN mirrors
+    mirrors = {
+        "ne_50m_land": [
+            "https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_50m_land.geojson",
+            "https://d2ad6b4ur7yvpq.cloudfront.net/naturalearth-3.3.0/ne_50m_land.geojson",
+            "https://cdn.jsdelivr.net/gh/martynafford/natural-earth-geojson@master/50m/physical/ne_50m_land.json",
+        ],
+        "ne_50m_admin_0_countries": [
+            "https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_50m_admin_0_countries.geojson",
+            "https://d2ad6b4ur7yvpq.cloudfront.net/naturalearth-3.3.0/ne_50m_admin_0_countries.geojson",
+            "https://cdn.jsdelivr.net/gh/martynafford/natural-earth-geojson@master/50m/cultural/ne_50m_admin_0_countries.json",
+        ],
+        "ne_10m_admin_0_countries": [
+            "https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_10m_admin_0_countries.geojson",
+            "https://d2ad6b4ur7yvpq.cloudfront.net/naturalearth-3.3.0/ne_10m_admin_0_countries.geojson",
+        ],
+    }
+    for name, urls in mirrors.items():
+        fp = MAPS_DIR / f"{name}.geojson"
+        if fp.exists() and fp.stat().st_size > 100_000:
+            continue
+        for url in urls:
+            r = subprocess.run(["curl", "-sSL", "-m", "90", "-o", str(fp), url], check=False)
+            if r.returncode == 0 and fp.exists() and fp.stat().st_size > 100_000:
+                try:
+                    json.loads(fp.read_text(encoding="utf-8"))
+                    print(f"[vintage_bridge] mirror ok {name} ({fp.stat().st_size} B)")
+                    break
+                except Exception:
+                    pass
+    c10 = MAPS_DIR / "ne_10m_admin_0_countries.geojson"
+    c50 = MAPS_DIR / "ne_50m_admin_0_countries.geojson"
+    if (not c10.exists() or c10.stat().st_size < 100_000) and c50.exists() and c50.stat().st_size > 100_000:
+        c10.write_bytes(c50.read_bytes())
+        print("[vintage_bridge] using verified 50m countries for 10m slot")
 
     globe_borders = [str(x).strip() for x in (geo_in.get("globe_borders") or ["Italy", "Egypt", "Greece"]) if str(x).strip()]
     detail = [str(x).strip() for x in (geo_in.get("detail") or globe_borders[:2]) if str(x).strip()]
