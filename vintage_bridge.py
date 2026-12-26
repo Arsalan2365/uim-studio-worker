@@ -83,12 +83,23 @@ def generate_script_and_cards(router, topic: str, niche: str, target_minutes: in
         "stat_to (integer or 0 if no number), stat_unit (1-2 uppercase words or empty), stamp (1 uppercase word like VERIFIED/DISPUTED/CRITICAL/FINAL or empty).\n"
         'Return strict JSON ONLY: {"narration": "...", "subtitle": "4-6 UPPERCASE WORDS", "cards": [...]}'
     )
-    parsed, used_m = router.generate_json(prompt, role="script_director", temperature=0.45, timeout=90)
-    if isinstance(parsed, dict) and parsed.get("narration") and isinstance(parsed.get("cards"), list) and parsed["cards"]:
-        print(f"[vintage_bridge] script+cards OK model={used_m} cards={len(parsed['cards'])}")
-        return str(parsed["narration"]).strip(), parsed["cards"][:card_count]
-    # Safe grounded fallback if Flash pool transiently fails
-    raise RuntimeError(f"script_director failed to return valid JSON (model={used_m!r})")
+    import time
+    for role_try, wait_s in [("script_director", 4), ("script_director", 6), ("workhorse", 0)]:
+        parsed, used_m = router.generate_json(prompt, role=role_try, temperature=0.45, timeout=60, allow_lite_fallback=(role_try == "workhorse"))
+        if isinstance(parsed, dict) and parsed.get("narration") and isinstance(parsed.get("cards"), list) and parsed["cards"]:
+            print(f"[vintage_bridge] script+cards OK role={role_try} model={used_m} cards={len(parsed['cards'])}")
+            return str(parsed["narration"]).strip(), parsed["cards"][:card_count]
+        if wait_s:
+            time.sleep(wait_s)
+    # Last-resort raw text call across script_director
+    raw_txt, raw_m = router.generate_raw_text(prompt, role="script_director", max_output_tokens=4096, timeout=60, retries=1)
+    if raw_txt and "{" in raw_txt and "}" in raw_txt:
+        sub = raw_txt[raw_txt.find("{"):raw_txt.rfind("}") + 1]
+        parsed = json.loads(sub)
+        if isinstance(parsed, dict) and parsed.get("narration") and isinstance(parsed.get("cards"), list) and parsed["cards"]:
+            print(f"[vintage_bridge] script+cards OK raw model={raw_m} cards={len(parsed['cards'])}")
+            return str(parsed["narration"]).strip(), parsed["cards"][:card_count]
+    raise RuntimeError(f"script_director + workhorse failed to return valid JSON (last_raw_model={raw_m!r})")
 
 
 def build_spec_and_timeline(topic: str, niche: str, theme: str, duration: float, cards_raw: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:

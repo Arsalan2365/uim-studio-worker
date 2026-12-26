@@ -188,13 +188,15 @@ class ModelRouter:
                 self.mark_used(mid)
                 return parsed, mid
             except urllib.error.HTTPError as e:
+                print(f"[ModelRouter.json:{role}] HTTP {e.code} on {mid}")
                 if e.code == 429:
                     self.mark_cooldown(mid, 90.0)
                 elif e.code in (400, 404):
                     self.mark_cooldown(mid, 3600.0)
                 else:
                     self.mark_cooldown(mid, 30.0)
-            except Exception:
+            except Exception as exc:
+                print(f"[ModelRouter.json:{role}] ERR {exc.__class__.__name__} on {mid}: {exc}")
                 self.mark_cooldown(mid, 30.0)
         return None, ""
 
