@@ -134,7 +134,7 @@ jobs:
       - name: Install FFmpeg & deps
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          pip install -q pillow numpy
+          pip install -q pillow numpy google-api-python-client google-auth
       - name: Download blueprint
         uses: actions/download-artifact@v4
         with:
@@ -147,6 +147,8 @@ jobs:
           path: /tmp/uim_60min_work/chapters_in
           merge-multiple: true
       - name: Lossless stitch & publish pack
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
         run: |
           python3 uim_v2/16_orchestrator_60min.py \
             --mode stitch \
