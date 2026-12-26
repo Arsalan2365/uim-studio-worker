@@ -1,0 +1,35 @@
+{
+  "title": "ROMAN COLUMNS",
+  "niche": "ancient",
+  "theme": "rajTeak",
+  "duration": 30,
+  "opener": "CASE FILE · 01",
+  "subtitle": "HOW 200-TON STONES MOVED",
+  "cards": [
+    {
+      "id": "c1",
+      "x": 980,
+      "y": 0,
+      "w": 920,
+      "h": 540,
+      "rot": -1.6,
+      "t0": 2.2,
+      "label": "SOURCE · MONS CLAUDIANUS",
+      "headline": "GRANITE QUARRIED IN EGYPT",
+      "stat_from": 0,
+      "stat_to": 200,
+      "stat_unit": "TONS",
+      "stamp": "VERIFIED"
+    }
+  ],
+  "pins": [{ "x": 980, "y": -230 }],
+  "strings": [],
+  "burns": [2.0],
+  "cam": [
+    { "t": 0.0, "x": 0, "y": 20, "z": 1.05, "tilt": 26, "roll": -2.0 },
+    { "t": 2.0, "x": 0, "y": 0, "z": 1.18, "tilt": 20, "roll": -0.5, "e": "soft" },
+    { "t": 2.8, "x": 980, "y": 0, "z": 0.96, "tilt": 10, "roll": 0.8, "e": "io" },
+    { "t": 28.0, "x": 980, "y": 0, "z": 1.08, "tilt": 6, "roll": 0, "e": "soft" },
+    { "t": 30.0, "x": 490, "y": 0, "z": 0.56, "tilt": 14, "roll": -0.5, "e": "io" }
+  ]
+}
