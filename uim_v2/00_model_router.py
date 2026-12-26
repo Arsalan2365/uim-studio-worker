@@ -30,6 +30,17 @@ ROLE_POOLS: dict[str, list[dict[str, Any]]] = {
         {"id": "gemini-3.6-flash", "rpm": 5, "rpd": 20},
         {"id": "gemini-3-flash", "rpm": 5, "rpd": 20},
     ],
+    # STRICT SCRIPT POOL: Flash ONLY (60 RPD) — Hydrogen 100% RESERVED for Helium+Hydrogen visuals (40 RPD)!
+    "script_director": [
+        {"id": "gemini-3.8-flash", "rpm": 5, "rpd": 20},
+        {"id": "gemini-3.6-flash", "rpm": 5, "rpd": 20},
+        {"id": "gemini-3-flash", "rpm": 5, "rpd": 20},
+    ],
+    # STRICT VISUAL POOL: Helium + Hydrogen ONLY (zero Flash, zero flash-lite!)
+    "visual_director": [
+        {"id": "gemini-helium", "rpm": 5, "rpd": 20},
+        {"id": "gemini-4-hydrogen", "rpm": 5, "rpd": 20},
+    ],
     "workhorse": [
         {"id": "gemini-3.5-flash-lite", "rpm": 15, "rpd": 500},
         {"id": "gemini-3.1-flash-lite", "rpm": 15, "rpd": 500},
@@ -144,13 +155,14 @@ class ModelRouter:
         temperature: float = 0.45,
         timeout: int = 45,
         caller=None,
+        allow_lite_fallback: bool = False,
     ) -> tuple[dict[str, Any] | list[Any] | None, str]:
         """Try role pool in order, falling back cleanly on 429/404/5xx; returns (parsed_json, model_used)."""
         candidates = self.pick_models(role)
         if not candidates or (not self.api_key and caller is None):
             return None, ""
-        # Fallback chain: if director pool exhausted, gracefully drop to workhorse
-        if role == "director":
+        # Strict quality lock: director NEVER silently downgrades to flash-lite unless explicitly opted in
+        if role == "director" and allow_lite_fallback:
             candidates = candidates + [m for m in self.pick_models("workhorse") if m not in candidates]
 
         for mid in candidates:
@@ -198,3 +210,181 @@ class ModelRouter:
         if isinstance(parsed, dict) and "pass" in parsed:
             return bool(parsed["pass"]), mid
         return None, mid
+
+    def generate_raw_text(
+        self,
+        prompt: str,
+        role: str = "visual_director",
+        temperature: float = 0.8,
+        max_output_tokens: int = 32768,
+        timeout: int = 110,
+        retries: int = 2,
+    ) -> tuple[str, str]:
+        """Strict role-locked raw text call (NEVER leaks visual_director to Flash or Lite)."""
+        if not self.api_key:
+            return "", "missing_api_key"
+        ua = USER_AGENT
+        for attempt in range(max(1, retries)):
+            candidates = self.pick_models(role)
+            if not candidates:
+                if attempt + 1 < retries:
+                    time.sleep(8)
+                    continue
+                return "", f"blocked_no_{role}_available"
+            for mid in candidates:
+                try:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={self.api_key}"
+                    payload = {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": temperature,
+                            "maxOutputTokens": max_output_tokens,
+                        },
+                    }
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "User-Agent": ua},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                    text = "".join(str(pt.get("text") or "") for pt in parts).strip()
+                    if text:
+                        self.mark_used(mid)
+                        return text, mid
+                except urllib.error.HTTPError as e:
+                    self.mark_cooldown(mid, 90.0 if e.code == 429 else (3600.0 if e.code in (400, 404) else 25.0))
+                except Exception:
+                    self.mark_cooldown(mid, 25.0)
+            if attempt + 1 < retries:
+                time.sleep(6)
+        return "", ""
+
+    def analyze_youtube_outliers(
+        self,
+        youtube_urls: list[str],
+        niche: str,
+        max_urls: int = 3,
+        timeout: int = 90,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Use Gemini's native free YouTube URL understanding (8 hrs/day free, zero scraping!).
+
+        Extracts REAL specific opening DNA — NO generic hook labels like 'shock contrast/myth-bust'.
+        Uses script_director (Hydrogen + Flash) ONLY.
+        """
+        clean_urls = [u.strip() for u in (youtube_urls or []) if u and "youtube.com/watch" in u or (u and "youtu.be/" in u)][:max_urls]
+        if not clean_urls or not self.api_key:
+            return None, "no_urls_or_key"
+        prompt = (
+            f"Watch the opening 25 seconds and pacing shifts of these top-performing {niche} YouTube videos. "
+            "Do NOT use generic labels like 'shock contrast', 'myth-bust', or 'curiosity gap'. "
+            "Describe specifically and concretely what actually held attention:\n"
+            "1) Exact opening move (what concrete image, number, contradiction, or scene appears in sentence 1)\n"
+            "2) Visual reveal timing (when the key proof/object appears relative to the spoken claim)\n"
+            "3) Sentence cadence and transition logic into the explanation\n"
+            "4) What to avoid copying verbatim so a new original video stays 100% unique.\n"
+            'Return strict JSON: {"observed_openings": [{"concrete_opening_move": "...", "visual_reveal_timing": "...", '
+            '"cadence_and_transitions": "...", "avoid_copying": "..."}], "synthesis_notes": "..."}'
+        )
+        parts: list[dict[str, Any]] = [
+            {"fileData": {"fileUri": u, "mimeType": "video/*"}} for u in clean_urls
+        ]
+        parts.append({"text": prompt})
+        candidates = self.pick_models("script_director")
+        for mid in candidates:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={self.api_key}"
+                payload = {
+                    "contents": [{"parts": parts}],
+                    "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
+                }
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(raw_text)
+                self.mark_used(mid)
+                return parsed, mid
+            except urllib.error.HTTPError as e:
+                self.mark_cooldown(mid, 90.0 if e.code == 429 else (3600.0 if e.code in (400, 404) else 25.0))
+            except Exception:
+                self.mark_cooldown(mid, 25.0)
+        return None, ""
+
+    def verify_image_relevance(
+        self,
+        image_path: str,
+        subject_query: str,
+        narration: str = "",
+        timeout: int = 25,
+    ) -> tuple[bool, str, str]:
+        """Free Vision off-topic photo filter using Gemma 4 31B/26B (28,800 RPD — ZERO Helium/Hydrogen/Flash cost!).
+
+        Returns (keep_image: bool, model_used: str, reason: str).
+        Rejects clearly off-topic images (e.g. random technician, unrelated stock photo, text slide, watermark).
+        """
+        import base64
+        import io
+        from PIL import Image
+
+        if not self.api_key or not image_path or not os.path.exists(image_path):
+            return True, "skipped", "no_key_or_file"
+        try:
+            with Image.open(image_path) as im:
+                im = im.convert("RGB")
+                im.thumbnail((512, 512), Image.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=80)
+                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        except Exception as e:
+            return False, "local_check", f"unreadable_image({e})"
+
+        prompt = (
+            f"You are a strict documentary photo editor checking image relevance.\n"
+            f"Requested subject: \"{subject_query}\"\n"
+            f"Narration context: \"{narration[:220]}\"\n"
+            "Does this image ACTUALLY show the requested subject (or closely authentic archival/scientific context)? "
+            "Reject if it is off-topic, a random unrelated person/lab/office, a watermarked stock graphic, a screenshot, or a text-only slide.\n"
+            'Return strict JSON ONLY: {"relevant": true/false, "reason": "short 3-8 words"}'
+        )
+        # Strictly free Gemma 4 vision-capable pool (zero impact on Helium/Hydrogen/Flash!)
+        vision_pool = [m for m in self.pick_models("filter_qa") if m.startswith("gemma-4")]
+        if not vision_pool:
+            return True, "skipped", "no_gemma_available"
+        for mid in vision_pool:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={self.api_key}"
+                payload = {
+                    "contents": [{
+                        "parts": [
+                            {"inlineData": {"mimeType": "image/jpeg", "data": b64}},
+                            {"text": prompt},
+                        ]
+                    }],
+                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+                }
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(raw_text)
+                self.mark_used(mid)
+                if isinstance(parsed, dict) and "relevant" in parsed:
+                    return bool(parsed["relevant"]), mid, str(parsed.get("reason") or "")
+            except urllib.error.HTTPError as e:
+                self.mark_cooldown(mid, 60.0 if e.code == 429 else 30.0)
+            except Exception:
+                self.mark_cooldown(mid, 25.0)
+        return True, "fallback_open", "vision_unavailable"
