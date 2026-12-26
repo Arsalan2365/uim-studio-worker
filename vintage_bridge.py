@@ -46,6 +46,55 @@ THEMES_ORDER = [
     "classicSepia",
 ]
 CHART_STYLES = ["sketch", "relief", "warTable"]
+OPENER_STYLES = ["calendar", "telegram", "newspaper", "casefile"]
+ACT_ORDERS = ["classic", "map_first", "evidence_first"]
+DESK_TINTS = ["teak", "slate", "olive"]
+LEDGER_FILE = VD_ROOT / "02-videos" / "_ledger.md"
+
+
+def fetch_wikimedia_archival_photo(query: str, out_jpg: pathlib.Path, used_urls: set[str]) -> str:
+    """Fetch 1 landscape public-domain/CC photo from Wikimedia Commons (Rs 0, no API key)."""
+    import urllib.parse, urllib.request
+    ua = "UniverseInMinuteStudio/2.0 (https://github.com/Arsalan2365/uim-studio-worker)"
+    q = urllib.parse.quote(f"{query} filetype:bitmap")
+    api = (
+        f"https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search"
+        f"&gsrnamespace=6&gsrsearch={q}&gsrlimit=8&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1600"
+    )
+    try:
+        req = urllib.request.Request(api, headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        pages = list((data.get("query") or {}).get("pages", {}).values())
+        for pg in pages:
+            ii = (pg.get("imageinfo") or [{}])[0]
+            mime = str(ii.get("mime", ""))
+            w = int(ii.get("thumbwidth") or ii.get("width") or 0)
+            h = int(ii.get("thumbheight") or ii.get("height") or 0)
+            url = str(ii.get("thumburl") or ii.get("url") or "")
+            if not url or url in used_urls or mime not in ("image/jpeg", "image/png"):
+                continue
+            if w < 700 or h < 420 or w < h * 1.1:
+                continue
+            dl_req = urllib.request.Request(url, headers={"User-Agent": ua})
+            with urllib.request.urlopen(dl_req, timeout=25) as ir:
+                raw = ir.read()
+            if len(raw) < 25_000:
+                continue
+            out_jpg.write_bytes(raw)
+            print(f"[vintage_bridge] archival photo ok ({len(raw)} B) -> {out_jpg.name}")
+            return url
+    except Exception as exc:
+        print(f"[vintage_bridge] archival photo fallback (SVG diorama): {exc}")
+    return ""
+
+
+def read_ledger_text() -> str:
+    try:
+        return LEDGER_FILE.read_text(encoding="utf-8", errors="replace") if LEDGER_FILE.exists() else ""
+    except Exception:
+        return ""
+
 
 
 def _load(name: str, rel: str):
@@ -274,6 +323,10 @@ def build_spec_and_timeline(
     pkg: dict[str, Any],
     geo_clean: dict[str, Any],
     ch_idx: int,
+    opener_style: str = "calendar",
+    desk_tint: str = "teak",
+    act_order: str = "classic",
+    photo_file: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     dur = max(16.0, round(float(duration), 2))
     cal_end = round(min(4.2, max(2.9, dur * 0.08)), 2)
@@ -385,6 +438,7 @@ def build_spec_and_timeline(
         "mode": "land" if (str(raw_dio.get("mode", "")).lower().startswith("l") or niche.lower() in ("ancient", "inventions", "universe")) else "sea",
         "t0": dio_start,
         "t1": dio_end,
+        "photo_file": photo_file,
     }
 
     spec = {
@@ -395,6 +449,9 @@ def build_spec_and_timeline(
         "opener": f"FILE {ch_idx + 1:02d} · {year:04d}/{month:02d}",
         "subtitle": str(pkg.get("subtitle") or f"{niche.upper()} INVESTIGATION").upper()[:42],
         "chart_style": chart_style,
+        "opener_style": opener_style,
+        "desk_tint": desk_tint,
+        "act_order": act_order,
         "date": {"year": year, "month": month, "day": day},
         "geo": geo_clean,
         "diorama": diorama,
@@ -446,6 +503,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
         ch_dir.mkdir(parents=True, exist_ok=True)
         theme = pick_theme_for_chapter(args.niche, idx)
         chart_style = pick_chart_style_for_chapter(idx)
+        opener_style = OPENER_STYLES[(seed + idx) % len(OPENER_STYLES)]
+        desk_tint = {"ancient": "olive", "ocean": "olive", "mystery": "slate", "universe": "slate"}.get(args.niche.lower(), DESK_TINTS[(seed + idx) % len(DESK_TINTS)])
+        act_order = ACT_ORDERS[(seed + idx) % len(ACT_ORDERS)]
 
         pkg = generate_chapter_package(
             router, args.topic, args.niche, idx, n_chapters,
@@ -464,8 +524,12 @@ def cmd_plan(args: argparse.Namespace) -> int:
         dur = max(16.0, round(float(st.get_wav_duration_sec(vo_wav)), 2))
         total_dur += dur
 
+        used_urls = set()
+        archival_url = fetch_wikimedia_archival_photo(f"{ch.get('title') or args.topic} {args.niche}", ch_dir / "archival.jpg", used_urls)
+        photo_file = "archival.jpg" if archival_url else ""
         spec, timeline = build_spec_and_timeline(
-            str(ch.get("title") or args.topic), args.niche, theme, chart_style, dur, pkg, geo_clean, idx
+            str(ch.get("title") or args.topic), args.niche, theme, chart_style, dur, pkg, geo_clean, idx,
+            opener_style=opener_style, desk_tint=desk_tint, act_order=act_order, photo_file=photo_file
         )
         valid_sfx = []
         for item in timeline.get("sfx", []):
@@ -493,9 +557,16 @@ def cmd_plan(args: argparse.Namespace) -> int:
             "title": str(ch.get("title") or args.topic),
             "theme": theme,
             "chart_style": chart_style,
+        "opener_style": opener_style,
+        "desk_tint": desk_tint,
+        "act_order": act_order,
             "duration": dur,
             "total_frames": total_frames,
             "tts_model": tts_res.get("model"),
+            "opener_style": opener_style,
+            "desk_tint": desk_tint,
+            "act_order": act_order,
+            "archival_url": archival_url,
             "geo_countries": geo_clean["globe_borders"],
         })
         print(f"[vintage_bridge] {ch_id}/{n_chapters} READY theme={theme} chart={chart_style} dur={dur:.1f}s frames={total_frames}")

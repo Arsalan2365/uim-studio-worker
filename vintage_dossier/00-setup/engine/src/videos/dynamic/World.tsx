@@ -45,6 +45,8 @@ export interface FullVintageSpec {
   opener: string;
   subtitle: string;
   chart_style: "sketch" | "relief" | "warTable";
+  opener_style?: "calendar" | "telegram" | "newspaper" | "casefile";
+  desk_tint?: "teak" | "slate" | "olive";
   date: { year: number; month: number; day: number };
   geo: {
     globe_borders: string[];
@@ -196,6 +198,83 @@ const FlipCalendar: React.FC<{ date: { year: number; month: number; day: number 
   );
 };
 
+
+const AltOpener: React.FC<{ styleName: string; title: string; subtitle: string; opener: string; date: { year: number; month: number; day: number } }> = ({ styleName, title, subtitle, opener, date }) => {
+  const { s } = useSec();
+  const mName = MONTHS[Math.max(0, Math.min(11, (date.month || 1) - 1))];
+  const dStr = String(Math.max(1, Math.min(31, date.day || 1))).padStart(2, "0");
+  const yStr = String(Math.max(1, Math.min(2099, date.year || 1900))).padStart(4, "0");
+  const dateLine = `${dStr} ${mName} ${yStr}`;
+
+  if (styleName === "telegram") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={980} h={600} rot={-1.4} t0={0.05} tape>
+        <svg width={980} height={600} style={{ position: "absolute", inset: 0 }}>
+          <rect x={28} y={28} width={924} height={544} fill="none" stroke={INK} strokeWidth={3} strokeDasharray="10 6" />
+          <SvgTape x={58} y={78} text={`WESTERN DISPATCH · ${dateLine}`} t={0.2} cps={32} size={26} />
+          <SvgTape x={58} y={132} text={opener} t={0.55} cps={34} size={24} red />
+          <PenPath d="M58,200 L922,200" t={0.75} dur={0.35} width={3} color={INK} />
+          <PenPath d="M58,470 L922,470" t={1.15} dur={0.35} width={2.5} color={INK} />
+        </svg>
+        <div style={{ position: "absolute", left: 62, top: 232, right: 62, fontFamily: T.font.mono, fontWeight: 700, fontSize: 44, lineHeight: 1.24, letterSpacing: "0.04em", color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 62, bottom: 52, fontFamily: T.font.mono, fontWeight: 700, fontSize: 24, letterSpacing: "0.18em", color: "rgba(42,33,24,0.72)" }}>
+          {subtitle} · STOP
+        </div>
+        <Stamp text="URGENT" t={1.55} x={675} y={425} rot={-9} size={56} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "newspaper") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1040} h={640} rot={1.1} t0={0.05} tape>
+        <div style={{ position: "absolute", left: 56, top: 44, right: 56, textAlign: "center", fontFamily: T.font.serif, fontWeight: 700, fontSize: 34, letterSpacing: "0.24em", color: INK }}>
+          THE ARCHIVE CHRONICLE
+        </div>
+        <div style={{ position: "absolute", left: 56, top: 102, right: 56, borderTop: `4px solid ${INK}`, borderBottom: `2px solid ${INK}`, padding: "8px 0", display: "flex", justifyContent: "space-between", fontFamily: T.font.mono, fontWeight: 700, fontSize: 20, color: INK }}>
+          <span>{opener}</span>
+          <span>{dateLine}</span>
+          <span>EDITION I</span>
+        </div>
+        <div style={{ position: "absolute", left: 56, top: 185, right: 56, textAlign: "center", fontFamily: T.font.serif, fontWeight: 700, fontSize: 58, lineHeight: 1.12, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 90, bottom: 86, right: 90, textAlign: "center", fontFamily: T.font.mono, fontWeight: 700, fontSize: 24, letterSpacing: "0.14em", color: "rgba(42,33,24,0.76)" }}>
+          {subtitle}
+        </div>
+        <svg width={1040} height={640} style={{ position: "absolute", inset: 0 }}>
+          <PenPath d="M120,492 Q520,480 920,492" t={1.1} dur={0.4} width={5} />
+        </svg>
+        <Stamp text="REPORTED" t={1.65} x={700} y={470} rot={-7} size={48} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "casefile") {
+    const lineOp = interpolate(s, [0.4, 1.0], [0, 1], clamp);
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={980} h={620} rot={-0.8} t0={0.05} bg="#d8c8a2" tape>
+        <div style={{ position: "absolute", left: 48, top: -44, width: 320, height: 52, background: "#d8c8a2", borderRadius: "10px 10px 0 0", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: INK }}>
+          {opener}
+        </div>
+        <svg width={980} height={620} style={{ position: "absolute", inset: 0 }}>
+          <SvgTape x={58} y={84} text={`CASE RECORD · ${dateLine}`} t={0.25} cps={30} size={26} />
+          <PenPath d="M58,136 L920,136" t={0.7} dur={0.35} width={3} color={INK} />
+          <PenPath d="M58,476 Q490,466 916,478" t={1.2} dur={0.35} width={4} />
+        </svg>
+        <div style={{ position: "absolute", left: 60, top: 186, right: 60, fontFamily: T.font.serif, fontWeight: 700, fontSize: 54, lineHeight: 1.15, color: INK, opacity: lineOp }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 60, bottom: 56, fontFamily: T.font.mono, fontWeight: 700, fontSize: 24, letterSpacing: "0.16em", color: "rgba(42,33,24,0.75)" }}>
+          {subtitle}
+        </div>
+        <Stamp text="DECLASSIFIED" t={1.45} x={560} y={405} rot={-10} size={50} />
+      </PaperCard>
+    );
+  }
+  return <FlipCalendar date={date} opener={opener} />;
+};
+
 export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec }) => {
   const sp = (spec || (DEFAULT_SPEC as unknown as FullVintageSpec));
   const { s } = useSec();
@@ -296,6 +375,11 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
     <AbsoluteFill style={{ background: "#0c0a08" }}>
       <Cam3D keys={cKeys} shakes={sp.shakes || []} hand={1} focus={rackFocus(s, 0.05, 0.95, 8)}>
         <ProDesk x0={-3200} y0={-2400} w={deskW} h={7600} />
+        {sp.desk_tint === "slate" ? (
+          <div style={{ position: "absolute", left: -3200, top: -2400, width: deskW, height: 7600, background: "rgba(32,42,54,0.34)", mixBlendMode: "color", pointerEvents: "none" }} />
+        ) : sp.desk_tint === "olive" ? (
+          <div style={{ position: "absolute", left: -3200, top: -2400, width: deskW, height: 7600, background: "rgba(42,52,32,0.32)", mixBlendMode: "color", pointerEvents: "none" }} />
+        ) : null}
         <LampPools pools={pools} />
         <DeskProps />
 
@@ -317,7 +401,7 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
         </div>
 
         {/* Mechanical Flip Calendar Opener */}
-        <FlipCalendar date={sp.date} opener={sp.opener} />
+        <AltOpener styleName={sp.opener_style || "calendar"} title={sp.title} subtitle={sp.subtitle} opener={sp.opener} date={sp.date} />
 
         {/* Living Engraved Diorama */}
         <Diorama spec={sp.diorama} />

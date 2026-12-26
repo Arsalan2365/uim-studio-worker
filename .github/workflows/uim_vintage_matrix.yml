@@ -70,6 +70,7 @@ jobs:
             /tmp/uim_vintage_work/ch*/timeline.json
             /tmp/uim_vintage_work/ch*/script.txt
             /tmp/uim_vintage_work/ch*/mix_out/mix.wav
+            /tmp/uim_vintage_work/ch*/archival.jpg
           retention-days: 7
 
   render-chapter:
@@ -103,6 +104,7 @@ jobs:
           pip install -q numpy pillow scipy
           cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/spec.json vintage_dossier/00-setup/engine/src/videos/dynamic/spec.json
           cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/geo.json vintage_dossier/00-setup/engine/src/videos/dynamic/geo.json
+          if [ -f /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/archival.jpg ]; then cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/archival.jpg vintage_dossier/00-setup/engine/public/archival.jpg; fi
           SEED=$(python3 -c "import json; print(json.load(open('/tmp/uim_vintage_plan/plan_meta.json'))['seed'])")
           python3 vintage_dossier/00-setup/tools/make_textures.py vintage_dossier/00-setup/engine/public --seed "$SEED"
           python3 vintage_dossier/00-setup/tools/make_textures_pro.py vintage_dossier/00-setup/engine/public --seed "$SEED"
