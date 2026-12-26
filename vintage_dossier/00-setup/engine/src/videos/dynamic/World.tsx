@@ -46,7 +46,7 @@ export interface FullVintageSpec {
   subtitle: string;
   chart_style: "sketch" | "relief" | "warTable";
   opener_style?: "calendar" | "telegram" | "newspaper" | "casefile";
-  desk_tint?: "teak" | "slate" | "olive";
+  desk_tint?: string;
   date: { year: number; month: number; day: number };
   geo: {
     globe_borders: string[];
@@ -375,11 +375,21 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
     <AbsoluteFill style={{ background: "#0c0a08" }}>
       <Cam3D keys={cKeys} shakes={sp.shakes || []} hand={1} focus={rackFocus(s, 0.05, 0.95, 8)}>
         <ProDesk x0={-3200} y0={-2400} w={deskW} h={7600} />
-        {sp.desk_tint === "slate" ? (
-          <div style={{ position: "absolute", left: -3200, top: -2400, width: deskW, height: 7600, background: "rgba(32,42,54,0.34)", mixBlendMode: "color", pointerEvents: "none" }} />
-        ) : sp.desk_tint === "olive" ? (
-          <div style={{ position: "absolute", left: -3200, top: -2400, width: deskW, height: 7600, background: "rgba(42,52,32,0.32)", mixBlendMode: "color", pointerEvents: "none" }} />
-        ) : null}
+        {(() => {
+          const tints: Record<string, string> = {
+            slate: "rgba(32,42,54,0.34)",
+            olive: "rgba(42,52,32,0.32)",
+            mahogany: "rgba(74,28,20,0.30)",
+            baize: "rgba(24,58,40,0.34)",
+            blueprint: "rgba(22,48,76,0.36)",
+            obsidian: "rgba(18,20,26,0.42)",
+            charcoal: "rgba(38,38,40,0.36)",
+            parchment: "rgba(128,108,74,0.22)",
+            walnut: "rgba(62,42,26,0.28)",
+          };
+          const c = sp.desk_tint ? tints[sp.desk_tint] : "";
+          return c ? <div style={{ position: "absolute", left: -3200, top: -2400, width: deskW, height: 7600, background: c, mixBlendMode: "color", pointerEvents: "none" }} /> : null;
+        })()}
         <LampPools pools={pools} />
         <DeskProps />
 

@@ -36,19 +36,18 @@ MAPS_DIR = VD_ROOT / "01-assets" / "maps"
 DYN_DIR = ENGINE / "src" / "videos" / "dynamic"
 
 THEMES_ORDER = [
-    "rajTeak",
-    "noirSteel",
-    "navalNavy",
-    "coldWarGrey",
-    "desertKhaki",
-    "bloodLeather",
-    "ashDisaster",
-    "classicSepia",
+    "rajTeak", "noirSteel", "navalNavy", "coldWarGrey", "desertKhaki", "bloodLeather", "ashDisaster", "classicSepia",
+    "observatoryNight", "apolloGraphite", "eclipseUmber", "starAtlasBlue",
+    "abyssalTrench", "arcticIce", "brassCompass", "salvageSlate",
+    "terracottaRome", "papyrusNile", "marbleAthens", "bronzeMesopotamia",
+    "velvetNoir", "gaslightFog", "cipherGreen", "midnightArchive",
+    "blueprintCyan", "ironFoundry", "patentLinen", "copperWorkshop",
+    "empireCrimson", "treatyOlive", "pressroomInk", "almanacAmber",
 ]
 CHART_STYLES = ["sketch", "relief", "warTable"]
 OPENER_STYLES = ["calendar", "telegram", "newspaper", "casefile"]
 ACT_ORDERS = ["classic", "map_first", "evidence_first"]
-DESK_TINTS = ["teak", "slate", "olive"]
+DESK_TINTS = ["teak", "slate", "olive", "mahogany", "baize", "blueprint", "obsidian", "charcoal", "parchment", "walnut"]
 LEDGER_FILE = VD_ROOT / "02-videos" / "_ledger.md"
 
 
@@ -159,13 +158,13 @@ def ensure_natural_earth_maps() -> None:
 
 def pick_theme_for_chapter(niche: str, ch_idx: int) -> str:
     niche_pref = {
-        "ancient": ["rajTeak", "desertKhaki", "classicSepia", "bloodLeather", "coldWarGrey", "ashDisaster", "noirSteel", "navalNavy"],
-        "history": ["classicSepia", "coldWarGrey", "rajTeak", "bloodLeather", "desertKhaki", "navalNavy", "ashDisaster", "noirSteel"],
-        "mystery": ["noirSteel", "bloodLeather", "coldWarGrey", "ashDisaster", "classicSepia", "navalNavy", "rajTeak", "desertKhaki"],
-        "ocean": ["navalNavy", "ashDisaster", "noirSteel", "coldWarGrey", "classicSepia", "rajTeak", "desertKhaki", "bloodLeather"],
-        "universe": ["noirSteel", "navalNavy", "coldWarGrey", "ashDisaster", "classicSepia", "bloodLeather", "desertKhaki", "rajTeak"],
-        "inventions": ["coldWarGrey", "rajTeak", "ashDisaster", "classicSepia", "desertKhaki", "noirSteel", "navalNavy", "bloodLeather"],
-        "facts": ["desertKhaki", "classicSepia", "coldWarGrey", "rajTeak", "noirSteel", "ashDisaster", "navalNavy", "bloodLeather"],
+        "ancient": ["terracottaRome", "papyrusNile", "marbleAthens", "bronzeMesopotamia", "rajTeak", "desertKhaki", "classicSepia", "almanacAmber"],
+        "history": ["classicSepia", "empireCrimson", "treatyOlive", "pressroomInk", "coldWarGrey", "rajTeak", "bloodLeather", "desertKhaki"],
+        "mystery": ["velvetNoir", "gaslightFog", "cipherGreen", "midnightArchive", "noirSteel", "bloodLeather", "coldWarGrey", "ashDisaster"],
+        "ocean": ["abyssalTrench", "arcticIce", "brassCompass", "salvageSlate", "navalNavy", "ashDisaster", "noirSteel", "coldWarGrey"],
+        "universe": ["observatoryNight", "apolloGraphite", "eclipseUmber", "starAtlasBlue", "noirSteel", "navalNavy", "coldWarGrey", "midnightArchive"],
+        "inventions": ["blueprintCyan", "ironFoundry", "patentLinen", "copperWorkshop", "coldWarGrey", "rajTeak", "ashDisaster", "classicSepia"],
+        "facts": ["almanacAmber", "pressroomInk", "patentLinen", "desertKhaki", "classicSepia", "coldWarGrey", "rajTeak", "marbleAthens"],
     }.get((niche or "history").lower(), THEMES_ORDER)
     return niche_pref[ch_idx % len(niche_pref)]
 
@@ -224,6 +223,7 @@ def generate_chapter_package(
         "Return strict JSON ONLY with ALL these keys:\n"
         "{\n"
         '  "narration": "Full spoken chapter narration",\n'
+        '  "beat_order": ["globe", "photo", "map"],\n'
         '  "subtitle": "3-5 UPPERCASE WORDS",\n'
         '  "date": {"year": <actual historical year integer, e.g. 125 for Roman Pantheon or 1912 for Titanic>, "month": <1-12>, "day": <1-31>},\n'
         '  "geo": {\n'
@@ -361,16 +361,35 @@ def build_spec_and_timeline(
         {"name": "pen", "t": round(chart_start + 0.7, 2), "gain": 0.46},
     ]
 
+    # Script-driven beat ordering: visits globe/photo/map/cards in the order chosen by the script!
+    raw_order = [str(x).lower().strip() for x in (pkg.get("beat_order") or []) if str(x).lower().strip() in ("globe", "photo", "map")]
+    order_seq = list(dict.fromkeys(raw_order))
+    for need in ("globe", "photo", "map"):
+        if need not in order_seq:
+            order_seq.append(need)
+    span_mid = max(14.0, cards_start - cal_end)
+    slot_dur = span_mid / 3.0
+    slot_map: dict[str, tuple[float, float]] = {}
+    for s_idx, kind in enumerate(order_seq[:3]):
+        slot_map[kind] = (round(cal_end + s_idx * slot_dur, 2), round(cal_end + (s_idx + 1) * slot_dur, 2))
+    globe_start, globe_end = slot_map["globe"]
+    dio_start, dio_end = slot_map["photo"]
+    chart_start, chart_end = slot_map["map"]
     cam: list[dict[str, Any]] = [
         {"t": 0.0, "x": 0, "y": 24, "z": 1.02, "tilt": 26, "roll": -2.0},
         {"t": round(cal_end - 0.35, 2), "x": 0, "y": 0, "z": 1.18, "tilt": 20, "roll": -0.6, "e": "soft"},
-        {"t": round(cal_end + 0.65, 2), "x": 1750, "y": -40, "z": 0.94, "tilt": 10, "roll": 0.0, "e": "io"},
-        {"t": round(globe_end - 0.4, 2), "x": 1750, "y": -40, "z": 1.12, "tilt": 6, "e": "soft"},
-        {"t": round(dio_start + 0.55, 2), "x": 3480, "y": -40, "z": 1.15, "tilt": 0, "e": "io"},
-        {"t": round(dio_end - 0.35, 2), "x": 3480, "y": -40, "z": 1.24, "tilt": 0, "e": "soft"},
-        {"t": round(chart_start + 0.6, 2), "x": 1050, "y": 1780, "z": 0.78, "tilt": 16, "roll": -0.8, "e": "io"},
-        {"t": round(chart_end - 0.45, 2), "x": 1050, "y": 1780, "z": 0.94, "tilt": 10, "e": "soft"},
     ]
+    for kind in order_seq[:3]:
+        a_t, b_t = slot_map[kind]
+        if kind == "globe":
+            cam.append({"t": round(a_t + 0.6, 2), "x": 1750, "y": -40, "z": 0.94, "tilt": 10, "roll": 0.0, "e": "io"})
+            cam.append({"t": round(b_t - 0.4, 2), "x": 1750, "y": -40, "z": 1.12, "tilt": 6, "e": "soft"})
+        elif kind == "photo":
+            cam.append({"t": round(a_t + 0.55, 2), "x": 3480, "y": -40, "z": 1.15, "tilt": 0, "e": "io"})
+            cam.append({"t": round(b_t - 0.35, 2), "x": 3480, "y": -40, "z": 1.24, "tilt": 0, "e": "soft"})
+        else:
+            cam.append({"t": round(a_t + 0.6, 2), "x": 1050, "y": 1780, "z": 0.78, "tilt": 16, "roll": -0.8, "e": "io"})
+            cam.append({"t": round(b_t - 0.45, 2), "x": 1050, "y": 1780, "z": 0.94, "tilt": 10, "e": "soft"})
 
     prev_pin: list[int] | None = None
     for i, raw in enumerate(cards_raw):
@@ -525,7 +544,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         total_dur += dur
 
         used_urls = set()
-        archival_url = fetch_wikimedia_archival_photo(f"{ch.get('title') or args.topic} {args.niche}", ch_dir / "archival.jpg", used_urls)
+        archival_url = fetch_wikimedia_archival_photo(" ".join(w for w in str(ch.get("title") or args.topic).split() if w.lower() not in {"how","the","did","was","were","why","what","built","moved","made","about"}), ch_dir / "archival.jpg", used_urls)
         photo_file = "archival.jpg" if archival_url else ""
         spec, timeline = build_spec_and_timeline(
             str(ch.get("title") or args.topic), args.niche, theme, chart_style, dur, pkg, geo_clean, idx,
