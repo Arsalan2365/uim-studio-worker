@@ -109,7 +109,7 @@ def generate_seo_and_thumb_specs_with_lite(
             resp = requests.post(
                 url,
                 headers={"User-Agent": ua, "Content-Type": "application/json"},
-                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.6, "maxOutputTokens": 1024}},
+                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.6, "maxOutputTokens": 1024, "responseMimeType": "application/json"}},
                 timeout=25,
             )
             if not resp.ok:
