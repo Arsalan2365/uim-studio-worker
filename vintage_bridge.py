@@ -661,12 +661,12 @@ def generate_chapter_package(
     )
     visual_pkg: dict[str, Any] | None = None
     visual_model = ""
-    for attempt, wait_s in enumerate((6, 10, 0), start=1):
+    for attempt, wait_s in enumerate((8, 0), start=1):
         parsed, used_m = router.generate_json(
             visual_prompt,
             role="visual_director",
             temperature=0.35,
-            timeout=90,
+            timeout=180,
             allow_lite_fallback=False,
         )
         if isinstance(parsed, dict) and isinstance(parsed.get("cards"), list) and parsed["cards"]:
@@ -678,7 +678,7 @@ def generate_chapter_package(
             time.sleep(wait_s)
     if visual_pkg is None:
         raw_txt, raw_m = router.generate_raw_text(
-            visual_prompt, role="visual_director", max_output_tokens=4500, timeout=90, retries=2
+            visual_prompt, role="visual_director", max_output_tokens=2800, timeout=180, retries=1
         )
         if raw_txt and "{" in raw_txt and "}" in raw_txt:
             sub = raw_txt[raw_txt.find("{"):raw_txt.rfind("}") + 1]
