@@ -130,7 +130,7 @@ def build_contact_sheet_12(video_path: pathlib.Path, out_jpg: pathlib.Path, dura
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-ss", f"{ts:.2f}", "-i", str(video_path),
             "-frames:v", "1", "-q:v", "3",
-            "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=0x121216",
+            "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=decrease",
             str(tmp_frame),
         ]
         try:
@@ -138,7 +138,9 @@ def build_contact_sheet_12(video_path: pathlib.Path, out_jpg: pathlib.Path, dura
             if res.returncode == 0 and tmp_frame.exists() and tmp_frame.stat().st_size > 200:
                 tile = Image.open(tmp_frame).convert("RGB")
                 gx, gy = (idx % cols) * tw, (idx // cols) * th
-                sheet.paste(tile, (gx, gy))
+                ox = gx + max(0, (tw - tile.width) // 2)
+                oy = gy + max(0, (th - tile.height) // 2)
+                sheet.paste(tile, (ox, oy))
                 label = f"#{idx + 1} {_fmt_ts(ts)}"
                 draw.rectangle([gx + 6, gy + 6, gx + 96, gy + 26], fill=(0, 0, 0))
                 draw.text((gx + 12, gy + 10), label, fill=(245, 222, 160))
