@@ -40,17 +40,66 @@ DYN_DIR = ENGINE / "src" / "videos" / "dynamic"
 
 THEMES_ORDER = [
     "rajTeak", "noirSteel", "navalNavy", "coldWarGrey", "desertKhaki", "bloodLeather", "ashDisaster", "classicSepia",
-    "observatoryNight", "apolloGraphite", "eclipseUmber", "starAtlasBlue",
-    "abyssalTrench", "arcticIce", "brassCompass", "salvageSlate",
-    "terracottaRome", "papyrusNile", "marbleAthens", "bronzeMesopotamia",
-    "velvetNoir", "gaslightFog", "cipherGreen", "midnightArchive",
-    "blueprintCyan", "ironFoundry", "patentLinen", "copperWorkshop",
-    "empireCrimson", "treatyOlive", "pressroomInk", "almanacAmber",
+    "observatoryNight", "apolloGraphite", "eclipseUmber", "starAtlasBlue", "abyssalTrench", "arcticIce", "brassCompass", "salvageSlate",
+    "terracottaRome", "papyrusNile", "marbleAthens", "bronzeMesopotamia", "velvetNoir", "gaslightFog", "cipherGreen", "midnightArchive",
+    "blueprintCyan", "ironFoundry", "patentLinen", "copperWorkshop", "empireCrimson", "treatyOlive", "pressroomInk", "almanacAmber",
+    "mahoganyParliament", "sootLondon", "velvetVienna", "sandstoneAgra", "monsoonCalcutta", "parchmentVersailles", "cinnabarBeijing", "indigoMadras",
+    "burlapBombay", "ochreLisbon", "slatePrussia", "amberByzantium", "peatEdinburgh", "cedarIstanbul", "chalkDover", "ironRuhr",
+    "nebulaSlate", "pulsarCharcoal", "voyagerBronze", "sputnikSteel", "transitUmber", "keplerInk", "cassiniOchre", "hubbleIndigo",
+    "coronaSienna", "cometAsh", "zenithNavy", "craterTaupe", "eclipsePlum", "quasarLead", "auroraPine", "meridianBrass",
+    "trenchObsidian", "kelpForest", "galeSlate", "coralRust", "barnacleGrey", "bathyscapheBlue", "pelagicTeal", "fjordGranite",
+    "sargassoOlive", "lanternBuoy", "krakenInk", "brineSepia", "whalerPine", "sonarGreen", "driftwoodSand", "atlantisSlate",
+    "obsidianMaya", "limestoneGiza", "lapisBabylon", "ochrePompeii", "basaltPetra", "jadeShang", "clayHarappa", "marbleDelos",
+    "slateStonehenge", "graniteKarnak", "umberTroy", "mossAngkor", "ashThera", "copperKnossos", "sandPalmyra", "quartzCuzco",
+    "foggyThames", "dossierWalnut", "graphiteVault", "amberMicrofilm", "shadowAlley", "inkCrypt", "pineCabin", "rustBunker",
+    "cobaltSignal", "ashInterrogation", "plumParlor", "oliveCheckpoint", "peatMoor", "charcoalAlibi", "verdigrisKey", "velvetSeance",
+    "draftingVellum", "boilerIron", "telegraphCopper", "linotypeLead", "dynamoCobalt", "bakeliteBrown", "brassGauge", "cyanSchematic",
+    "forgeAmber", "patentSage", "reelCelluloid", "surveyorKhaki", "quartzLab", "spruceAirframe", "ledgerCream", "punchcardGrey",
 ]
-CHART_STYLES = ["sketch", "relief", "warTable", "blueprint", "nautical", "topographic", "starAtlas", "woodcut", "radar", "microfilm", "brassTable"]
-OPENER_STYLES = ["calendar", "telegram", "newspaper", "casefile", "ledger", "postcard", "blueprint", "microfiche", "dossierCover", "logbook", "patent", "radioTranscript", "expeditionTag", "courtExhibit"]
-ACT_ORDERS = ["classic", "map_first", "evidence_first"]
-DESK_TINTS = ["teak", "slate", "olive", "mahogany", "baize", "blueprint", "obsidian", "charcoal", "parchment", "walnut"]
+CHART_STYLES = [
+    "sketch", "sketch_sepia", "sketch_ink", "sketch_night", "relief", "relief_sepia",
+    "relief_ink", "relief_night", "warTable", "warTable_sepia", "warTable_ink", "warTable_night",
+    "blueprint", "blueprint_sepia", "blueprint_ink", "blueprint_night", "nautical", "nautical_sepia",
+    "nautical_ink", "nautical_night", "topographic", "topographic_sepia", "topographic_ink", "topographic_night",
+    "starAtlas", "starAtlas_sepia", "starAtlas_ink", "starAtlas_night", "woodcut", "woodcut_sepia",
+    "woodcut_ink", "woodcut_night", "radar", "radar_sepia", "radar_ink", "radar_night",
+    "microfilm", "microfilm_sepia", "microfilm_ink", "microfilm_night", "brassTable", "brassTable_sepia",
+    "brassTable_ink", "brassTable_night",
+]
+OPENER_STYLES = [
+    "calendar", "calendar_stamp", "calendar_redline", "calendar_aged", "telegram", "telegram_stamp",
+    "telegram_redline", "telegram_aged", "newspaper", "newspaper_stamp", "newspaper_redline", "newspaper_aged",
+    "casefile", "casefile_stamp", "casefile_redline", "casefile_aged", "ledger", "ledger_stamp",
+    "ledger_redline", "ledger_aged", "postcard", "postcard_stamp", "postcard_redline", "postcard_aged",
+    "blueprint", "blueprint_stamp", "blueprint_redline", "blueprint_aged", "microfiche", "microfiche_stamp",
+    "microfiche_redline", "microfiche_aged", "dossierCover", "dossierCover_stamp", "dossierCover_redline", "dossierCover_aged",
+    "logbook", "logbook_stamp", "logbook_redline", "logbook_aged", "patent", "patent_stamp",
+    "patent_redline", "patent_aged", "radioTranscript", "radioTranscript_stamp", "radioTranscript_redline", "radioTranscript_aged",
+    "expeditionTag", "expeditionTag_stamp", "expeditionTag_redline", "expeditionTag_aged", "courtExhibit", "courtExhibit_stamp",
+    "courtExhibit_redline", "courtExhibit_aged",
+]
+ACT_ORDERS = [
+    "classic", "map_first", "evidence_first", "photo_first",
+    "globe_photo_map", "map_photo_globe", "photo_map_globe", "globe_map_photo",
+    "evidence_map", "evidence_photo", "dossier_sweep", "chronicle_arc",
+]
+DESK_TINTS = [
+    "teak", "slate", "olive", "mahogany", "baize", "blueprint", "obsidian", "charcoal",
+    "parchment", "walnut", "cedar", "rosewood", "chestnut", "ashwood", "ebony", "ironbark",
+    "spruce", "oak", "driftwood", "peat", "graphite", "cobalt", "indigo", "teal",
+    "sage", "moss", "ochre", "umber", "sienna", "rust", "crimson", "plum",
+    "brass", "copper", "bronze", "limestone", "basalt", "sand", "vellum", "soot",
+]
+PHOTO_TREATMENTS = [
+    "archival_halftone", "cutout_dossier", "svg_engraved", "daguerreotype",
+    "cyanotype", "albumen_print", "microfilm_plate", "pressroom_screen",
+    "charcoal_litho", "silver_gelatin", "tintype_plate", "deckle_polaroid",
+]
+KINETIC_MODES = [
+    "redaction_wipe", "typewriter", "ink_settle", "slap_pop",
+    "stamp_drop", "highlighter_sweep", "ransom_cut", "vertical_roll",
+    "ledger_slide", "flicker_type", "pencil_underline", "boil_cutout",
+]
 LEDGER_FILE = VD_ROOT / "02-videos" / "_ledger.md"
 
 
@@ -969,8 +1018,10 @@ def build_spec_and_timeline(
         "duration": dur,
         "opener": f"FILE {ch_idx + 1:02d} · {year:04d}/{month:02d}",
         "subtitle": str(pkg.get("subtitle") or f"{niche.upper()} INVESTIGATION").upper()[:42],
-        "chart_style": chart_style,
-        "opener_style": opener_style,
+        "chart_style": str(chart_style).split("_", 1)[0],
+        "chart_variant": str(chart_style),
+        "opener_style": str(opener_style).split("_", 1)[0],
+        "opener_variant": str(opener_style),
         "desk_tint": desk_tint,
         "act_order": act_order,
         "date": {"year": year, "month": month, "day": day},
@@ -1100,7 +1151,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
             spec["diorama"]["focal_x"] = focal_x
             spec["diorama"]["focal_y"] = focal_y
             spec["diorama"]["cutout_file"] = cutout_file
-            spec["diorama"]["photo_treatment"] = "cutout_dossier" if cutout_file else ("archival_halftone" if photo_file else "svg_engraved")
+            spec["diorama"]["photo_treatment"] = "cutout_dossier" if cutout_file else ([p for p in PHOTO_TREATMENTS if p not in ("cutout_dossier", "svg_engraved")][(seed + idx) % 10] if photo_file else "svg_engraved")
+            spec["kinetic_mode"] = KINETIC_MODES[(seed + idx) % len(KINETIC_MODES)]
         valid_sfx = []
         for item in timeline.get("sfx", []):
             nm = str(item.get("name", ""))
