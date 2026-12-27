@@ -19,6 +19,7 @@ each muxes its own stereo audio, and stitch performs a fast lossless FFmpeg conc
 from __future__ import annotations
 
 import argparse
+import vintage_critic as vc
 import importlib.util
 import json
 import math
@@ -287,6 +288,7 @@ def generate_chapter_package(
     ch_title: str,
     ch_angle: str,
     ch_minutes: float,
+    taste_ban_text: str = "",
 ) -> dict[str, Any]:
     words_target = max(135, min(680, int(round(ch_minutes * 145))))
     card_count = max(3, min(10, int(round(ch_minutes * 2.1))))
@@ -326,6 +328,7 @@ def generate_chapter_package(
         "}\n"
         "Use REAL Natural Earth ADMIN country names (e.g. 'United Kingdom', 'United States of America', 'Italy', 'Egypt', 'India', 'France', 'Greece', 'Japan'). "
         "Keep box within [-180,-60,180,75] covering this chapter's region with padding."
+        + (f"\n\n{taste_ban_text}\n" if taste_ban_text else "")
     )
     raw_m = ""
     for role_try, wait_s in [("script_director", 4), ("script_director", 5), ("workhorse", 0)]:
@@ -593,6 +596,26 @@ def cmd_plan(args: argparse.Namespace) -> int:
     subprocess.run(["python3", str(VD_ROOT / "00-setup/tools/make_sfx_studio.py"), str(sfx_dir)], check=True)
     avail_sfx = {fp.stem for fp in sfx_dir.glob("*.wav")}
 
+    # Load Drive Taste Diary (last 50 videos) for Ban-First prompting & preset anti-repeat
+    taste_ban_text = ""
+    recent_bans: dict[str, set[str]] = {"themes": set(), "chart_styles": set(), "openers": set(), "desk_tints": set()}
+    try:
+        _dsvc = _build_drive_svc()
+        if _dsvc is not None:
+            _diary = vc.load_taste_diary(_dsvc)
+            taste_ban_text, recent_bans = vc.build_taste_ban_context(_diary)
+            print(f"[vintage_bridge] taste diary loaded entries={len(_diary.get('entries') or [])} bans={ {k: len(v) for k, v in recent_bans.items()} }")
+    except Exception as _te:
+        print(f"[vintage_bridge] taste diary load skipped: {_te}")
+
+    def _pick_fresh(pool: list[str], preferred: str, ban_set: set[str], offset: int) -> str:
+        if preferred not in ban_set:
+            return preferred
+        fresh = [x for x in pool if x not in ban_set]
+        if fresh:
+            return fresh[(seed + offset) % len(fresh)]
+        return preferred
+
     outline = generate_chapter_outline(router, args.topic, args.niche, n_chapters)
     chapters_meta = []
     total_dur = 0.0
@@ -601,15 +624,17 @@ def cmd_plan(args: argparse.Namespace) -> int:
         ch_id = f"ch{idx:02d}"
         ch_dir = wd / ch_id
         ch_dir.mkdir(parents=True, exist_ok=True)
-        theme = pick_theme_for_chapter(args.niche, idx)
-        chart_style = pick_chart_style_for_chapter(idx, args.niche)
-        opener_style = OPENER_STYLES[(seed + idx) % len(OPENER_STYLES)]
-        desk_tint = {"ancient": "olive", "ocean": "olive", "mystery": "slate", "universe": "slate"}.get(args.niche.lower(), DESK_TINTS[(seed + idx) % len(DESK_TINTS)])
+        theme = _pick_fresh(list(THEMES_ORDER), pick_theme_for_chapter(args.niche, idx), recent_bans["themes"], idx)
+        chart_style = _pick_fresh(CHART_STYLES, pick_chart_style_for_chapter(idx, args.niche), recent_bans["chart_styles"], idx)
+        opener_style = _pick_fresh(OPENER_STYLES, OPENER_STYLES[(seed + idx) % len(OPENER_STYLES)], recent_bans["openers"], idx)
+        base_tint = {"ancient": "olive", "ocean": "olive", "mystery": "slate", "universe": "slate"}.get(args.niche.lower(), DESK_TINTS[(seed + idx) % len(DESK_TINTS)])
+        desk_tint = _pick_fresh(DESK_TINTS, base_tint, recent_bans["desk_tints"], idx)
         act_order = ACT_ORDERS[(seed + idx) % len(ACT_ORDERS)]
 
         pkg = generate_chapter_package(
             router, args.topic, args.niche, idx, n_chapters,
-            str(ch.get("title") or args.topic), str(ch.get("angle") or ""), ch_minutes
+            str(ch.get("title") or args.topic), str(ch.get("angle") or ""), ch_minutes,
+            taste_ban_text=taste_ban_text,
         )
         narration = str(pkg["narration"]).strip()
         (ch_dir / "script.txt").write_text(narration, encoding="utf-8")
@@ -794,6 +819,35 @@ def cmd_stitch(args: argparse.Namespace) -> int:
         "-c", "copy", "-movflags", "+faststart", str(final_mp4),
     ], check=True)
 
+    # Self-Critic: 100% FFmpeg defect scan + 12-frame 4x3 contact sheet + free Gemma 4 Vision
+    used_styles = {
+        "themes": list(dict.fromkeys(str(c.get("theme", "")) for c in manifest.get("chapters", []) if c.get("theme"))),
+        "chart_styles": list(dict.fromkeys(str(c.get("chart_style", "")) for c in manifest.get("chapters", []) if c.get("chart_style"))),
+        "openers": list(dict.fromkeys(str(c.get("opener_style", "")) for c in manifest.get("chapters", []) if c.get("opener_style"))),
+        "desk_tints": list(dict.fromkeys(str(c.get("desk_tint", "")) for c in manifest.get("chapters", []) if c.get("desk_tint"))),
+    }
+    dur_total = float(manifest.get("total_duration") or 0.0)
+    ffmpeg_scan = vc.run_ffmpeg_defect_scan(final_mp4, dur_total)
+    sheet_jpg = out_dir / "critic_sheet_4x3.jpg"
+    sheet_ok = vc.build_contact_sheet_12(final_mp4, sheet_jpg, dur_total)
+    gemma_critic = vc.run_gemma_vision_critic(sheet_jpg, manifest["topic"], manifest["niche"], used_styles, ffmpeg_scan)
+    auto_redo_enabled = str(getattr(args, "auto_redo", "false") or "false").strip().lower() in ("true", "1", "yes")
+    critic_flag = "needs_redo" if (auto_redo_enabled and gemma_critic.get("recommend_redo")) else ("flagged_observe" if gemma_critic.get("recommend_redo") else "pass")
+    critic_report = {
+        "schema": "uim_self_critic_v1",
+        "mode": "auto_redo" if auto_redo_enabled else "observe_and_log",
+        "critic_flag": critic_flag,
+        "topic": manifest["topic"],
+        "niche": manifest["niche"],
+        "used_styles": used_styles,
+        "contact_sheet_ok": sheet_ok,
+        "ffmpeg_scan": ffmpeg_scan,
+        "gemma_vision": gemma_critic,
+    }
+    critic_json_p = out_dir / "critic_report.json"
+    critic_json_p.write_text(json.dumps(critic_report, indent=2), encoding="utf-8")
+    print(f"[vintage_bridge] CRITIC flag={critic_flag} model={gemma_critic.get('model_used')} score={gemma_critic.get('visual_score')} tech_pass={ffmpeg_scan.get('pass_technical')} frozen={ffmpeg_scan.get('frozen_count')} black={ffmpeg_scan.get('black_count')} silence={ffmpeg_scan.get('silence_count')}")
+
     ck = _load("vb_ck", "uim_v2/14_color_kit_and_blueprint.py")
     th = _load("vb_th", "uim_v2/18_thumbnails_and_seo_pack.py")
     color_sys = ck.get_niche_color_system(manifest["niche"])
@@ -842,10 +896,19 @@ def cmd_stitch(args: argparse.Namespace) -> int:
                     "video_filename": "Full_Movie_1080p.mp4",
                     "duration_sec": round(manifest.get("total_duration", 0), 2),
                     "chapters": manifest.get("n_chapters", 1),
-                    "message": "VintageDossier PRO render complete! Tab 4 mein MP4, SEO & A/B thumbnails ready.",
+                    "critic_flag": critic_flag,
+                    "critic_score": gemma_critic.get("visual_score"),
+                    "critic_tech_pass": ffmpeg_scan.get("pass_technical"),
+                    "critic_note": gemma_critic.get("note", ""),
+                    "message": "VintageDossier PRO render complete! Tab 4 mein MP4, SEO, thumbs & Self-Critic report ready.",
                 }, indent=2), encoding="utf-8")
+                _upsert_drive_file(svc, jf, "critic_report.json", critic_json_p, "application/json")
+                if sheet_ok and sheet_jpg.exists():
+                    _upsert_drive_file(svc, jf, "critic_sheet_4x3.jpg", sheet_jpg, "image/jpeg")
                 _upsert_drive_file(svc, jf, "status.json", st_p, "application/json")
-                _send_ntfy(ntfy_topic, "UniverseInMinute Render Complete!", f"{manifest['topic']} ({manifest['total_duration']/60:.1f} min) Drive & Vercel mein ready hai.")
+                _ntfy_title = "UIM Render Flagged (Self-Critic)" if critic_flag == "needs_redo" else "UniverseInMinute Render Complete!"
+                _ntfy_msg = f"{manifest['topic']} ({manifest['total_duration']/60:.1f} min) | Critic: {gemma_critic.get('visual_score','?')}/10 ({critic_flag}) | Drive & Vercel ready."
+                _send_ntfy(ntfy_topic, _ntfy_title, _ntfy_msg)
         except Exception as e:
             print(f"[vintage_bridge] job_id Drive sync failed, falling back: {e}")
     if not drive_mp4.get("uploaded"):
@@ -855,11 +918,39 @@ def cmd_stitch(args: argparse.Namespace) -> int:
             if tp.exists():
                 drive_thumbs[tk] = orch.upload_to_drive_if_configured(tp, manifest["topic"])
 
+    # Update Drive Taste Diary (rolling last 50 videos)
+    try:
+        _tsvc = _build_drive_svc()
+        if _tsvc is not None:
+            _old_diary = vc.load_taste_diary(_tsvc)
+            vc.append_taste_diary(
+                _tsvc,
+                _old_diary,
+                {
+                    "job_id": job_id,
+                    "topic": manifest["topic"],
+                    "niche": manifest["niche"],
+                    "used_styles": used_styles,
+                    "visual_score": gemma_critic.get("visual_score"),
+                    "tech_pass": ffmpeg_scan.get("pass_technical"),
+                    "ppt_feel": gemma_critic.get("ppt_feel"),
+                    "weak_points": gemma_critic.get("weak_points") or [],
+                    "what_worked": gemma_critic.get("what_worked") or [],
+                    "avoid_next": gemma_critic.get("avoid_next") or [],
+                    "critic_flag": critic_flag,
+                },
+                _upsert_drive_file,
+                out_dir / "channel_taste_diary.json",
+            )
+    except Exception as _de:
+        print(f"[vintage_bridge] taste diary update skipped: {_de}")
+
     report = {
         "schema": "uim_vintage_60min_publish_pack_3.0",
         "meta": manifest,
         "final_mp4": str(final_mp4),
         "bytes": final_mp4.stat().st_size,
+        "critic_report": critic_report,
         "seo_and_thumbnails": seo,
         "drive_mp4_upload": drive_mp4,
         "drive_thumbs_upload": drive_thumbs,
@@ -879,6 +970,7 @@ def main() -> int:
     ap.add_argument("--aspect", default="16:9")
     ap.add_argument("--job-id", default="")
     ap.add_argument("--ntfy-topic", default="")
+    ap.add_argument("--auto-redo", default="false")
     ap.add_argument("--chunks-in", default="/tmp/uim_vintage_work/chunks_in")
     ap.add_argument("--out-dir", default="/tmp/uim_vintage_work/final_out")
     args = ap.parse_args()

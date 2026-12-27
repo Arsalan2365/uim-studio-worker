@@ -37,6 +37,11 @@ on:
         required: false
         default: ""
         type: string
+      auto_redo:
+        description: "Self-Critic auto_redo flag (false = Observe & Log default)"
+        required: false
+        default: "false"
+        type: string
 
 jobs:
   plan:
@@ -182,7 +187,8 @@ jobs:
             --mode stitch \
             --work-dir /tmp/uim_vintage_work \
             --chunks-in /tmp/uim_vintage_work/chunks_in \
-            --out-dir /tmp/uim_vintage_work/final_out
+            --out-dir /tmp/uim_vintage_work/final_out \
+            --auto-redo "${{ inputs.auto_redo }}"
       - name: Upload final 60-min VintageDossier pack
         uses: actions/upload-artifact@v4
         with:
@@ -193,4 +199,6 @@ jobs:
             /tmp/uim_vintage_work/final_out/seo_and_thumbs.json
             /tmp/uim_vintage_work/final_out/thumb_a.png
             /tmp/uim_vintage_work/final_out/thumb_b.png
+            /tmp/uim_vintage_work/final_out/critic_report.json
+            /tmp/uim_vintage_work/final_out/critic_sheet_4x3.jpg
           retention-days: 7
