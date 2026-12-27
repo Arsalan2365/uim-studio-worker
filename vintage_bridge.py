@@ -77,86 +77,304 @@ def _download_valid_landscape(url: str, out_jpg: pathlib.Path, ua: str) -> bool:
         return False
 
 
-def fetch_archival_photo(query: str, niche: str, out_jpg: pathlib.Path, used_urls: set[str]) -> str:
-    """
-    3-source public-domain archival photo chain (Rs 0, zero API keys):
-      1. NASA Image API (first for universe/space topics, fallback otherwise)
-      2. Wikimedia Commons API (primary for ancient/history/mystery/ocean/inventions/facts)
-      3. Internet Archive image search (fallback across all niches)
-    Returns winning URL (or "" -> graceful SVG diorama fallback).
-    """
-    import urllib.parse, urllib.request
-    ua = "UniverseInMinuteStudio/2.1 (https://github.com/Arsalan2365/uim-studio-worker)"
-    stop = {"how", "the", "did", "was", "were", "why", "what", "when", "where", "built", "moved", "made", "about", "into", "from", "with", "that", "this", "chapter", "part"}
-    core_words = [w for w in re.sub(r"[^A-Za-z0-9 ]+", " ", query).split() if w.lower() not in stop and len(w) > 2]
-    clean_q = " ".join(core_words[:5]) or query.strip()
-    short_q = " ".join(core_words[:3]) or clean_q
+STYLE_STOP_WORDS = {
+    "cinematic", "dark", "moody", "dramatic", "vintage", "retro", "epic", "4k", "8k",
+    "hd", "aesthetic", "documentary", "style", "animated", "animation", "illustration",
+    "photo", "image", "picture", "wallpaper", "poster", "art", "drawing", "sketch",
+    "modern", "minimal", "minimalist", "glow", "neon", "cyberpunk", "how", "the", "did",
+    "was", "were", "why", "what", "when", "where", "built", "moved", "made", "about",
+    "into", "from", "with", "that", "this", "chapter", "part", "story", "history", "deepest",
+}
+BAD_TITLE_HINTS = (
+    "diagram", "chart", "graph", "plot", "floor plan", "floorplan", "cornice", "elevation",
+    "blueprint", "logo", "icon", "flag", "coat of arms", "stamp", "coin", "medal", "emblem",
+    "book cover", "title page", "frontispiece", "signature", "autograph", "stereograph",
+    "stereoscope", "caricature", "cartoon", "comic", "map of", "svg", "screenshot", "poster",
+    "advertisement", "leaflet", "brochure", "newspaper page", "east wing",
+)
+BAD_EXTS = (".svg", ".gif", ".tif", ".tiff", ".webp", ".pdf", ".djvu", ".bmp")
+_LAST_FETCH_TS: dict[str, float] = {}
+_BLOCKED_HOSTS: set[str] = set()
 
-    def try_nasa() -> str:
+
+def _polite_gap(host: str, min_gap: float = 0.5) -> None:
+    now = time.monotonic()
+    last = _LAST_FETCH_TS.get(host, 0.0)
+    wait = min_gap - (now - last)
+    if wait > 0:
+        time.sleep(wait)
+    _LAST_FETCH_TS[host] = time.monotonic()
+
+
+def _clean_entity_query(query: str) -> tuple[str, str]:
+    words = [
+        w for w in re.sub(r"[^A-Za-z0-9 ]+", " ", str(query or "")).split()
+        if w.lower() not in STYLE_STOP_WORDS and len(w) > 2
+    ]
+    clean_q = " ".join(words[:5]) or re.sub(r"[^A-Za-z0-9 ]+", " ", str(query or "")).strip()[:48]
+    short_q = " ".join(words[:3]) or clean_q
+    return clean_q, short_q
+
+
+def _title_is_bad(title_or_url: str) -> bool:
+    low = str(title_or_url or "").lower()
+    if any(low.split("?")[0].endswith(ext) for ext in BAD_EXTS):
+        return True
+    if "_150px" in low or ("/thumb/" in low and "150px" in low):
+        return True
+    return any(hint in low for hint in BAD_TITLE_HINTS)
+
+
+def _file_md5(path: pathlib.Path) -> str:
+    import hashlib
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _passes_image_hygiene(path: pathlib.Path) -> tuple[bool, str]:
+    """Local PIL/NumPy gate (Rs 0): size, aspect, white-chart/book-scan reject, blank-wall reject."""
+    try:
+        from PIL import Image
+        import numpy as np
+        with Image.open(path) as im:
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            if w < 600 or h < 360:
+                return False, f"too_small:{w}x{h}"
+            ratio = w / max(1, h)
+            if ratio < 0.78 or ratio > 2.45:
+                return False, f"bad_aspect:{ratio:.2f}"
+            arr = np.asarray(rgb.resize((160, 90)), dtype=np.float32)
+            luma = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+            mean_b = float(luma.mean())
+            std_b = float(luma.std())
+            mx = arr.max(axis=2)
+            mn = arr.min(axis=2)
+            sat = float((mx - mn).mean())
+            if mean_b > 218.0 and sat < 22.0:
+                return False, f"white_chart_or_page:b={mean_b:.1f},sat={sat:.1f}"
+            if std_b < 18.0:
+                return False, f"blank_or_flat_wall:std={std_b:.1f}"
+        return True, "ok"
+    except Exception as exc:
+        return False, f"hygiene_err:{exc}"
+
+
+def analyze_smart_focal_point(path: pathlib.Path, focal_hint: str = "landscape") -> tuple[int, int]:
+    """Returns (focal_x_pct, focal_y_pct) in 18..80 so objectPosition never clips faces/subjects."""
+    try:
+        from PIL import Image
+        import numpy as np
+        with Image.open(path) as im:
+            gray = np.asarray(im.convert("L").resize((160, 90)), dtype=np.float32)
+        gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
+        gy = np.abs(np.diff(gray, axis=0, prepend=gray[:1, :]))
+        energy = gx + gy
+        if str(focal_hint or "").lower() == "portrait":
+            rows = np.linspace(1.35, 0.65, energy.shape[0], dtype=np.float32)[:, None]
+            energy = energy * rows
+        total = float(energy.sum())
+        if total <= 1e-3:
+            return (50, 32 if str(focal_hint or "").lower() == "portrait" else 48)
+        ys = np.arange(energy.shape[0], dtype=np.float32)[:, None]
+        xs = np.arange(energy.shape[1], dtype=np.float32)[None, :]
+        cx = int(round(float((energy * xs).sum() / total) / energy.shape[1] * 100.0))
+        cy = int(round(float((energy * ys).sum() / total) / energy.shape[0] * 100.0))
+        cx = max(20, min(80, cx))
+        cy = max(18, min(72 if str(focal_hint or "").lower() != "portrait" else 52, cy))
+        return cx, cy
+    except Exception:
+        return (50, 30 if str(focal_hint or "").lower() == "portrait" else 50)
+
+
+def prepare_optional_cutout(src_jpg: pathlib.Path, out_png: pathlib.Path, focal_hint: str = "landscape") -> bool:
+    """
+    Optional 2.5D subject cutout via CPU rembg (u2netp) ONLY for portrait/object plates.
+    Gracefully returns False if rembg is unavailable (keeps treated PaperCard plate).
+    """
+    if str(focal_hint or "").lower() not in ("portrait", "object"):
+        return False
+    try:
+        from rembg import remove, new_session
+        session = new_session("u2netp")
+        out_bytes = remove(src_jpg.read_bytes(), session=session)
+        if out_bytes and len(out_bytes) > 8_000:
+            out_png.write_bytes(out_bytes)
+            print(f"[vintage_bridge] cutout OK rembg u2netp -> {out_png.name}")
+            return True
+    except Exception as exc:
+        print(f"[vintage_bridge] cutout skipped (using treated PaperCard plate): {exc}")
+    return False
+
+
+def fetch_archival_photo(
+    query: str,
+    niche: str,
+    out_jpg: pathlib.Path,
+    used_urls: set[str],
+    seen_md5: set[str] | None = None,
+    router: Any = None,
+    narration: str = "",
+) -> str:
+    """
+    5-layer public-domain archival photo chain (Rs 0, zero paid APIs):
+      L1: Clean entity-only query (strips style/mood filler words)
+      L2: Wikipedia PageImages -> Wikimedia Commons -> NASA -> Library of Congress
+          (drops noisy raw Internet Archive; 0.5s polite gap + 429 host circuit-breaker)
+      L3: Local PIL/NumPy hygiene gate (size, aspect, white-chart/blank-wall reject, MD5 dedup)
+      L4: Gemma 4 Vision relevance gate (28,800 RPD free; zero Helium/Hydrogen/Flash quota)
+      L5: Clean empty-string fallback -> engraved SVG Diorama (never forces junk photos)
+    """
+    import urllib.parse, urllib.request, urllib.error
+    ua = "UniverseInMinuteStudio/2.2 (https://github.com/Arsalan2365/uim-studio-worker)"
+    clean_q, short_q = _clean_entity_query(query)
+    if not clean_q:
+        print("[vintage_bridge] archival skip (empty entity query) -> SVG diorama")
+        return ""
+    if seen_md5 is None:
+        seen_md5 = set()
+
+    def _get_json(url: str, host: str) -> dict[str, Any]:
+        if host in _BLOCKED_HOSTS:
+            return {}
+        _polite_gap(host, 0.5)
+        req = urllib.request.Request(url, headers={"User-Agent": ua})
+        try:
+            with urllib.request.urlopen(req, timeout=18) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as he:
+            if he.code == 429:
+                _BLOCKED_HOSTS.add(host)
+                print(f"[vintage_bridge] 429 circuit-breaker tripped for {host}")
+            raise
+
+    def _verify_candidate(url: str, source: str, title: str) -> str:
+        if not url or url in used_urls or _title_is_bad(f"{title} {url}"):
+            return ""
+        host = urllib.parse.urlparse(url).netloc or source
+        if host in _BLOCKED_HOSTS:
+            return ""
+        _polite_gap(host, 0.5)
+        if not _download_valid_landscape(url, out_jpg, ua):
+            return ""
+        ok_hyg, reason_hyg = _passes_image_hygiene(out_jpg)
+        if not ok_hyg:
+            print(f"[vintage_bridge] reject hygiene ({source}) {reason_hyg} title={title[:50]}")
+            out_jpg.unlink(missing_ok=True)
+            return ""
+        digest = _file_md5(out_jpg)
+        if digest in seen_md5:
+            print(f"[vintage_bridge] reject dup_md5 ({source}) title={title[:50]}")
+            out_jpg.unlink(missing_ok=True)
+            return ""
+        if router is not None and hasattr(router, "verify_image_relevance"):
+            try:
+                keep, v_model, v_reason = router.verify_image_relevance(
+                    out_jpg, subject_query=clean_q, narration=narration[:600], timeout=25
+                )
+                if not keep:
+                    print(f"[vintage_bridge] reject gemma4 ({v_model}) {v_reason} title={title[:50]}")
+                    out_jpg.unlink(missing_ok=True)
+                    return ""
+                print(f"[vintage_bridge] gemma4 PASS ({v_model}): {v_reason}")
+            except Exception as exc:
+                print(f"[vintage_bridge] gemma4 check skipped: {exc}")
+        seen_md5.add(digest)
+        used_urls.add(url)
+        print(f"[vintage_bridge] archival OK source={source} url={url[:90]}")
+        return url
+
+    def try_wikipedia() -> str:
+        host = "en.wikipedia.org"
         for q_try in (clean_q, short_q):
             try:
-                api = f"https://images-api.nasa.gov/search?q={urllib.parse.quote(q_try)}&media_type=image&page_size=6"
-                data = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": ua}), timeout=18).read().decode("utf-8"))
-                for item in (data.get("collection", {}).get("items") or []):
-                    for lnk in (item.get("links") or []):
-                        url = str(lnk.get("href") or "")
-                        if not url or url in used_urls or not url.lower().endswith((".jpg", ".jpeg", ".png")):
-                            continue
-                        if _download_valid_landscape(url, out_jpg, ua):
-                            print(f"[vintage_bridge] archival OK source=nasa url={url[:90]}")
-                            return url
+                api = (
+                    "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search"
+                    f"&gsrsearch={urllib.parse.quote(q_try)}&gsrlimit=4"
+                    "&prop=pageimages&piprop=thumbnail&pithumbsize=1280"
+                )
+                data = _get_json(api, host)
+                for pg in ((data.get("query") or {}).get("pages") or {}).values():
+                    title = str(pg.get("title") or "")
+                    thumb = str((pg.get("thumbnail") or {}).get("source") or "")
+                    hit = _verify_candidate(thumb, "wikipedia", title)
+                    if hit:
+                        return hit
             except Exception as exc:
-                print(f"[vintage_bridge] nasa miss ({q_try}): {exc}")
+                print(f"[vintage_bridge] wikipedia miss ({q_try}): {exc}")
         return ""
 
     def try_wikimedia() -> str:
+        host = "commons.wikimedia.org"
         for q_try in (clean_q, short_q):
             try:
                 api = (
                     "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search"
-                    f"&gsrnamespace=6&gsrsearch={urllib.parse.quote(q_try + ' filetype:bitmap')}&gsrlimit=8"
+                    f"&gsrnamespace=6&gsrsearch={urllib.parse.quote(q_try + ' filetype:bitmap')}&gsrlimit=10"
                     "&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280"
                 )
-                data = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": ua}), timeout=18).read().decode("utf-8"))
-                pages = list((data.get("query") or {}).get("pages", {}).values())
-                for pg in pages:
+                data = _get_json(api, host)
+                for pg in ((data.get("query") or {}).get("pages") or {}).values():
+                    title = str(pg.get("title") or "")
                     ii = (pg.get("imageinfo") or [{}])[0]
                     mime = str(ii.get("mime") or "")
                     url = str(ii.get("thumburl") or ii.get("url") or "")
-                    if not url or url in used_urls or mime not in ("image/jpeg", "image/png"):
+                    if mime not in ("image/jpeg", "image/png"):
                         continue
-                    if _download_valid_landscape(url, out_jpg, ua):
-                        print(f"[vintage_bridge] archival OK source=wikimedia url={url[:90]}")
-                        return url
+                    hit = _verify_candidate(url, "wikimedia", title)
+                    if hit:
+                        return hit
             except Exception as exc:
                 print(f"[vintage_bridge] wikimedia miss ({q_try}): {exc}")
         return ""
 
-    def try_ia() -> str:
+    def try_nasa() -> str:
+        host = "images-api.nasa.gov"
         for q_try in (clean_q, short_q):
             try:
-                q_enc = urllib.parse.quote(f"{q_try} AND mediatype:image")
-                api = f"https://archive.org/advancedsearch.php?q={q_enc}&fl[]=identifier&rows=6&output=json"
-                data = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": ua}), timeout=18).read().decode("utf-8"))
-                for doc in ((data.get("response") or {}).get("docs") or []):
-                    ident = str(doc.get("identifier") or "").strip()
-                    if not ident:
-                        continue
-                    url = f"https://archive.org/services/img/{ident}"
-                    if url in used_urls:
-                        continue
-                    if _download_valid_landscape(url, out_jpg, ua):
-                        print(f"[vintage_bridge] archival OK source=internet_archive url={url[:90]}")
-                        return url
+                api = f"https://images-api.nasa.gov/search?q={urllib.parse.quote(q_try)}&media_type=image&page_size=8"
+                data = _get_json(api, host)
+                for item in ((data.get("collection") or {}).get("items") or []):
+                    title = str(((item.get("data") or [{}])[0]).get("title") or "")
+                    for lnk in (item.get("links") or []):
+                        url = str(lnk.get("href") or "")
+                        if not url.lower().endswith((".jpg", ".jpeg", ".png")):
+                            continue
+                        hit = _verify_candidate(url, "nasa", title)
+                        if hit:
+                            return hit
             except Exception as exc:
-                print(f"[vintage_bridge] internet_archive miss ({q_try}): {exc}")
+                print(f"[vintage_bridge] nasa miss ({q_try}): {exc}")
         return ""
 
-    order = (try_nasa, try_wikimedia, try_ia) if (niche or "").lower() == "universe" else (try_wikimedia, try_ia, try_nasa)
+    def try_loc() -> str:
+        host = "www.loc.gov"
+        for q_try in (clean_q, short_q):
+            try:
+                api = f"https://www.loc.gov/photos/?q={urllib.parse.quote(q_try)}&fo=json&c=6"
+                data = _get_json(api, host)
+                for item in (data.get("results") or []):
+                    title = str(item.get("title") or "")
+                    imgs = [str(u) for u in (item.get("image_url") or []) if str(u).startswith("http")]
+                    imgs = [u for u in imgs if not _title_is_bad(u)]
+                    for url in reversed(imgs[-2:]):
+                        hit = _verify_candidate(url, "loc", title)
+                        if hit:
+                            return hit
+            except Exception as exc:
+                print(f"[vintage_bridge] loc miss ({q_try}): {exc}")
+        return ""
+
+    if (niche or "").lower() == "universe":
+        order = (try_nasa, try_wikipedia, try_wikimedia, try_loc)
+    else:
+        order = (try_wikipedia, try_wikimedia, try_loc, try_nasa)
     for fn in order:
         hit = fn()
         if hit:
-            used_urls.add(hit)
             return hit
     print(f"[vintage_bridge] archival fallback -> SVG diorama (q={clean_q})")
     return ""
@@ -291,10 +509,19 @@ def generate_chapter_package(
     ch_minutes: float,
     taste_ban_text: str = "",
 ) -> dict[str, Any]:
+    """Strict two-stage model split:
+    - Step A (script_director = Flash pool ONLY, 60 RPD): narration, subtitle, historical date.
+      Never consumes Helium/Hydrogen quota.
+    - Step B (visual_director = gemini-helium + gemini-4-hydrogen ONLY, 40 RPD):
+      beat_order, beat_cues, geo, diorama, cards + spoken_cue directly from the locked narration.
+      Strict ban on Flash and Flash-Lite fallback — raises cleanly if exhausted.
+    """
     words_target = max(135, min(680, int(round(ch_minutes * 145))))
     card_count = max(3, min(10, int(round(ch_minutes * 2.1))))
-    prompt = (
-        "You are producing a calm, mature Vintage Dossier documentary chapter for a USA/UK male 30-45 audience.\n"
+
+    # --- STEP A: SCRIPT (Flash pool ONLY — reserves Helium+Hydrogen for visuals) ---
+    script_prompt = (
+        "You are writing a calm, mature Vintage Dossier documentary narration for a USA/UK male 30-45 audience.\n"
         f"Main Topic: {main_topic} | Niche: {niche}\n"
         f"Chapter {ch_idx + 1} of {n_chapters}: {ch_title}\n"
         f"Focus: {ch_angle}\n"
@@ -307,14 +534,57 @@ def generate_chapter_package(
         "Return strict JSON ONLY with ALL these keys:\n"
         "{\n"
         '  "narration": "Full spoken chapter narration",\n'
+        '  "subtitle": "3-5 UPPERCASE WORDS",\n'
+        '  "date": {"year": <actual historical year integer, e.g. 125 for Roman Pantheon or 1912 for Titanic>, "month": <1-12>, "day": <1-31>}\n'
+        "}\n"
+    )
+    script_pkg: dict[str, Any] | None = None
+    script_model = ""
+    for role_try, wait_s in [("script_director", 4), ("script_director", 5), ("workhorse", 0)]:
+        parsed, used_m = router.generate_json(
+            script_prompt,
+            role=role_try,
+            temperature=0.5,
+            timeout=70,
+            allow_lite_fallback=(role_try == "workhorse"),
+        )
+        if isinstance(parsed, dict) and str(parsed.get("narration") or "").strip():
+            script_pkg = parsed
+            script_model = used_m
+            print(f"[vintage_bridge] ch{ch_idx:02d} STEP-A script OK role={role_try} model={used_m} words={len(str(parsed['narration']).split())}")
+            break
+        if wait_s:
+            time.sleep(wait_s)
+    if script_pkg is None:
+        raw_txt, raw_m = router.generate_raw_text(script_prompt, role="script_director", max_output_tokens=4000, timeout=70, retries=1)
+        if raw_txt and "{" in raw_txt and "}" in raw_txt:
+            sub = raw_txt[raw_txt.find("{"):raw_txt.rfind("}") + 1]
+            parsed = json.loads(sub)
+            if isinstance(parsed, dict) and str(parsed.get("narration") or "").strip():
+                script_pkg = parsed
+                script_model = raw_m
+                print(f"[vintage_bridge] ch{ch_idx:02d} STEP-A script OK raw model={raw_m}")
+    if script_pkg is None:
+        raise RuntimeError(f"ch{ch_idx:02d} STEP-A script_director + workhorse failed")
+
+    narration_text = str(script_pkg["narration"]).strip()
+
+    # --- STEP B: VISUAL CHOREOGRAPHY (Helium + Hydrogen ONLY — ZERO Flash, ZERO Lite!) ---
+    visual_prompt = (
+        "You are the visual director for a calm, mature Vintage Dossier documentary.\n"
+        f"Main Topic: {main_topic} | Niche: {niche}\n"
+        f"Chapter {ch_idx + 1} of {n_chapters}: {ch_title}\n"
+        "Here is the FINAL LOCKED SPOKEN NARRATION:\n"
+        f'"""{narration_text}"""\n\n'
+        "Choreograph ALL visuals to match the exact spoken words above.\n"
+        "Return strict JSON ONLY with ALL these keys:\n"
+        "{\n"
         '  "beat_order": ["globe", "photo", "map"],\n'
         '  "beat_cues": {\n'
         '    "globe": "exact 3-6 verbatim words from narration where the global location/route should appear",\n'
         '    "photo": "exact 3-6 verbatim words from narration where the archival scene/photo should appear",\n'
         '    "map": "exact 3-6 verbatim words from narration where the detailed regional map should appear"\n'
-        '  },\n'
-        '  "subtitle": "3-5 UPPERCASE WORDS",\n'
-        '  "date": {"year": <actual historical year integer, e.g. 125 for Roman Pantheon or 1912 for Titanic>, "month": <1-12>, "day": <1-31>},\n'
+        "  },\n"
         '  "geo": {\n'
         '    "globe_borders": ["Exact Natural Earth country name 1", "Country 2", "Country 3"],\n'
         '    "detail": ["Primary Country 1", "Primary Country 2"],\n'
@@ -328,31 +598,65 @@ def generate_chapter_package(
         '    "label": "UPPERCASE FOCAL OBJECT",\n'
         '    "count_label": "UPPERCASE METRIC",\n'
         '    "count_to": 120,\n'
-        '    "mode": "land for ancient/monuments/architecture/history-on-land/inventions/space, sea ONLY for naval/ocean/shipwreck topics"\n'
+        '    "mode": "land for ancient/monuments/architecture/history-on-land/inventions/space, sea ONLY for naval/ocean/shipwreck topics",\n'
+        '    "photo_query": "3-5 word exact real entity/person/place name (NO style words like cinematic/dark/vintage); empty string if SVG diorama is better",\n'
+        '    "focal_subject": "portrait | object | landscape"\n'
         "  },\n"
         f'  "cards": [ EXACTLY {card_count} objects: {{"label": "2-3 UPPERCASE WORDS", "headline": "4-8 UPPERCASE WORDS", "stat_to": 0, "stat_unit": "UNIT", "stamp": "VERIFIED or DISPUTED or empty", "spoken_cue": "exact 3-6 verbatim words from narration when this card pops"}} ]\n'
         "}\n"
-        "Use REAL Natural Earth ADMIN country names (e.g. 'United Kingdom', 'United States of America', 'Italy', 'Egypt', 'India', 'France', 'Greece', 'Japan'). "
-        "Keep box within [-180,-60,180,75] covering this chapter's region with padding."
+        "RULES:\n"
+        "- Every spoken_cue and beat_cues value MUST be copied verbatim (3-6 consecutive words) from the narration above.\n"
+        "- Use REAL Natural Earth ADMIN country names (e.g. 'United Kingdom', 'United States of America', 'Italy', 'Egypt', 'India', 'France', 'Greece', 'Japan').\n"
+        "- Keep box within [-180,-60,180,75] covering this chapter's region with padding."
         + (f"\n\n{taste_ban_text}\n" if taste_ban_text else "")
     )
-    raw_m = ""
-    for role_try, wait_s in [("script_director", 4), ("script_director", 5), ("workhorse", 0)]:
-        parsed, used_m = router.generate_json(prompt, role=role_try, temperature=0.45, timeout=75, allow_lite_fallback=(role_try == "workhorse"))
-        if isinstance(parsed, dict) and parsed.get("narration") and isinstance(parsed.get("cards"), list) and parsed["cards"]:
-            print(f"[vintage_bridge] ch{ch_idx:02d} package OK role={role_try} model={used_m} cards={len(parsed['cards'])}")
-            return parsed
+    visual_pkg: dict[str, Any] | None = None
+    visual_model = ""
+    for attempt, wait_s in enumerate((6, 10, 0), start=1):
+        parsed, used_m = router.generate_json(
+            visual_prompt,
+            role="visual_director",
+            temperature=0.35,
+            timeout=90,
+            allow_lite_fallback=False,
+        )
+        if isinstance(parsed, dict) and isinstance(parsed.get("cards"), list) and parsed["cards"]:
+            visual_pkg = parsed
+            visual_model = used_m
+            print(f"[vintage_bridge] ch{ch_idx:02d} STEP-B visuals OK role=visual_director model={used_m} cards={len(parsed['cards'])} attempt={attempt}")
+            break
         if wait_s:
             time.sleep(wait_s)
-    raw_txt, raw_m = router.generate_raw_text(prompt, role="script_director", max_output_tokens=4500, timeout=75, retries=1)
-    if raw_txt and "{" in raw_txt and "}" in raw_txt:
-        sub = raw_txt[raw_txt.find("{"):raw_txt.rfind("}") + 1]
-        parsed = json.loads(sub)
-        if isinstance(parsed, dict) and parsed.get("narration") and isinstance(parsed.get("cards"), list) and parsed["cards"]:
-            print(f"[vintage_bridge] ch{ch_idx:02d} package OK raw model={raw_m} cards={len(parsed['cards'])}")
-            return parsed
-    raise RuntimeError(f"ch{ch_idx:02d} script_director + workhorse failed (last_raw_model={raw_m!r})")
+    if visual_pkg is None:
+        raw_txt, raw_m = router.generate_raw_text(
+            visual_prompt, role="visual_director", max_output_tokens=4500, timeout=90, retries=2
+        )
+        if raw_txt and "{" in raw_txt and "}" in raw_txt:
+            sub = raw_txt[raw_txt.find("{"):raw_txt.rfind("}") + 1]
+            parsed = json.loads(sub)
+            if isinstance(parsed, dict) and isinstance(parsed.get("cards"), list) and parsed["cards"]:
+                visual_pkg = parsed
+                visual_model = raw_m
+                print(f"[vintage_bridge] ch{ch_idx:02d} STEP-B visuals OK raw role=visual_director model={raw_m} cards={len(parsed['cards'])}")
+    if visual_pkg is None:
+        raise RuntimeError(
+            f"ch{ch_idx:02d} STEP-B visual_director (gemini-helium + gemini-4-hydrogen ONLY) exhausted — "
+            "refusing Flash/Lite downgrade per strict quality lock."
+        )
 
+    merged: dict[str, Any] = {
+        "narration": narration_text,
+        "subtitle": script_pkg.get("subtitle") or f"{niche.upper()} INVESTIGATION",
+        "date": script_pkg.get("date") or {},
+        "beat_order": visual_pkg.get("beat_order") or ["globe", "photo", "map"],
+        "beat_cues": visual_pkg.get("beat_cues") or {},
+        "geo": visual_pkg.get("geo") or {},
+        "diorama": visual_pkg.get("diorama") or {},
+        "cards": visual_pkg.get("cards") or [],
+        "script_model": script_model,
+        "visual_model": visual_model,
+    }
+    return merged
 
 def build_real_geo_json(geo_in: dict[str, Any], out_geo_path: pathlib.Path) -> dict[str, Any]:
     make_geo = VD_ROOT / "00-setup" / "tools" / "make_geo.py"
@@ -732,6 +1036,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
     outline = generate_chapter_outline(router, args.topic, args.niche, n_chapters)
     chapters_meta = []
+    used_urls: set[str] = set()
+    seen_md5: set[str] = set()
     total_dur = 0.0
 
     for idx, ch in enumerate(outline):
@@ -763,14 +1069,38 @@ def cmd_plan(args: argparse.Namespace) -> int:
         dur = max(16.0, round(float(st.get_wav_duration_sec(vo_wav)), 2))
         total_dur += dur
 
-        used_urls = set()
-        archival_url = fetch_archival_photo(f"{ch.get('title') or args.topic}", args.niche, ch_dir / "archival.jpg", used_urls)
+        dio_meta = pkg.get("diorama") if isinstance(pkg.get("diorama"), dict) else {}
+        photo_query = str(dio_meta.get("photo_query") or "").strip()
+        focal_hint = str(dio_meta.get("focal_subject") or "landscape").strip().lower()
+        if not photo_query:
+            photo_query = f"{ch.get('title') or args.topic}"
+        archival_url = fetch_archival_photo(
+            photo_query,
+            args.niche,
+            ch_dir / "archival.jpg",
+            used_urls,
+            seen_md5=seen_md5,
+            router=router,
+            narration=str(pkg.get("narration") or ""),
+        )
         photo_file = "archival.jpg" if archival_url else ""
+        focal_x, focal_y = (50, 48)
+        cutout_file = ""
+        if photo_file:
+            focal_x, focal_y = analyze_smart_focal_point(ch_dir / "archival.jpg", focal_hint)
+            if prepare_optional_cutout(ch_dir / "archival.jpg", ch_dir / "archival_cutout.png", focal_hint):
+                cutout_file = "archival_cutout.png"
         spec, timeline = build_spec_and_timeline(
             str(ch.get("title") or args.topic), args.niche, theme, chart_style, dur, pkg, geo_clean, idx,
             opener_style=opener_style, desk_tint=desk_tint, act_order=act_order, photo_file=photo_file,
             narration=narration, vo_wav=vo_wav
         )
+        if isinstance(spec.get("diorama"), dict):
+            spec["diorama"]["theme"] = theme
+            spec["diorama"]["focal_x"] = focal_x
+            spec["diorama"]["focal_y"] = focal_y
+            spec["diorama"]["cutout_file"] = cutout_file
+            spec["diorama"]["photo_treatment"] = "cutout_dossier" if cutout_file else ("archival_halftone" if photo_file else "svg_engraved")
         valid_sfx = []
         for item in timeline.get("sfx", []):
             nm = str(item.get("name", ""))
@@ -800,6 +1130,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
             "duration": dur,
             "total_frames": total_frames,
             "tts_model": tts_res.get("model"),
+            "script_model": pkg.get("script_model", ""),
+            "visual_model": pkg.get("visual_model", ""),
             "opener_style": opener_style,
             "desk_tint": desk_tint,
             "act_order": act_order,
