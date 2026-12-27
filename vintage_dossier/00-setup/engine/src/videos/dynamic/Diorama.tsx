@@ -31,21 +31,31 @@ const H = DIO.h;
 const HZ = 500;
 
 /** Theme-matched non-raw archival photo grade (keeps every photo inside the video's exact world). */
-function getThemePhotoFilter(themeKey?: string): string {
+function getThemePhotoFilter(themeKey?: string, treatment?: string): string {
+  const tr = (treatment || "").toLowerCase();
+  if (tr === "daguerreotype") return "grayscale(1) contrast(1.28) brightness(0.84) sepia(0.18)";
+  if (tr === "cyanotype") return "grayscale(1) sepia(0.45) hue-rotate(178deg) saturate(1.5) contrast(1.18) brightness(0.86)";
+  if (tr === "albumen_print") return "sepia(0.82) contrast(1.06) brightness(0.92)";
+  if (tr === "microfilm_plate") return "grayscale(0.96) contrast(1.32) brightness(0.82)";
+  if (tr === "pressroom_screen") return "grayscale(0.85) sepia(0.22) contrast(1.24) brightness(0.9)";
+  if (tr === "charcoal_litho") return "grayscale(1) contrast(1.36) brightness(0.86)";
+  if (tr === "silver_gelatin") return "grayscale(0.98) contrast(1.16) brightness(0.9)";
+  if (tr === "tintype_plate") return "sepia(0.54) grayscale(0.45) contrast(1.22) brightness(0.82)";
+  if (tr === "deckle_polaroid") return "sepia(0.48) contrast(1.08) brightness(0.94)";
   const k = (themeKey || "").toLowerCase();
-  if (k.includes("noir") || k.includes("graphite") || k.includes("pressroom") || k.includes("ash")) {
+  if (k.includes("noir") || k.includes("graphite") || k.includes("pressroom") || k.includes("ash") || k.includes("soot") || k.includes("lead")) {
     return "grayscale(0.92) contrast(1.18) brightness(0.88)";
   }
-  if (k.includes("coldwar") || k.includes("cipher") || k.includes("treaty") || k.includes("fog")) {
+  if (k.includes("coldwar") || k.includes("cipher") || k.includes("treaty") || k.includes("fog") || k.includes("slate") || k.includes("pine")) {
     return "grayscale(0.68) sepia(0.28) contrast(1.12) brightness(0.9)";
   }
-  if (k.includes("naval") || k.includes("abyssal") || k.includes("arctic") || k.includes("blueprint") || k.includes("staratlas") || k.includes("observatory") || k.includes("midnight") || k.includes("salvage")) {
+  if (k.includes("naval") || k.includes("abyssal") || k.includes("arctic") || k.includes("blueprint") || k.includes("staratlas") || k.includes("observatory") || k.includes("midnight") || k.includes("salvage") || k.includes("cobalt") || k.includes("indigo") || k.includes("pelagic") || k.includes("trench") || k.includes("cyan") || k.includes("hubble") || k.includes("zenith")) {
     return "grayscale(0.55) sepia(0.22) hue-rotate(175deg) contrast(1.14) brightness(0.86)";
   }
-  if (k.includes("blood") || k.includes("empire") || k.includes("terracotta")) {
+  if (k.includes("blood") || k.includes("empire") || k.includes("terracotta") || k.includes("cinnabar") || k.includes("mahogany") || k.includes("pompeii")) {
     return "sepia(0.62) hue-rotate(-14deg) contrast(1.12) brightness(0.86)";
   }
-  if (k.includes("raj") || k.includes("papyrus") || k.includes("desert") || k.includes("bronze") || k.includes("almanac") || k.includes("copper")) {
+  if (k.includes("raj") || k.includes("papyrus") || k.includes("desert") || k.includes("bronze") || k.includes("almanac") || k.includes("copper") || k.includes("amber") || k.includes("ochre") || k.includes("brass")) {
     return "sepia(0.76) contrast(1.08) brightness(0.91)";
   }
   return "sepia(0.68) contrast(1.1) brightness(0.9)";
@@ -84,7 +94,7 @@ export const Diorama: React.FC<{ spec?: Partial<DioramaSpec> }> = ({ spec }) => 
     : 0;
   const kbScale = interpolate(s, [d.t0, Math.max(d.t0 + 1.0, d.t1)], [1.02, 1.09], { ...clamp, easing: EZ.soft });
   const cutoutShift = interpolate(s, [d.t0, Math.max(d.t0 + 1.0, d.t1)], [-8, 10], { ...clamp, easing: EZ.soft });
-  const photoFilter = getThemePhotoFilter(d.theme);
+  const photoFilter = getThemePhotoFilter(d.theme, d.photo_treatment);
   const focalPos = `${Math.max(15, Math.min(85, d.focal_x ?? 50))}% ${Math.max(15, Math.min(80, d.focal_y ?? 42))}%`;
 
   return (
@@ -117,7 +127,7 @@ export const Diorama: React.FC<{ spec?: Partial<DioramaSpec> }> = ({ spec }) => 
               objectFit: "contain",
               transform: `translateX(calc(-50% + ${cutoutShift}px)) scale(${kbScale * 0.98})`,
               transformOrigin: "50% 90%",
-              filter: `${photoFilter} drop-shadow(0 18px 26px rgba(15,10,6,0.58))`,
+              filter: `${photoFilter} drop-shadow(0 0 5px #e6dcc6) drop-shadow(0 18px 26px rgba(15,10,6,0.58))`,
             }}
           />
         </div>
