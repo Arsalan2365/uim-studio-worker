@@ -603,7 +603,7 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
         <DeskProps />
 
         {/* Real d3-geo Tactical Chart rotated via variety.tsx */}
-        <div style={{ position: "absolute", left: MX0, top: MY0, width: MAPW, height: MAPH, transform: "rotate(-0.8deg)", boxShadow:String(sp.chart_variant || "").includes("redline") ? "0 0 0 6px rgba(180,35,24,0.45), 30px 44px 60px rgba(0,0,0,0.6)" :  "30px 44px 60px rgba(0,0,0,0.6), filter: String(sp.chart_variant || "").includes("aged") ? "sepia(0.28) contrast(1.06)" : String(sp.chart_variant || "").includes("ink") ? "contrast(1.16) saturate(0.82)" : "none"" }}>
+        <div style={{ position: "absolute", left: MX0, top: MY0, width: MAPW, height: MAPH, transform: "rotate(-0.8deg)", boxShadow: String(sp.chart_variant || "").includes("redline") ? "0 0 0 6px rgba(180,35,24,0.45), 30px 44px 60px rgba(0,0,0,0.6)" : "30px 44px 60px rgba(0,0,0,0.6)", filter: String(sp.chart_variant || "").includes("aged") ? "sepia(0.28) contrast(1.06)" : String(sp.chart_variant || "").includes("ink") ? "contrast(1.16) saturate(0.82)" : "none" }}>
           {sp.chart_style === "relief" ? (
             <ReliefChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_rel">{chartOverlays}</ReliefChart>
           ) : sp.chart_style === "warTable" ? (
