@@ -590,17 +590,7 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
       <Cam3D keys={cKeys} shakes={sp.shakes || []} hand={1} focus={rackFocus(s, 0.05, 0.95, 8)}>
         <ProDesk x0={-3200} y0={-2400} w={deskW} h={7600} />
         {(() => {
-          const tints: Record<string, string> = {
-            slate: "rgba(32,42,54,0.34)",
-            olive: "rgba(42,52,32,0.32)",
-            mahogany: "rgba(74,28,20,0.30)",
-            baize: "rgba(24,58,40,0.34)",
-            blueprint: "rgba(22,48,76,0.36)",
-            obsidian: "rgba(18,20,26,0.42)",
-            charcoal: "rgba(38,38,40,0.36)",
-            parchment: "rgba(128,108,74,0.22)",
-            walnut: "rgba(62,42,26,0.28)",
-          };
+          const tints: Record<string, string> = { teak: "rgba(92,52,24,0.16)", slate: "rgba(38,54,70,0.18)", olive: "rgba(54,66,42,0.16)", mahogany: "rgba(84,30,22,0.18)", baize: "rgba(28,62,48,0.18)", blueprint: "rgba(22,52,86,0.20)", obsidian: "rgba(18,20,24,0.22)", charcoal: "rgba(42,42,40,0.18)", parchment: "rgba(116,96,62,0.14)", walnut: "rgba(68,42,26,0.18)", cedar: "rgba(98,56,30,0.16)", rosewood: "rgba(82,28,32,0.18)", chestnut: "rgba(90,46,24,0.17)", ashwood: "rgba(72,66,54,0.15)", ebony: "rgba(20,18,18,0.22)", ironbark: "rgba(64,34,26,0.18)", spruce: "rgba(76,58,36,0.15)", oak: "rgba(88,60,30,0.16)", driftwood: "rgba(78,70,58,0.16)", peat: "rgba(48,40,28,0.19)", graphite: "rgba(36,40,46,0.20)", cobalt: "rgba(20,40,68,0.20)", indigo: "rgba(24,32,62,0.20)", teal: "rgba(18,56,62,0.19)", sage: "rgba(48,64,52,0.17)", moss: "rgba(38,54,36,0.18)", ochre: "rgba(104,74,30,0.16)", umber: "rgba(74,48,28,0.18)", sienna: "rgba(96,46,26,0.17)", rust: "rgba(92,38,24,0.18)", crimson: "rgba(78,24,26,0.19)", plum: "rgba(56,30,44,0.19)", brass: "rgba(98,78,34,0.16)", copper: "rgba(98,50,28,0.17)", bronze: "rgba(84,60,30,0.17)", limestone: "rgba(92,82,66,0.14)", basalt: "rgba(34,36,38,0.20)", sand: "rgba(112,92,58,0.14)", vellum: "rgba(108,92,66,0.15)", soot: "rgba(28,26,24,0.21)" };
           const c = sp.desk_tint ? tints[sp.desk_tint] : "";
           return c ? <div style={{ position: "absolute", left: -3200, top: -2400, width: deskW, height: 7600, background: c, mixBlendMode: "color", pointerEvents: "none" }} /> : null;
         })()}
