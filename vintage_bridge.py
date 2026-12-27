@@ -45,8 +45,8 @@ THEMES_ORDER = [
     "blueprintCyan", "ironFoundry", "patentLinen", "copperWorkshop",
     "empireCrimson", "treatyOlive", "pressroomInk", "almanacAmber",
 ]
-CHART_STYLES = ["sketch", "relief", "warTable"]
-OPENER_STYLES = ["calendar", "telegram", "newspaper", "casefile"]
+CHART_STYLES = ["sketch", "relief", "warTable", "blueprint", "nautical", "topographic", "starAtlas", "woodcut", "radar", "microfilm", "brassTable"]
+OPENER_STYLES = ["calendar", "telegram", "newspaper", "casefile", "ledger", "postcard", "blueprint", "microfiche", "dossierCover", "logbook", "patent", "radioTranscript", "expeditionTag", "courtExhibit"]
 ACT_ORDERS = ["classic", "map_first", "evidence_first"]
 DESK_TINTS = ["teak", "slate", "olive", "mahogany", "baize", "blueprint", "obsidian", "charcoal", "parchment", "walnut"]
 LEDGER_FILE = VD_ROOT / "02-videos" / "_ledger.md"
@@ -241,8 +241,17 @@ def pick_theme_for_chapter(niche: str, ch_idx: int) -> str:
     return niche_pref[ch_idx % len(niche_pref)]
 
 
-def pick_chart_style_for_chapter(ch_idx: int) -> str:
-    return CHART_STYLES[ch_idx % len(CHART_STYLES)]
+def pick_chart_style_for_chapter(ch_idx: int, niche: str = "history") -> str:
+    niche_charts = {
+        "history": ["sketch", "relief", "warTable", "nautical", "woodcut", "brassTable", "topographic"],
+        "ancient": ["woodcut", "nautical", "topographic", "relief", "brassTable", "sketch"],
+        "mystery": ["microfilm", "radar", "warTable", "sketch", "brassTable", "starAtlas"],
+        "ocean": ["nautical", "relief", "topographic", "brassTable", "radar", "sketch"],
+        "universe": ["starAtlas", "blueprint", "microfilm", "radar", "brassTable"],
+        "inventions": ["blueprint", "woodcut", "sketch", "topographic", "microfilm", "brassTable"],
+        "facts": ["sketch", "topographic", "nautical", "woodcut", "blueprint", "relief"],
+    }.get((niche or "history").lower(), CHART_STYLES)
+    return niche_charts[ch_idx % len(niche_charts)]
 
 
 def generate_chapter_outline(router, topic: str, niche: str, n_chapters: int) -> list[dict[str, str]]:
@@ -593,7 +602,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         ch_dir = wd / ch_id
         ch_dir.mkdir(parents=True, exist_ok=True)
         theme = pick_theme_for_chapter(args.niche, idx)
-        chart_style = pick_chart_style_for_chapter(idx)
+        chart_style = pick_chart_style_for_chapter(idx, args.niche)
         opener_style = OPENER_STYLES[(seed + idx) % len(OPENER_STYLES)]
         desk_tint = {"ancient": "olive", "ocean": "olive", "mystery": "slate", "universe": "slate"}.get(args.niche.lower(), DESK_TINTS[(seed + idx) % len(DESK_TINTS)])
         act_order = ACT_ORDERS[(seed + idx) % len(ACT_ORDERS)]

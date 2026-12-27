@@ -9,7 +9,7 @@ import {
   PenArrow, ProDesk, PulsePro, RGB, RoutePro, Shake, SvgTape,
 } from "../../styles/dossier/pro";
 import { DayNight, FG, ForeLayer, Letterbox, rackFocus, SectionGrade, Wisps } from "../../styles/dossier/anim";
-import { ReliefChart, SketchChart, ThemeGrade, THEMES, WarTable } from "../../styles/dossier/variety";
+import { BlueprintChart, BrassTableChart, ColdWarRadar, MicrofilmChart, NauticalChart, ReliefChart, SketchChart, StarAtlasChart, ThemeGrade, THEMES, TopographicChart, WarTable, WoodcutChart } from "../../styles/dossier/variety";
 import { Diorama, DIO, DioramaSpec } from "./Diorama";
 import DEFAULT_SPEC from "./spec.json";
 import GEO_DATA from "./geo.json";
@@ -44,8 +44,8 @@ export interface FullVintageSpec {
   duration: number;
   opener: string;
   subtitle: string;
-  chart_style: "sketch" | "relief" | "warTable";
-  opener_style?: "calendar" | "telegram" | "newspaper" | "casefile";
+  chart_style: "sketch" | "relief" | "warTable" | "blueprint" | "nautical" | "topographic" | "starAtlas" | "woodcut" | "radar" | "microfilm" | "brassTable";
+  opener_style?: "calendar" | "telegram" | "newspaper" | "casefile" | "ledger" | "postcard" | "blueprint" | "microfiche" | "dossierCover" | "logbook" | "patent" | "radioTranscript" | "expeditionTag" | "courtExhibit";
   desk_tint?: string;
   date: { year: number; month: number; day: number };
   geo: {
@@ -272,6 +272,220 @@ const AltOpener: React.FC<{ styleName: string; title: string; subtitle: string; 
       </PaperCard>
     );
   }
+  if (styleName === "ledger") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1000} h={620} rot={-0.6} t0={0.05} bg="#e4d9be" tape>
+        <svg width={1000} height={620} style={{ position: "absolute", inset: 0 }}>
+          <line x1={120} y1={32} x2={120} y2={588} stroke="rgba(168,48,40,0.45)" strokeWidth={2.5} />
+          {[140, 220, 300, 380, 460, 540].map((y) => (
+            <line key={y} x1={40} y1={y} x2={960} y2={y} stroke="rgba(68,86,110,0.28)" strokeWidth={1.3} />
+          ))}
+          <SvgTape x={144} y={76} text={`LEDGER ENTRY · ${dateLine}`} t={0.22} cps={32} size={24} />
+        </svg>
+        <div style={{ position: "absolute", left: 146, top: 158, right: 60, fontFamily: T.font.serif, fontWeight: 700, fontSize: 52, lineHeight: 1.18, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 146, bottom: 86, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: "rgba(42,33,24,0.75)" }}>
+          {opener} · {subtitle}
+        </div>
+        <Stamp text="RECORDED" t={1.5} x={660} y={420} rot={-8} size={50} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "postcard") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1020} h={620} rot={1.3} t0={0.05} bg="#eadec4" tape>
+        <svg width={1020} height={620} style={{ position: "absolute", inset: 0 }}>
+          <line x1={620} y1={70} x2={620} y2={560} stroke={INK} strokeWidth={2} opacity={0.4} />
+          <rect x={830} y={46} width={132} height={152} fill="none" stroke={INK} strokeWidth={2.5} strokeDasharray="6 4" />
+          <circle cx={785} cy={120} r={46} fill="none" stroke="rgba(168,48,40,0.65)" strokeWidth={2.5} />
+          <SvgTape x={58} y={74} text={`AIRMAIL · ${dateLine}`} t={0.2} cps={32} size={24} red />
+        </svg>
+        <div style={{ position: "absolute", left: 58, top: 165, width: 520, fontFamily: T.font.serif, fontWeight: 700, fontSize: 48, lineHeight: 1.18, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 58, bottom: 64, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.12em", color: "rgba(42,33,24,0.72)" }}>
+          {subtitle}
+        </div>
+        <div style={{ position: "absolute", left: 656, top: 270, right: 54, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, lineHeight: 1.8, color: INK }}>
+          <div>TO: ARCHIVE DESK</div>
+          <div style={{ borderBottom: `2px solid rgba(42,33,24,0.35)`, marginTop: 12 }}>{opener}</div>
+        </div>
+        <Stamp text="POSTMARKED" t={1.55} x={650} y={438} rot={-6} size={46} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "blueprint") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1020} h={620} rot={-0.7} t0={0.05} bg="#163552" tape>
+        <svg width={1020} height={620} style={{ position: "absolute", inset: 0 }}>
+          <rect x={28} y={28} width={964} height={564} fill="none" stroke="rgba(235,245,255,0.55)" strokeWidth={2.5} />
+          <rect x={28} y={470} width={964} height={122} fill="none" stroke="rgba(235,245,255,0.45)" strokeWidth={2} />
+          <line x1={650} y1={470} x2={650} y2={592} stroke="rgba(235,245,255,0.45)" strokeWidth={2} />
+        </svg>
+        <div style={{ position: "absolute", left: 60, top: 68, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.2em", color: "rgba(220,238,255,0.8)" }}>
+          SPECIFICATION · {dateLine}
+        </div>
+        <div style={{ position: "absolute", left: 60, top: 152, right: 60, fontFamily: T.font.serif, fontWeight: 700, fontSize: 54, lineHeight: 1.15, color: "#eef6ff" }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 60, bottom: 56, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, color: "rgba(220,238,255,0.82)" }}>
+          {subtitle}
+        </div>
+        <div style={{ position: "absolute", left: 678, bottom: 56, fontFamily: T.font.mono, fontWeight: 700, fontSize: 20, color: "#d9b26a" }}>
+          {opener}
+        </div>
+        <Stamp text="APPROVED" t={1.55} x={680} y={365} rot={-9} size={50} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "microfiche") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1020} h={600} rot={0.4} t0={0.05} bg="#1d1c19" tape>
+        <svg width={1020} height={600} style={{ position: "absolute", inset: 0 }}>
+          {Array.from({ length: 12 }, (_, i) => (
+            <React.Fragment key={i}>
+              <rect x={36 + i * 80} y={18} width={34} height={20} rx={4} fill="rgba(228,220,198,0.28)" />
+              <rect x={36 + i * 80} y={562} width={34} height={20} rx={4} fill="rgba(228,220,198,0.28)" />
+            </React.Fragment>
+          ))}
+          <rect x={40} y={62} width={940} height={476} fill="none" stroke="rgba(228,220,198,0.38)" strokeWidth={2} />
+        </svg>
+        <div style={{ position: "absolute", left: 74, top: 96, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.2em", color: "rgba(228,220,198,0.75)" }}>
+          MICROFICHE FRAME · {dateLine}
+        </div>
+        <div style={{ position: "absolute", left: 74, top: 185, right: 74, fontFamily: T.font.serif, fontWeight: 700, fontSize: 54, lineHeight: 1.16, color: "#efe8d6" }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 74, bottom: 86, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: "rgba(228,220,198,0.7)" }}>
+          {opener} · {subtitle}
+        </div>
+        <Stamp text="ARCHIVED" t={1.55} x={675} y={405} rot={-8} size={48} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "dossierCover") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={980} h={640} rot={-1.0} t0={0.05} bg="#cbb68c" tape>
+        <svg width={980} height={640} style={{ position: "absolute", inset: 0 }}>
+          <rect x={36} y={36} width={908} height={568} fill="none" stroke={INK} strokeWidth={3} />
+          <circle cx={490} cy={92} r={14} fill="#5e3a20" stroke={INK} strokeWidth={2} />
+          <circle cx={490} cy={548} r={14} fill="#5e3a20" stroke={INK} strokeWidth={2} />
+          <line x1={490} y1={106} x2={490} y2={138} stroke={INK} strokeWidth={2.5} strokeDasharray="5 4" />
+        </svg>
+        <div style={{ position: "absolute", left: 68, top: 148, right: 68, textAlign: "center", fontFamily: T.font.mono, fontWeight: 700, fontSize: 24, letterSpacing: "0.24em", color: INK }}>
+          {opener} · {dateLine}
+        </div>
+        <div style={{ position: "absolute", left: 68, top: 222, right: 68, textAlign: "center", fontFamily: T.font.serif, fontWeight: 700, fontSize: 56, lineHeight: 1.14, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 68, bottom: 118, right: 68, textAlign: "center", fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: "rgba(42,33,24,0.78)" }}>
+          {subtitle}
+        </div>
+        <Stamp text="TOP SECRET" t={1.5} x={600} y={445} rot={-11} size={50} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "logbook") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1000} h={620} rot={0.7} t0={0.05} bg="#e0d3b4" tape>
+        <svg width={1000} height={620} style={{ position: "absolute", inset: 0 }}>
+          <rect x={30} y={30} width={940} height={560} fill="none" stroke={INK} strokeWidth={3.5} />
+          <rect x={42} y={42} width={916} height={536} fill="none" stroke={INK} strokeWidth={1.2} />
+          <SvgTape x={68} y={84} text={`EXPEDITION LOG · ${dateLine}`} t={0.22} cps={32} size={24} />
+        </svg>
+        <div style={{ position: "absolute", left: 68, top: 175, right: 68, fontFamily: T.font.serif, fontWeight: 700, fontSize: 54, lineHeight: 1.16, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 68, bottom: 68, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: "rgba(42,33,24,0.75)" }}>
+          {opener} · {subtitle}
+        </div>
+        <Stamp text="LOGGED" t={1.55} x={680} y={425} rot={-7} size={52} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "patent") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1020} h={640} rot={-0.5} t0={0.05} bg="#ece2cb" tape>
+        <svg width={1020} height={640} style={{ position: "absolute", inset: 0 }}>
+          <rect x={32} y={32} width={956} height={576} fill="none" stroke={INK} strokeWidth={4} />
+          <rect x={46} y={46} width={928} height={548} fill="none" stroke={INK} strokeWidth={1.4} />
+        </svg>
+        <div style={{ position: "absolute", left: 70, top: 76, right: 70, textAlign: "center", fontFamily: T.font.serif, fontWeight: 700, fontSize: 30, letterSpacing: "0.26em", color: INK }}>
+          LETTERS PATENT
+        </div>
+        <div style={{ position: "absolute", left: 70, top: 132, right: 70, textAlign: "center", fontFamily: T.font.mono, fontWeight: 700, fontSize: 20, letterSpacing: "0.18em", color: "rgba(42,33,24,0.72)" }}>
+          {opener} · {dateLine}
+        </div>
+        <div style={{ position: "absolute", left: 76, top: 210, right: 76, textAlign: "center", fontFamily: T.font.serif, fontWeight: 700, fontSize: 54, lineHeight: 1.15, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 76, bottom: 78, right: 76, textAlign: "center", fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: "rgba(42,33,24,0.74)" }}>
+          {subtitle}
+        </div>
+        <Stamp text="PATENTED" t={1.55} x={685} y={445} rot={-8} size={48} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "radioTranscript") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1000} h={610} rot={0.9} t0={0.05} bg="#dfd6c0" tape>
+        <div style={{ position: "absolute", left: 0, top: 0, right: 0, height: 64, background: INK, color: "#efe6d0", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 48px", fontFamily: T.font.mono, fontWeight: 700, fontSize: 20, letterSpacing: "0.18em" }}>
+          <span>INTERCEPT TRANSCRIPT</span>
+          <span>{dateLine}</span>
+        </div>
+        <div style={{ position: "absolute", left: 58, top: 108, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, color: "rgba(150,36,28,0.9)" }}>
+          {opener}
+        </div>
+        <div style={{ position: "absolute", left: 58, top: 168, right: 58, fontFamily: T.font.mono, fontWeight: 700, fontSize: 44, lineHeight: 1.25, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 58, bottom: 56, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.12em", color: "rgba(42,33,24,0.75)" }}>
+          {subtitle} · END TRANSMISSION
+        </div>
+        <Stamp text="BROADCAST" t={1.5} x={655} y={415} rot={-9} size={46} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "expeditionTag") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={960} h={600} rot={-1.6} t0={0.05} bg="#cfb992" tape>
+        <svg width={960} height={600} style={{ position: "absolute", inset: 0 }}>
+          <circle cx={90} cy={300} r={24} fill="#1d1814" stroke="#6c4d2e" strokeWidth={8} />
+          <rect x={150} y={36} width={774} height={528} fill="none" stroke={INK} strokeWidth={2.5} strokeDasharray="8 6" />
+        </svg>
+        <div style={{ position: "absolute", left: 186, top: 88, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.2em", color: INK }}>
+          SPECIMEN TAG · {dateLine}
+        </div>
+        <div style={{ position: "absolute", left: 186, top: 168, right: 70, fontFamily: T.font.serif, fontWeight: 700, fontSize: 52, lineHeight: 1.15, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 186, bottom: 72, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: "rgba(42,33,24,0.78)" }}>
+          {opener} · {subtitle}
+        </div>
+        <Stamp text="CATALOGUED" t={1.55} x={615} y={418} rot={-8} size={44} />
+      </PaperCard>
+    );
+  }
+  if (styleName === "courtExhibit") {
+    return (
+      <PaperCard x={CAL.x} y={CAL.y} w={1000} h={620} rot={0.5} t0={0.05} bg="#e6dcc3" tape>
+        <div style={{ position: "absolute", left: 48, top: -48, width: 280, height: 56, background: "#8e2420", color: "#f6eedc", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: T.font.mono, fontWeight: 700, fontSize: 24, letterSpacing: "0.16em", borderRadius: "6px 6px 0 0" }}>
+          EXHIBIT A
+        </div>
+        <div style={{ position: "absolute", left: 60, top: 68, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.18em", color: INK }}>
+          EVIDENCE FILE · {dateLine}
+        </div>
+        <div style={{ position: "absolute", left: 60, top: 158, right: 60, fontFamily: T.font.serif, fontWeight: 700, fontSize: 54, lineHeight: 1.16, color: INK }}>
+          {title}
+        </div>
+        <div style={{ position: "absolute", left: 60, bottom: 62, fontFamily: T.font.mono, fontWeight: 700, fontSize: 22, letterSpacing: "0.14em", color: "rgba(42,33,24,0.75)" }}>
+          {opener} · {subtitle}
+        </div>
+        <Stamp text="ADMITTED" t={1.5} x={665} y={425} rot={-9} size={50} />
+      </PaperCard>
+    );
+  }
   return <FlipCalendar date={date} opener={opener} />;
 };
 
@@ -396,17 +610,27 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
         {/* Real d3-geo Tactical Chart rotated via variety.tsx */}
         <div style={{ position: "absolute", left: MX0, top: MY0, width: MAPW, height: MAPH, transform: "rotate(-0.8deg)", boxShadow: "30px 44px 60px rgba(0,0,0,0.6)" }}>
           {sp.chart_style === "relief" ? (
-            <ReliefChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_rel">
-              {chartOverlays}
-            </ReliefChart>
+            <ReliefChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_rel">{chartOverlays}</ReliefChart>
           ) : sp.chart_style === "warTable" ? (
-            <WarTable w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_war">
-              {chartOverlays}
-            </WarTable>
+            <WarTable w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_war">{chartOverlays}</WarTable>
+          ) : sp.chart_style === "blueprint" ? (
+            <BlueprintChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_bp">{chartOverlays}</BlueprintChart>
+          ) : sp.chart_style === "nautical" ? (
+            <NauticalChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_nc">{chartOverlays}</NauticalChart>
+          ) : sp.chart_style === "topographic" ? (
+            <TopographicChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_tp">{chartOverlays}</TopographicChart>
+          ) : sp.chart_style === "starAtlas" ? (
+            <StarAtlasChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_sa">{chartOverlays}</StarAtlasChart>
+          ) : sp.chart_style === "woodcut" ? (
+            <WoodcutChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_wc">{chartOverlays}</WoodcutChart>
+          ) : sp.chart_style === "radar" ? (
+            <ColdWarRadar w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_rd">{chartOverlays}</ColdWarRadar>
+          ) : sp.chart_style === "microfilm" ? (
+            <MicrofilmChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_mf">{chartOverlays}</MicrofilmChart>
+          ) : sp.chart_style === "brassTable" ? (
+            <BrassTableChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_bt">{chartOverlays}</BrassTableChart>
           ) : (
-            <SketchChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_sk">
-              {chartOverlays}
-            </SketchChart>
+            <SketchChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_sk">{chartOverlays}</SketchChart>
           )}
         </div>
 

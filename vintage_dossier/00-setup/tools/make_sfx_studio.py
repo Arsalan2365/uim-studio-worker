@@ -173,4 +173,71 @@ for k in range(5): c = 0.8 + k * 1.6 + rng.random() * 0.6; sw += np.exp(-((x - c
 sea_l = lp(pink(n), 1000) * (0.35 + sw) + 0.2 * bp(pink(n), 1200, 3500) * sw ** 2
 sea_r = lp(pink(n), 1000) * (0.35 + np.roll(sw, int(SR * 0.4))) + 0.2 * bp(pink(n), 1200, 3500) * np.roll(sw, int(SR * 0.4)) ** 2
 save('sea', np.stack([sea_l, sea_r], 1) + 0.3 * widen(lp(brown(n), 150)), -4)
+
+# ---------------- BATCH 2: 32 PURE-CODE ARCHIVAL FOLEY VARIATIONS (33 -> 65) ----------------
+for i in range(3):  # archival page turns
+    x = T(0.55); u = x / 0.55
+    g = np.abs(signal.resample(rng.standard_normal(42), len(x))) ** 1.3
+    rustle = bp(pink(len(x)), 450 + i * 80, 3600) * g * np.sin(np.pi * u) ** 1.8
+    save(f'page_turn{i}', verb(pan(lp(rustle * 1.4, 4600), np.linspace(-0.35 + i * 0.1, 0.35, len(x))), ROOM, 0.14), -3)
+for i in range(2):  # wooden desk drawer slides
+    x = T(0.85); u = x / 0.85
+    rum = lp(brown(len(x)), 260 + i * 40) * np.sin(np.pi * u) ** 1.4 * 0.9
+    scrape = bp(pink(len(x)), 320, 1200) * np.sin(np.pi * u) ** 2 * 0.4
+    d = int(SR * 0.72); th = np.zeros_like(x); th[d:] = reson(len(x) - d, 115 + i * 18, 0.035, 0.9)
+    save(f'drawer{i}', verb(lp(sat(rum + scrape + th, 1.3), 3800), ROOM, 0.18), -3)
+for i in range(2):  # manila folder slap on desk
+    x = T(0.32)
+    sl = lp(pink(len(x)), 2400) * np.exp(-x / 0.018) * 0.85 + reson(len(x), 145 + i * 25, 0.028, 0.9) + reson(len(x), 360 + i * 40, 0.016, 0.45)
+    save(f'folder{i}', verb(lp(sat(sl, 1.4), 4000), ROOM, 0.16), -2.5)
+for i in range(2):  # brass paperclip / binder snap
+    n = int(SR * 0.11); c = reson(n, 1750 + i * 240, 0.005, 0.7) + reson(n, 3100 + i * 180, 0.003, 0.3) + reson(n, 480 + i * 60, 0.009, 0.5)
+    save(f'clip{i}', verb(lp(c, 4500), ROOM, 0.12), -3)
+for i in range(2):  # wooden ruler knock on desk
+    n = int(SR * 0.18); k = reson(n, 290 + i * 45, 0.018, 0.9) + reson(n, 690 + i * 80, 0.010, 0.5) + reson(n, 1280, 0.006, 0.25)
+    save(f'ruler{i}', verb(lp(k, 4200), ROOM, 0.16), -3)
+for i in range(2):  # heavy wax seal embossing press
+    x = T(0.55); th = reson(len(x), 128 + i * 16, 0.055, 1.0) + reson(len(x), 310 + i * 30, 0.025, 0.5)
+    cr = bp(pink(len(x)), 500, 2200) * np.exp(-x / 0.022) * 0.45
+    save(f'seal_press{i}', verb(lp(sat(th + cr, 1.5), 3800), ROOM, 0.2), -2.5)
+for i in range(3):  # vintage telegraph relay clicks
+    n = int(SR * 0.09); t1 = reson(n, 1480 + i * 140, 0.004, 0.75) + reson(n, 460 + i * 45, 0.008, 0.6)
+    d = int(SR * (0.032 + i * 0.008)); t1[d:] += 0.45 * reson(n - d, 1180 + i * 90, 0.004)
+    save(f'telegraph{i}', verb(lp(t1, 4400), ROOM, 0.12), -3)
+for i in range(3):  # mechanical film camera shutter
+    n = int(SR * 0.20); s1 = lp(bp(rng.standard_normal(int(SR * 0.008)), 900, 4200), 4500) * np.hanning(int(SR * 0.008))
+    y = np.zeros(n); y[:len(s1)] += s1 * 0.9; y += reson(n, 380 + i * 40, 0.012, 0.7) + reson(n, 1520 + i * 110, 0.006, 0.45)
+    d = int(SR * (0.065 + i * 0.012)); y[d:] += 0.6 * reson(n - d, 290 + i * 25, 0.014) + 0.35 * reson(n - d, 1240, 0.005)
+    save(f'camera_shutter{i}', verb(lp(sat(y, 1.3), 4500), ROOM, 0.15), -2.5)
+for i in range(2):  # microfilm / tape reel click
+    n = int(SR * 0.12); y = reson(n, 640 + i * 90, 0.008, 0.75) + reson(n, 1850 + i * 130, 0.004, 0.35)
+    save(f'reel_click{i}', verb(lp(y, 4200), ROOM, 0.14), -3)
+for i in range(3):  # chalkboard / war-table chalk stroke
+    x = T(0.42); st = 0.5 + 0.5 * np.abs(np.sin(2 * np.pi * (4.5 + i * 1.1) * x))
+    y = bp(pink(len(x)), 900 + i * 120, 3400) * st * np.sin(np.pi * x / 0.42) ** 0.9
+    save(f'chalk{i}', verb(lp(y, 4100), ROOM, 0.1), -3.5)
+for i in range(2):  # brass compass divider tap
+    n = int(SR * 0.12); y = reson(n, 2200 + i * 280, 0.006, 0.6) + reson(n, 780 + i * 90, 0.010, 0.7)
+    save(f'compass_tick{i}', verb(lp(y, 4500), ROOM, 0.14), -3)
+for i in range(2):  # muted archive desk service bell
+    x = T(1.1); f0 = 1046.5 if i == 0 else 1174.7
+    b = (np.sin(2 * np.pi * f0 * x) + 0.28 * np.sin(2 * np.pi * f0 * 2.71 * x) * np.exp(-x / 0.12)) * np.exp(-x / 0.38) * (1 - np.exp(-x / 0.002))
+    save(f'bell_desk{i}', verb(lp(b, 4200), ROOM, 0.24), -4)
+for i in range(2):  # thick leather-bound book drop
+    x = T(0.45); y = reson(len(x), 96 + i * 18, 0.055, 1.0) + reson(len(x), 210 + i * 28, 0.028, 0.6) + lp(pink(len(x)), 1600) * np.exp(-x / 0.02) * 0.55
+    save(f'thud_book{i}', verb(lp(sat(y, 1.45), 3500), ROOM, 0.2), -2)
+for i in range(2):  # rapid graphite pencil underline
+    x = T(0.32); y = bp(pink(len(x)), 650, 2900) * np.sin(np.pi * x / 0.32) ** 0.75 * (0.65 + 0.35 * np.sin(2 * np.pi * (9 + i * 2) * x))
+    save(f'pencil_scribble{i}', verb(lp(y, 3800), ROOM, 0.1), -3.5)
+for i in range(2):  # mechanical typewriter carriage return zip
+    x = T(0.48); u = x / 0.48
+    zip_s = bp(pink(len(x)), 700, 3200) * np.sin(np.pi * u) ** 1.4 * 0.6
+    stop = np.zeros_like(x); d = int(SR * 0.36); stop[d:] = reson(len(x) - d, 195 + i * 25, 0.025, 0.9) + reson(len(x) - d, 880, 0.009, 0.45)
+    save(f'type_return{i}', verb(lp(sat(zip_s + stop, 1.3), 4200), ROOM, 0.18), -3)
+for i in range(2):  # wooden match strike
+    x = T(0.35); fl = bp(pink(len(x)), 800, 3800) * np.exp(-((x - 0.12) / 0.045) ** 2) * 0.85
+    tail_f = lp(pink(len(x)), 1200) * (x > 0.13) * np.exp(-(x - 0.13) / 0.11) * 0.4
+    save(f'match_strike{i}', verb(lp(fl + tail_f, 4400), ROOM, 0.12), -3)
+x = T(0.28); save('wood_knock', verb(lp(sat(reson(len(x), 185, 0.028, 1.0) + reson(len(x), 430, 0.014, 0.55) + reson(len(x), 920, 0.007, 0.25), 1.35), 4000), ROOM, 0.18), -2.5)
+
 print('studio sfx ok:', len(os.listdir(OUT)), 'files')

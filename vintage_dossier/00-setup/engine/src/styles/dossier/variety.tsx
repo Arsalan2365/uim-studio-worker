@@ -144,5 +144,175 @@ export const WoodBlock: React.FC<{ pts: P2[]; t: number; t2: number; color?: str
       {label ? <text x={0} y={30} textAnchor="middle" fontFamily="'Courier Prime', monospace" fontWeight={700} fontSize={12} fill="#f3e6c8">{label}</text> : null}
     </g></g>;
 };
+
+// ------------------------------------------------------------------ BATCH 2: 8 NEW VINTAGE-LOCKED MAP STYLES (11 flat + Globe = 12)
+type ChartBaseProps = { w: number; h: number; box: [number, number, number, number]; features: GeoPermissibleObjects[]; t: number; dur?: number; id: string; children?: (P: (ll: P2) => P2) => React.ReactNode };
+
+/** BlueprintChart: Prussian cyanotype engineering grid, crisp chalk-white coastline draw-in */
+export const BlueprintChart: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.5, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  const g = path(geoGraticule().step([2, 2]).extent([[box[0] - 4, box[1] - 4], [box[2] + 4, box[3] + 4]])()) ?? "";
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <defs>
+      <pattern id={`bpg${id}`} width={40} height={40} patternUnits="userSpaceOnUse">
+        <path d="M40,0 L0,0 0,40" fill="none" stroke="rgba(220,238,255,0.12)" strokeWidth={1} />
+        <path d="M20,0 L20,40 M0,20 L40,20" fill="none" stroke="rgba(220,238,255,0.05)" strokeWidth={0.8} />
+      </pattern>
+    </defs>
+    <rect width={w} height={h} fill="#14324d" />
+    <rect width={w} height={h} fill={`url(#bpg${id})`} />
+    <path d={g} fill="none" stroke="rgba(220,238,255,0.22)" strokeWidth={1} strokeDasharray="3 5" />
+    <path d={d} fill="rgba(220,238,255,0.09)" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="rgba(242,248,255,0.92)" strokeWidth={2.3} strokeLinejoin="round" />
+    <rect x={16} y={16} width={w - 32} height={h - 32} fill="none" stroke="rgba(242,248,255,0.45)" strokeWidth={2} />
+    {children ? children(P) : null}
+  </svg>;
+};
+
+/** NauticalChart: Aged parchment sea chart with rhumb-line star rays and double-ruled sepia coast */
+export const NauticalChart: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.6, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  const cx = w * 0.28, cy = h * 0.62;
+  const rays = Array.from({ length: 16 }, (_, i) => {
+    const a = (i * Math.PI) / 8;
+    return `M${cx},${cy} L${cx + Math.cos(a) * w * 1.4},${cy + Math.sin(a) * w * 1.4}`;
+  }).join(" ");
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <defs>
+      <radialGradient id={`ncg${id}`} cx="50%" cy="50%" r="72%"><stop offset="0%" stopColor="#d9c9a3" /><stop offset="100%" stopColor="#b8a178" /></radialGradient>
+    </defs>
+    <rect width={w} height={h} fill={`url(#ncg${id})`} />
+    <path d={rays} fill="none" stroke="rgba(78,56,30,0.16)" strokeWidth={1} />
+    <path d={d} fill="rgba(168,142,96,0.38)" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="#2d2012" strokeWidth={2.8} strokeLinejoin="round" />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="rgba(45,32,18,0.45)" strokeWidth={1} transform="translate(3,3)" />
+    <rect x={22} y={22} width={w - 44} height={h - 44} fill="none" stroke="#3a2916" strokeWidth={3} />
+    <rect x={30} y={30} width={w - 60} height={h - 60} fill="none" stroke="#3a2916" strokeWidth={1.2} />
+    {children ? children(P) : null}
+  </svg>;
+};
+
+/** TopographicChart: Warm buff survey sheet with layered elevation contour strokes */
+export const TopographicChart: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.6, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  const g = path(geoGraticule().step([1.5, 1.5]).extent([[box[0] - 4, box[1] - 4], [box[2] + 4, box[3] + 4]])()) ?? "";
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <rect width={w} height={h} fill="#dfd3b6" />
+    <path d={g} fill="none" stroke="rgba(85,72,48,0.18)" strokeWidth={1} />
+    {[34, 22, 12].map((sw, i) => (
+      <path key={i} d={d} fill="none" stroke={`rgba(128,84,42,${0.18 + i * 0.08})`} strokeWidth={sw} strokeDasharray={i === 0 ? "10 6" : "none"} opacity={draw} />
+    ))}
+    <path d={d} fill="rgba(182,162,118,0.32)" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="#47341e" strokeWidth={2.2} strokeLinejoin="round" />
+    {children ? children(P) : null}
+  </svg>;
+};
+
+/** StarAtlasChart: Deep observatory slate sky, brass equatorial grid, silver-ink coastlines */
+export const StarAtlasChart: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.5, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  const g = path(geoGraticule().step([2, 2]).extent([[box[0] - 4, box[1] - 4], [box[2] + 4, box[3] + 4]])()) ?? "";
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <defs>
+      <radialGradient id={`sag${id}`} cx="50%" cy="45%" r="70%"><stop offset="0%" stopColor="#1c2738" /><stop offset="100%" stopColor="#0c121b" /></radialGradient>
+    </defs>
+    <rect width={w} height={h} fill={`url(#sag${id})`} />
+    <path d={g} fill="none" stroke="rgba(212,175,98,0.22)" strokeWidth={1.1} />
+    <path d={d} fill="rgba(212,175,98,0.08)" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="rgba(232,220,192,0.88)" strokeWidth={2.2} strokeLinejoin="round" />
+    <rect x={20} y={20} width={w - 40} height={h - 40} fill="none" stroke="rgba(212,175,98,0.52)" strokeWidth={2} />
+    {children ? children(P) : null}
+  </svg>;
+};
+
+/** WoodcutChart: Cream engraving plate with bold black ink cross-hatch sea */
+export const WoodcutChart: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.6, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <defs>
+      <pattern id={`wc${id}`} width={12} height={12} patternUnits="userSpaceOnUse">
+        <path d="M0,12 L12,0 M-2,2 L2,-2 M10,14 L14,10" stroke="rgba(34,26,18,0.16)" strokeWidth={1.2} />
+        <path d="M0,0 L12,12" stroke="rgba(34,26,18,0.08)" strokeWidth={1} />
+      </pattern>
+    </defs>
+    <rect width={w} height={h} fill="#e6dcc6" />
+    <rect width={w} height={h} fill={`url(#wc${id})`} />
+    <path d={d} fill="#efe7d5" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="#1e1710" strokeWidth={3.4} strokeLinejoin="round" />
+    <rect x={18} y={18} width={w - 36} height={h - 36} fill="none" stroke="#1e1710" strokeWidth={5} />
+    <rect x={28} y={28} width={w - 56} height={h - 56} fill="none" stroke="#1e1710" strokeWidth={1.5} />
+    {children ? children(P) : null}
+  </svg>;
+};
+
+/** ColdWarRadar: Muted dark-olive vintage CRT phosphor chart with polar range rings */
+export const ColdWarRadar: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.4, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  const cx = w / 2, cy = h / 2;
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <rect width={w} height={h} fill="#121c15" />
+    {[0.18, 0.34, 0.50, 0.66].map((r, i) => (
+      <circle key={i} cx={cx} cy={cy} r={Math.min(w, h) * r} fill="none" stroke="rgba(164,198,150,0.16)" strokeWidth={1.2} />
+    ))}
+    <line x1={0} y1={cy} x2={w} y2={cy} stroke="rgba(164,198,150,0.14)" strokeWidth={1} />
+    <line x1={cx} y1={0} x2={cx} y2={h} stroke="rgba(164,198,150,0.14)" strokeWidth={1} />
+    <path d={d} fill="rgba(130,175,120,0.14)" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="rgba(196,226,180,0.88)" strokeWidth={2.0} strokeLinejoin="round" />
+    {children ? children(P) : null}
+  </svg>;
+};
+
+/** MicrofilmChart: Desaturated archive negative film plate with sprocket perforations */
+export const MicrofilmChart: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.5, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  const holes = Array.from({ length: Math.floor(w / 72) }, (_, i) => i * 72 + 24);
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <rect width={w} height={h} fill="#1b1a18" />
+    {holes.map((x, i) => (
+      <React.Fragment key={i}>
+        <rect x={x} y={14} width={28} height={18} rx={4} fill="rgba(220,214,198,0.22)" />
+        <rect x={x} y={h - 32} width={28} height={18} rx={4} fill="rgba(220,214,198,0.22)" />
+      </React.Fragment>
+    ))}
+    <rect x={24} y={48} width={w - 48} height={h - 96} fill="#252320" stroke="rgba(220,214,198,0.26)" strokeWidth={1.5} />
+    <path d={d} fill="rgba(232,226,210,0.12)" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="rgba(238,232,216,0.9)" strokeWidth={2.3} strokeLinejoin="round" />
+    {children ? children(P) : null}
+  </svg>;
+};
+
+/** BrassTableChart: Burnished mahogany & brass engraved relief table with gilded coast */
+export const BrassTableChart: React.FC<ChartBaseProps> = ({ w, h, box, features, t, dur = 1.6, id, children }) => {
+  const { s } = useSec(); const proj = fitProj(box, w, h); const path = geoPath(proj); const P = (ll: P2) => proj(ll) as P2;
+  const d = features.map((f) => path(f) ?? "").join(" ");
+  const draw = interpolate(s, [t, t + dur], [0, 1], { ...clamp, easing: EZ.io });
+  const g = path(geoGraticule().step([2, 2]).extent([[box[0] - 4, box[1] - 4], [box[2] + 4, box[3] + 4]])()) ?? "";
+  return <svg width={w} height={h} style={{ position: "absolute", overflow: "hidden" }}>
+    <defs>
+      <radialGradient id={`btg${id}`} cx="50%" cy="48%" r="72%"><stop offset="0%" stopColor="#3a2819" /><stop offset="100%" stopColor="#1c120a" /></radialGradient>
+    </defs>
+    <rect width={w} height={h} fill={`url(#btg${id})`} />
+    <path d={g} fill="none" stroke="rgba(204,162,84,0.18)" strokeWidth={1.1} />
+    <path d={d} fill="rgba(168,128,58,0.22)" opacity={draw} />
+    <path d={d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke="#d9b26a" strokeWidth={2.6} strokeLinejoin="round" />
+    <rect x={20} y={20} width={w - 40} height={h - 40} fill="none" stroke="rgba(217,178,106,0.58)" strokeWidth={2.4} />
+    {children ? children(P) : null}
+  </svg>;
+};
+
 /** small helper: a deterministic per-video choice from a list (e.g. pick(THEME_KEYS, slug)) */
 export const pick = <X,>(list: X[], key: string) => list[Math.floor(random(key) * list.length)];
