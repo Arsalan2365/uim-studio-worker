@@ -871,9 +871,6 @@ def build_spec_and_timeline(
         {"name": "flap2", "t": 1.82, "gain": 0.48},
         {"name": "pen", "t": round(cal_end + 0.35, 2), "gain": 0.44},
         {"name": "ink", "t": round(cal_end + 0.75, 2), "gain": 0.42},
-        {"name": "paper", "t": round(dio_start + 0.12, 2), "gain": 0.5},
-        {"name": "paper", "t": round(chart_start + 0.08, 2), "gain": 0.55},
-        {"name": "pen", "t": round(chart_start + 0.7, 2), "gain": 0.46},
     ]
 
     # Script-driven beat ordering: visits globe/photo/map/cards in the order chosen by the script!
@@ -890,7 +887,7 @@ def build_spec_and_timeline(
     aligned_beats: list[tuple[float, str]] = []
     for s_idx, kind in enumerate(order_seq[:3]):
         cue_t = align_cue_time(narration, str(beat_cues.get(kind) or ""), dur, voice_pauses)
-        if cue_t is not None and cal_end <= cue_t <= (cards_start - 3.0):
+        if cue_t is not None and cal_end <= cue_t <= max(cal_end + 6.0, pullback_start - 9.0):
             aligned_beats.append((cue_t, kind))
         else:
             aligned_beats.append((round(cal_end + s_idx * slot_dur, 2), kind))
@@ -898,13 +895,19 @@ def build_spec_and_timeline(
     # Enforce monotonic order with >= 3.2s dwell per visual beat
     order_seq = [k for _, k in aligned_beats]
     min_dwell = min(3.5, span_mid / 3.2)
+    min_card_room = max(4.5, min(14.0, n_cards * 2.8))
+    beat_ceiling = max(cards_start, round(pullback_start - max(6.0, min_card_room), 2))
+
     clean_starts: list[float] = []
     prev_s = cal_end
     for idx_b, (raw_t, _) in enumerate(aligned_beats):
-        max_allowed = cards_start - min_dwell * (3 - idx_b)
+        max_allowed = beat_ceiling - min_dwell * (3 - idx_b)
         st = round(max(prev_s, min(max_allowed, raw_t)), 2)
         clean_starts.append(st)
         prev_s = st + min_dwell
+    cards_start = round(min(pullback_start - 4.5, max(clean_starts[-1] + min_dwell, cards_start)), 2)
+    cards_span = max(4.0, pullback_start - cards_start)
+    per_card = cards_span / n_cards
     slot_map: dict[str, tuple[float, float]] = {}
     for s_idx, kind in enumerate(order_seq):
         st = clean_starts[s_idx]
@@ -913,6 +916,11 @@ def build_spec_and_timeline(
     globe_start, globe_end = slot_map["globe"]
     dio_start, dio_end = slot_map["photo"]
     chart_start, chart_end = slot_map["map"]
+    sfx.extend([
+        {"name": "paper", "t": round(dio_start + 0.12, 2), "gain": 0.5},
+        {"name": "paper", "t": round(chart_start + 0.08, 2), "gain": 0.55},
+        {"name": "pen", "t": round(chart_start + 0.7, 2), "gain": 0.46},
+    ])
     cam: list[dict[str, Any]] = [
         {"t": 0.0, "x": 0, "y": 24, "z": 1.02, "tilt": 26, "roll": -2.0},
         {"t": round(cal_end - 0.35, 2), "x": 0, "y": 0, "z": 1.18, "tilt": 20, "roll": -0.6, "e": "soft"},
@@ -936,7 +944,7 @@ def build_spec_and_timeline(
     for i, raw in enumerate(cards_raw):
         cue_t = align_cue_time(narration, str(raw.get("spoken_cue") or raw.get("headline") or ""), dur, voice_pauses)
         fallback_t = cards_start + i * per_card
-        target_t = cue_t if (cue_t is not None and cards_start - 1.5 <= cue_t <= pullback_start - 2.0) else fallback_t
+        target_t = cue_t if (cue_t is not None and cal_end + 2.0 <= cue_t <= pullback_start - 2.0) else fallback_t
         max_ct = max(prev_ct, pullback_start - min_card_dwell * (n_cards - i))
         ct = round(max(prev_ct, min(max_ct, target_t)), 2)
         card_times.append(ct)
