@@ -1,9 +1,9 @@
 import React from "react";
 import { interpolate, staticFile } from "remotion";
-import { T } from "../../styles/dossier/tokens";
 import { clamp, useSec } from "../../styles/dossier/kit";
 import { EZ, INK, Leader, PaperCard, ShipPro, SvgTape } from "../../styles/dossier/pro";
 import { CloudPuff, Gull, Smokestack, WaveRow } from "../../styles/dossier/anim";
+import { THEMES } from "../../styles/dossier/variety";
 import DEFAULT_SPEC from "./spec.json";
 
 export interface DioramaSpec {
@@ -18,6 +18,11 @@ export interface DioramaSpec {
   t0: number;
   t1: number;
   photo_file?: string;
+  cutout_file?: string;
+  focal_x?: number;
+  focal_y?: number;
+  theme?: string;
+  photo_treatment?: string;
 }
 
 export const DIO = { x: 3480, y: -40, w: 1620, h: 920 };
@@ -25,20 +30,50 @@ const W = DIO.w;
 const H = DIO.h;
 const HZ = 500;
 
+/** Theme-matched non-raw archival photo grade (keeps every photo inside the video's exact world). */
+function getThemePhotoFilter(themeKey?: string): string {
+  const k = (themeKey || "").toLowerCase();
+  if (k.includes("noir") || k.includes("graphite") || k.includes("pressroom") || k.includes("ash")) {
+    return "grayscale(0.92) contrast(1.18) brightness(0.88)";
+  }
+  if (k.includes("coldwar") || k.includes("cipher") || k.includes("treaty") || k.includes("fog")) {
+    return "grayscale(0.68) sepia(0.28) contrast(1.12) brightness(0.9)";
+  }
+  if (k.includes("naval") || k.includes("abyssal") || k.includes("arctic") || k.includes("blueprint") || k.includes("staratlas") || k.includes("observatory") || k.includes("midnight") || k.includes("salvage")) {
+    return "grayscale(0.55) sepia(0.22) hue-rotate(175deg) contrast(1.14) brightness(0.86)";
+  }
+  if (k.includes("blood") || k.includes("empire") || k.includes("terracotta")) {
+    return "sepia(0.62) hue-rotate(-14deg) contrast(1.12) brightness(0.86)";
+  }
+  if (k.includes("raj") || k.includes("papyrus") || k.includes("desert") || k.includes("bronze") || k.includes("almanac") || k.includes("copper")) {
+    return "sepia(0.76) contrast(1.08) brightness(0.91)";
+  }
+  return "sepia(0.68) contrast(1.1) brightness(0.9)";
+}
+
 export const Diorama: React.FC<{ spec?: Partial<DioramaSpec> }> = ({ spec }) => {
   const { s } = useSec();
+  const defDio = (DEFAULT_SPEC as any).diorama || {};
+  const themeKey = spec?.theme || defDio.theme || (DEFAULT_SPEC as any).theme || "classicSepia";
+  const themeObj = THEMES[themeKey] || THEMES.classicSepia;
+
   const d: DioramaSpec = {
-    caption: spec?.caption || (DEFAULT_SPEC as any).diorama?.caption || "FIELD RECONSTRUCTION",
-    label: spec?.label || (DEFAULT_SPEC as any).diorama?.label || "PRIMARY SITE",
-    count_label: spec?.count_label || (DEFAULT_SPEC as any).diorama?.count_label || "RECORDED",
-    count_to: Number(spec?.count_to ?? (DEFAULT_SPEC as any).diorama?.count_to ?? 0),
+    caption: spec?.caption || defDio.caption || "FIELD RECONSTRUCTION",
+    label: spec?.label || defDio.label || "PRIMARY SITE",
+    count_label: spec?.count_label || defDio.count_label || "RECORDED",
+    count_to: Number(spec?.count_to ?? defDio.count_to ?? 0),
     sky: spec?.sky || "#ece3cc",
     sea0: spec?.sea0 || "#c9bb9b",
     sea1: spec?.sea1 || "#9f8f70",
     mode: spec?.mode === "land" ? "land" : "sea",
     t0: Number(spec?.t0 ?? 10.0),
     t1: Number(spec?.t1 ?? 14.0),
-    photo_file: spec?.photo_file || (DEFAULT_SPEC as any).diorama?.photo_file || "",
+    photo_file: spec?.photo_file || defDio.photo_file || "",
+    cutout_file: spec?.cutout_file || defDio.cutout_file || "",
+    focal_x: Number(spec?.focal_x ?? defDio.focal_x ?? 50),
+    focal_y: Number(spec?.focal_y ?? defDio.focal_y ?? 42),
+    theme: themeKey,
+    photo_treatment: spec?.photo_treatment || defDio.photo_treatment || "",
   };
 
   const live = s >= d.t0 - 0.6 && s <= d.t1 + 0.8;
@@ -48,10 +83,46 @@ export const Diorama: React.FC<{ spec?: Partial<DioramaSpec> }> = ({ spec }) => 
     ? Math.round(interpolate(s, [d.t0 + 0.8, Math.max(d.t0 + 1.2, d.t1 - 0.5)], [0, d.count_to], { ...clamp, easing: EZ.out }))
     : 0;
   const kbScale = interpolate(s, [d.t0, Math.max(d.t0 + 1.0, d.t1)], [1.02, 1.09], { ...clamp, easing: EZ.soft });
+  const cutoutShift = interpolate(s, [d.t0, Math.max(d.t0 + 1.0, d.t1)], [-8, 10], { ...clamp, easing: EZ.soft });
+  const photoFilter = getThemePhotoFilter(d.theme);
+  const focalPos = `${Math.max(15, Math.min(85, d.focal_x ?? 50))}% ${Math.max(15, Math.min(80, d.focal_y ?? 42))}%`;
 
   return (
     <PaperCard x={DIO.x} y={DIO.y} w={W} h={H} rot={1.2} t0={0} tape>
-      {d.photo_file ? (
+      {d.cutout_file ? (
+        /* 2.5D treated paper-cutout stage (never a raw photo rectangle) */
+        <div style={{ position: "absolute", inset: 0, overflow: "hidden", background: "#dfd3b8" }}>
+          <div style={{ position: "absolute", inset: 0, backgroundImage: `url(${staticFile("paper_fiber.jpg")})`, backgroundSize: "cover", opacity: 0.72 }} />
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              backgroundImage: "radial-gradient(rgba(29,25,20,0.22) 1.25px, transparent 1.25px)",
+              backgroundSize: "7px 7px",
+              opacity: 0.38,
+              mixBlendMode: "multiply",
+            }}
+          />
+          <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at 50% 48%, rgba(255,248,228,0.18) 0%, rgba(20,14,9,0.48) 100%)" }} />
+          <img
+            src={staticFile(d.cutout_file)}
+            alt=""
+            style={{
+              position: "absolute",
+              left: "50%",
+              bottom: 0,
+              height: "92%",
+              width: "auto",
+              maxWidth: "88%",
+              objectFit: "contain",
+              transform: `translateX(calc(-50% + ${cutoutShift}px)) scale(${kbScale * 0.98})`,
+              transformOrigin: "50% 90%",
+              filter: `${photoFilter} drop-shadow(0 18px 26px rgba(15,10,6,0.58))`,
+            }}
+          />
+        </div>
+      ) : d.photo_file ? (
+        /* Non-raw archival plate: smart focal crop + theme grade + halftone dots + paper fiber + vignette */
         <div style={{ position: "absolute", inset: 0, overflow: "hidden", background: "#231c14" }}>
           <img
             src={staticFile(d.photo_file)}
@@ -60,12 +131,23 @@ export const Diorama: React.FC<{ spec?: Partial<DioramaSpec> }> = ({ spec }) => 
               width: "100%",
               height: "100%",
               objectFit: "cover",
+              objectPosition: focalPos,
               transform: `scale(${kbScale})`,
-              filter: "sepia(0.68) contrast(1.08) brightness(0.9)",
+              filter: photoFilter,
             }}
           />
-          <div style={{ position: "absolute", inset: 0, backgroundImage: `url(${staticFile("paper_fiber.jpg")})`, backgroundSize: "cover", opacity: 0.34, mixBlendMode: "multiply" }} />
-          <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(20,14,9,0.52) 100%)" }} />
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              backgroundImage: "radial-gradient(rgba(20,15,10,0.34) 1px, transparent 1px)",
+              backgroundSize: "6px 6px",
+              opacity: 0.32,
+              mixBlendMode: "multiply",
+            }}
+          />
+          <div style={{ position: "absolute", inset: 0, backgroundImage: `url(${staticFile("paper_fiber.jpg")})`, backgroundSize: "cover", opacity: 0.38, mixBlendMode: "multiply" }} />
+          <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(16,12,8,0.58) 100%)" }} />
         </div>
       ) : (
         <svg width={W} height={H} style={{ position: "absolute", overflow: "hidden" }}>
@@ -152,12 +234,20 @@ export const Diorama: React.FC<{ spec?: Partial<DioramaSpec> }> = ({ spec }) => 
         </svg>
       )}
 
-      {/* Shared VintageDossier frame, tape, callout & counter overlay */}
+      {/* Shared VintageDossier frame, corner registration marks, tape & counter overlay */}
       <svg width={W} height={H} style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
         <rect x={18} y={18} width={W - 36} height={H - 36} fill="none" stroke={INK} strokeWidth={3} />
         <rect x={28} y={28} width={W - 56} height={H - 56} fill="none" stroke={INK} strokeWidth={1.2} />
+        {(d.photo_file || d.cutout_file) ? (
+          <g stroke={themeObj.accent} strokeWidth={3.2} fill="none" opacity={0.82}>
+            <path d="M40,78 L40,40 L78,40" />
+            <path d={`M${W - 78},40 L${W - 40},40 L${W - 40},78`} />
+            <path d={`M40,${H - 78} L40,${H - 40} L78,${H - 40}`} />
+            <path d={`M${W - 78},${H - 40} L${W - 40},${H - 40} L${W - 40},${H - 78}`} />
+          </g>
+        ) : null}
         <SvgTape x={58} y={76} text={d.caption.toUpperCase()} t={d.t0} cps={34} size={28} />
-        {!d.photo_file && s > d.t0 + 0.35 ? (
+        {!(d.photo_file || d.cutout_file) && s > d.t0 + 0.35 ? (
           <Leader
             a={[d.mode === "sea" ? 980 + u * 38 : 760 - u * 18, d.mode === "sea" ? 640 : HZ - 40]}
             b={[d.mode === "sea" ? 1130 + u * 30 : 980 - u * 14, d.mode === "sea" ? 450 : HZ - 160]}
@@ -166,8 +256,8 @@ export const Diorama: React.FC<{ spec?: Partial<DioramaSpec> }> = ({ spec }) => 
             size={24}
           />
         ) : null}
-        {d.photo_file && s > d.t0 + 0.4 ? (
-          <SvgTape x={58} y={H - 108} text={`ARCHIVAL PLATE · ${d.label.toUpperCase()}`} t={d.t0 + 0.4} cps={36} size={22} />
+        {(d.photo_file || d.cutout_file) && s > d.t0 + 0.4 ? (
+          <SvgTape x={58} y={H - 108} text={`${d.cutout_file ? "DOSSIER CUTOUT" : "ARCHIVAL PLATE"} · ${d.label.toUpperCase()}`} t={d.t0 + 0.4} cps={36} size={22} />
         ) : null}
         {d.count_to > 0 && s > d.t0 + 0.7 ? (
           <SvgTape x={W - 96} y={H - 108} text={`${d.count_label.toUpperCase()} · ${countVal.toLocaleString("en-US")}`} t={d.t0 + 0.7} cps={54} size={30} red anchor="end" />
