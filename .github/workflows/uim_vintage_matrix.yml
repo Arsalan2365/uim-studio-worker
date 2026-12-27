@@ -95,6 +95,7 @@ jobs:
   render-chapter:
     needs: plan
     runs-on: ubuntu-latest
+    container: ghcr.io/arsalan2365/uim-vintage:latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -104,23 +105,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
       - name: Download chapter plan
         uses: actions/download-artifact@v4
         with:
           name: uim-vintage-plan
           path: /tmp/uim_vintage_plan
-      - name: Install Remotion, sync chapter spec.json + geo.json & typecheck
+      - name: Link pre-baked Remotion node_modules, sync chapter spec.json + geo.json & typecheck
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          pip install -q numpy pillow scipy
+          rm -rf vintage_dossier/00-setup/engine/node_modules
+          ln -s /opt/uim_vintage/node_modules vintage_dossier/00-setup/engine/node_modules
           cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/spec.json vintage_dossier/00-setup/engine/src/videos/dynamic/spec.json
           cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/geo.json vintage_dossier/00-setup/engine/src/videos/dynamic/geo.json
           if [ -f /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/archival.jpg ]; then cp /tmp/uim_vintage_plan/${{ matrix.chapter.id }}/archival.jpg vintage_dossier/00-setup/engine/public/archival.jpg; fi
@@ -128,7 +121,6 @@ jobs:
           python3 vintage_dossier/00-setup/tools/make_textures.py vintage_dossier/00-setup/engine/public --seed "$SEED"
           python3 vintage_dossier/00-setup/tools/make_textures_pro.py vintage_dossier/00-setup/engine/public --seed "$SEED"
           cd vintage_dossier/00-setup/engine
-          npm install --no-audit --no-fund --loglevel=error
           npx tsc -p .
       - name: Render & mux ${{ matrix.chapter.id }} (${{ matrix.chapter.frames }} frames, crf=23)
         run: |

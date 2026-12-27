@@ -307,7 +307,12 @@ def generate_chapter_package(
         "Return strict JSON ONLY with ALL these keys:\n"
         "{\n"
         '  "narration": "Full spoken chapter narration",\n'
-        '  "beat_order": ["globe", "photo", "map"],\n'
+        '  "beat_order": ["globe", "photo", "map"],
+  "beat_cues": {
+    "globe": "exact 3-6 verbatim words from narration where the global location/route should appear",
+    "photo": "exact 3-6 verbatim words from narration where the archival scene/photo should appear",
+    "map": "exact 3-6 verbatim words from narration where the detailed regional map should appear"
+  },\n'
         '  "subtitle": "3-5 UPPERCASE WORDS",\n'
         '  "date": {"year": <actual historical year integer, e.g. 125 for Roman Pantheon or 1912 for Titanic>, "month": <1-12>, "day": <1-31>},\n'
         '  "geo": {\n'
@@ -325,7 +330,7 @@ def generate_chapter_package(
         '    "count_to": 120,\n'
         '    "mode": "land for ancient/monuments/architecture/history-on-land/inventions/space, sea ONLY for naval/ocean/shipwreck topics"\n'
         "  },\n"
-        f'  "cards": [ EXACTLY {card_count} objects: {{"label": "2-3 UPPERCASE WORDS", "headline": "4-8 UPPERCASE WORDS", "stat_to": 0, "stat_unit": "UNIT", "stamp": "VERIFIED or DISPUTED or empty"}} ]\n'
+        f'  "cards": [ EXACTLY {card_count} objects: {{"label": "2-3 UPPERCASE WORDS", "headline": "4-8 UPPERCASE WORDS", "stat_to": 0, "stat_unit": "UNIT", "stamp": "VERIFIED or DISPUTED or empty", "spoken_cue": "exact 3-6 verbatim words from narration when this card pops"}} ]\n'
         "}\n"
         "Use REAL Natural Earth ADMIN country names (e.g. 'United Kingdom', 'United States of America', 'Italy', 'Egypt', 'India', 'France', 'Greece', 'Japan'). "
         "Keep box within [-180,-60,180,75] covering this chapter's region with padding."
@@ -399,6 +404,76 @@ def build_real_geo_json(geo_in: dict[str, Any], out_geo_path: pathlib.Path) -> d
     }
 
 
+
+def detect_voice_pauses(vo_wav: pathlib.Path | None) -> list[float]:
+    """Detect natural sentence pause midpoints in voice.wav using FFmpeg silencedetect (₹0 local CPU)."""
+    if not vo_wav or not vo_wav.exists():
+        return []
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-i", str(vo_wav),
+             "-af", "silencedetect=noise=-36dB:d=0.22", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=60,
+        )
+        log = (proc.stderr or "") + "\n" + (proc.stdout or "")
+        import re as _re
+        pauses: list[float] = []
+        s_start: float | None = None
+        for line in log.splitlines():
+            ms = _re.search(r"silence_start:\s*([0-9.]+)", line)
+            if ms:
+                s_start = float(ms.group(1))
+            me = _re.search(r"silence_end:\s*([0-9.]+)", line)
+            if me and s_start is not None:
+                pauses.append(round((s_start + float(me.group(1))) / 2.0, 2))
+                s_start = None
+        return pauses
+    except Exception:
+        return []
+
+
+def align_cue_time(narration: str, cue: str, duration: float, pauses: list[float]) -> float | None:
+    """Map a verbatim spoken cue phrase in narration to its approximate spoken second, snapping to nearby pause."""
+    nar = (narration or "").strip()
+    c = (cue or "").strip()
+    if not nar or not c or duration <= 1.0:
+        return None
+    import re as _re
+    norm = lambda s: _re.sub(r"[^a-z0-9\s]", " ", s.lower()).split()
+    nar_words = norm(nar)
+    cue_words = norm(c)
+    if not nar_words or not cue_words:
+        return None
+    # Try exact substring window first, then best token-overlap window
+    pos_idx: int | None = None
+    cw_len = min(len(cue_words), len(nar_words))
+    for i in range(0, len(nar_words) - cw_len + 1):
+        if nar_words[i:i + cw_len] == cue_words[:cw_len]:
+            pos_idx = i
+            break
+    if pos_idx is None:
+        cue_set = set(w for w in cue_words if len(w) >= 3)
+        if not cue_set:
+            return None
+        best_score, best_i = 0, None
+        win = max(3, min(8, len(cue_words) + 1))
+        for i in range(0, max(1, len(nar_words) - win + 1)):
+            ov = len(cue_set.intersection(nar_words[i:i + win]))
+            if ov > best_score:
+                best_score, best_i = ov, i
+        if best_score >= max(1, min(2, len(cue_set))):
+            pos_idx = best_i
+    if pos_idx is None:
+        return None
+    est_t = (pos_idx / max(1, len(nar_words))) * duration
+    # Snap gently to a nearby sentence pause (within ±0.9s) for editorial-crisp cuts
+    if pauses:
+        nearest = min(pauses, key=lambda pt: abs(pt - est_t))
+        if abs(nearest - est_t) <= 0.9:
+            est_t = nearest
+    return round(max(0.0, min(duration - 1.0, est_t)), 2)
+
+
 def build_spec_and_timeline(
     title: str,
     niche: str,
@@ -412,6 +487,8 @@ def build_spec_and_timeline(
     desk_tint: str = "teak",
     act_order: str = "classic",
     photo_file: str = "",
+    narration: str = "",
+    vo_wav: pathlib.Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     dur = max(16.0, round(float(duration), 2))
     cal_end = round(min(4.2, max(2.9, dur * 0.08)), 2)
@@ -452,11 +529,34 @@ def build_spec_and_timeline(
     for need in ("globe", "photo", "map"):
         if need not in order_seq:
             order_seq.append(need)
+    voice_pauses = detect_voice_pauses(vo_wav)
+    beat_cues = pkg.get("beat_cues") if isinstance(pkg.get("beat_cues"), dict) else {}
     span_mid = max(14.0, cards_start - cal_end)
     slot_dur = span_mid / 3.0
-    slot_map: dict[str, tuple[float, float]] = {}
+    # Compute cue-aligned start times for globe/photo/map when available
+    aligned_beats: list[tuple[float, str]] = []
     for s_idx, kind in enumerate(order_seq[:3]):
-        slot_map[kind] = (round(cal_end + s_idx * slot_dur, 2), round(cal_end + (s_idx + 1) * slot_dur, 2))
+        cue_t = align_cue_time(narration, str(beat_cues.get(kind) or ""), dur, voice_pauses)
+        if cue_t is not None and cal_end <= cue_t <= (cards_start - 3.0):
+            aligned_beats.append((cue_t, kind))
+        else:
+            aligned_beats.append((round(cal_end + s_idx * slot_dur, 2), kind))
+    aligned_beats.sort(key=lambda x: x[0])
+    # Enforce monotonic order with >= 3.2s dwell per visual beat
+    order_seq = [k for _, k in aligned_beats]
+    min_dwell = min(3.5, span_mid / 3.2)
+    clean_starts: list[float] = []
+    prev_s = cal_end
+    for idx_b, (raw_t, _) in enumerate(aligned_beats):
+        max_allowed = cards_start - min_dwell * (3 - idx_b)
+        st = round(max(prev_s, min(max_allowed, raw_t)), 2)
+        clean_starts.append(st)
+        prev_s = st + min_dwell
+    slot_map: dict[str, tuple[float, float]] = {}
+    for s_idx, kind in enumerate(order_seq):
+        st = clean_starts[s_idx]
+        en = clean_starts[s_idx + 1] if s_idx + 1 < len(clean_starts) else round(cards_start, 2)
+        slot_map[kind] = (st, round(max(st + 2.5, en), 2))
     globe_start, globe_end = slot_map["globe"]
     dio_start, dio_end = slot_map["photo"]
     chart_start, chart_end = slot_map["map"]
@@ -476,11 +576,24 @@ def build_spec_and_timeline(
             cam.append({"t": round(a_t + 0.6, 2), "x": 1050, "y": 1780, "z": 0.78, "tilt": 16, "roll": -0.8, "e": "io"})
             cam.append({"t": round(b_t - 0.45, 2), "x": 1050, "y": 1780, "z": 0.94, "tilt": 10, "e": "soft"})
 
+    # Compute cue-aligned start times for cards while preserving clean >= 2.8s dwell
+    card_times: list[float] = []
+    prev_ct = cards_start
+    min_card_dwell = min(2.8, max(1.8, cards_span / max(1, n_cards)))
+    for i, raw in enumerate(cards_raw):
+        cue_t = align_cue_time(narration, str(raw.get("spoken_cue") or raw.get("headline") or ""), dur, voice_pauses)
+        fallback_t = cards_start + i * per_card
+        target_t = cue_t if (cue_t is not None and cards_start - 1.5 <= cue_t <= pullback_start - 2.0) else fallback_t
+        max_ct = max(prev_ct, pullback_start - min_card_dwell * (n_cards - i))
+        ct = round(max(prev_ct, min(max_ct, target_t)), 2)
+        card_times.append(ct)
+        prev_ct = ct + min_card_dwell
+
     prev_pin: list[int] | None = None
     for i, raw in enumerate(cards_raw):
         cx = 1050 + i * 1180
         cy = 3150 + (0 if i % 2 == 0 else (-110 if i % 4 == 1 else 110))
-        t0 = round(cards_start + i * per_card, 2)
+        t0 = card_times[i] if i < len(card_times) else round(cards_start + i * per_card, 2)
         rot = round((-1.8 if i % 2 == 0 else 1.7) + (i % 3) * 0.25, 2)
         stat_to = 0
         try:
@@ -655,7 +768,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         photo_file = "archival.jpg" if archival_url else ""
         spec, timeline = build_spec_and_timeline(
             str(ch.get("title") or args.topic), args.niche, theme, chart_style, dur, pkg, geo_clean, idx,
-            opener_style=opener_style, desk_tint=desk_tint, act_order=act_order, photo_file=photo_file
+            opener_style=opener_style, desk_tint=desk_tint, act_order=act_order, photo_file=photo_file,
+            narration=narration, vo_wav=vo_wav
         )
         valid_sfx = []
         for item in timeline.get("sfx", []):

@@ -125,24 +125,33 @@ def build_contact_sheet_12(video_path: pathlib.Path, out_jpg: pathlib.Path, dura
     captured = 0
     for idx in range(12):
         ts = margin + (span * (idx + 0.5) / 12.0)
+        tmp_frame = out_jpg.parent / f"_critic_f{idx:02d}.jpg"
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-ss", f"{ts:.2f}", "-i", str(video_path),
-            "-frames:v", "1", "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=121216",
-            "-f", "image2pipe", "-vcodec", "mjpeg", "-",
+            "-frames:v", "1", "-q:v", "3",
+            "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=0x121216",
+            str(tmp_frame),
         ]
         try:
-            res = subprocess.run(cmd, capture_output=True, timeout=30)
-            if res.returncode == 0 and res.stdout:
-                tile = Image.open(io.BytesIO(res.stdout)).convert("RGB")
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if res.returncode == 0 and tmp_frame.exists() and tmp_frame.stat().st_size > 200:
+                tile = Image.open(tmp_frame).convert("RGB")
                 gx, gy = (idx % cols) * tw, (idx // cols) * th
                 sheet.paste(tile, (gx, gy))
                 label = f"#{idx + 1} {_fmt_ts(ts)}"
                 draw.rectangle([gx + 6, gy + 6, gx + 96, gy + 26], fill=(0, 0, 0))
                 draw.text((gx + 12, gy + 10), label, fill=(245, 222, 160))
                 captured += 1
-        except Exception:
-            continue
+            elif res.stderr:
+                print(f"[vintage_critic] frame {idx} err: {res.stderr.strip()[:160]}")
+        except Exception as _fe:
+            print(f"[vintage_critic] frame {idx} exc: {_fe}")
+        finally:
+            try:
+                tmp_frame.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     if captured < 4:
         return False
