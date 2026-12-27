@@ -1109,6 +1109,11 @@ def cmd_plan(args: argparse.Namespace) -> int:
     wd.mkdir(parents=True, exist_ok=True)
     mr = _load("vb_mr", "uim_v2/00_model_router.py")
     st = _load("vb_st", "uim_v2/06_tts_captions_stitch.py")
+    try:
+        di = _load("vb_di", "uim_v2/duration_integrity.py")
+    except Exception as _die:
+        di = None
+        print(f"[vintage_bridge] duration_integrity load skipped: {_die}")
     router = mr.ModelRouter()
 
     target_min = max(1, min(60, int(args.target_minutes)))
@@ -1146,6 +1151,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     used_urls: set[str] = set()
     seen_md5: set[str] = set()
     total_dur = 0.0
+    duration_plan_entries = []
 
     for idx, ch in enumerate(outline):
         ch_id = f"ch{idx:02d}"
@@ -1175,6 +1181,23 @@ def cmd_plan(args: argparse.Namespace) -> int:
             raise RuntimeError(f"{ch_id} Charon TTS failed: {tts_res}")
         dur = max(16.0, round(float(st.get_wav_duration_sec(vo_wav)), 2))
         total_dur += dur
+        if di is not None:
+            try:
+                _wm = di.measure_wav_duration(vo_wav)
+                _tf_obs = max(360, int(round(dur * 30)))
+                duration_plan_entries.append(di.build_chapter_duration_entry(
+                    ch_id=ch_id,
+                    index=idx,
+                    title=str(ch.get("title") or args.topic),
+                    word_count=len(narration.split()),
+                    script_model=str(pkg.get("script_model", "")),
+                    wav_duration_sec=_wm.get("duration_sec"),
+                    clamped_duration_sec=dur,
+                    total_frames=_tf_obs,
+                    wav_source=str(_wm.get("source") or "unavailable"),
+                ))
+            except Exception as _dme:
+                print(f"[vintage_bridge] {ch_id} duration observe skip: {_dme}")
 
         dio_meta = pkg.get("diorama") if isinstance(pkg.get("diorama"), dict) else {}
         photo_query = str(dio_meta.get("photo_query") or "").strip()
@@ -1265,6 +1288,33 @@ def cmd_plan(args: argparse.Namespace) -> int:
     }
     (wd / "plan_meta.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     (wd / "chapters_json.txt").write_text(json.dumps([{"id": c["id"], "frames": c["total_frames"]} for c in chapters_meta]), encoding="utf-8")
+    if di is not None:
+        try:
+            _dp_report = di.build_duration_report(
+                requested_minutes=target_min,
+                expected_chapters=n_chapters,
+                chapter_entries=duration_plan_entries,
+                manifest_total_duration_sec=round(total_dur, 2),
+                job_id=job_id,
+            )
+            (wd / "duration_plan.json").write_text(json.dumps({
+                "schema": "uim_duration_plan_v1",
+                "job_id": job_id,
+                "requested_minutes": target_min,
+                "expected_chapters": n_chapters,
+                "chapters": duration_plan_entries,
+                "pre_render_summary": {
+                    "status": _dp_report.get("status"),
+                    "narration_sec": _dp_report.get("narration_sec"),
+                    "narration_source": _dp_report.get("narration_source"),
+                    "is_measured_wav": _dp_report.get("is_measured_wav"),
+                    "deviation_sec": _dp_report.get("deviation_sec"),
+                    "overall_wpm": _dp_report.get("overall_wpm"),
+                },
+            }, indent=2), encoding="utf-8")
+            print(di.format_duration_log_line(_dp_report))
+        except Exception as _dpe:
+            print(f"[vintage_bridge] duration_plan.json skip: {_dpe}")
     if job_id:
         try:
             svc = _build_drive_svc()
@@ -1402,6 +1452,46 @@ def cmd_stitch(args: argparse.Namespace) -> int:
     critic_json_p = out_dir / "critic_report.json"
     critic_json_p.write_text(json.dumps(critic_report, indent=2), encoding="utf-8")
     print(f"[vintage_bridge] CRITIC flag={critic_flag} model={gemma_critic.get('model_used')} score={gemma_critic.get('visual_score')} tech_pass={ffmpeg_scan.get('pass_technical')} frozen={ffmpeg_scan.get('frozen_count')} black={ffmpeg_scan.get('black_count')} silence={ffmpeg_scan.get('silence_count')}")
+    duration_report = None
+    try:
+        di = _load("vb_di", "uim_v2/duration_integrity.py")
+        _dp_path = wd / "duration_plan.json"
+        _dp_map = {}
+        if _dp_path.exists():
+            _dp_raw = json.loads(_dp_path.read_text(encoding="utf-8"))
+            for _ce in (_dp_raw.get("chapters") or []):
+                if isinstance(_ce, dict) and _ce.get("id"):
+                    _dp_map[str(_ce["id"])] = _ce
+        _st_entries = []
+        for _idx, _ch in enumerate(manifest.get("chapters") or []):
+            _cid = str(_ch.get("id", f"ch{_idx:02d}"))
+            _prev = _dp_map.get(_cid, {})
+            _mp4_probe = di.probe_media_duration(ch_in / f"{_cid}_final.mp4")
+            _st_entries.append(di.build_chapter_duration_entry(
+                ch_id=_cid,
+                index=int(_ch.get("index", _idx)),
+                title=str(_ch.get("title") or _prev.get("title") or ""),
+                word_count=_prev.get("word_count"),
+                script_model=str(_ch.get("script_model") or _prev.get("script_model") or ""),
+                wav_duration_sec=_prev.get("wav_duration_sec"),
+                clamped_duration_sec=_ch.get("duration") if _ch.get("duration") is not None else _prev.get("clamped_duration_sec"),
+                total_frames=_ch.get("total_frames") if _ch.get("total_frames") is not None else _prev.get("total_frames"),
+                rendered_mp4_sec=_mp4_probe.get("duration_sec"),
+                wav_source=str(_prev.get("wav_source") or "unavailable"),
+            ))
+        _final_probe = di.probe_media_duration(final_mp4)
+        duration_report = di.build_duration_report(
+            requested_minutes=float(manifest.get("target_minutes") or 0),
+            expected_chapters=int(manifest.get("n_chapters") or len(manifest.get("chapters") or [])),
+            chapter_entries=_st_entries,
+            final_video_sec=_final_probe.get("duration_sec"),
+            manifest_total_duration_sec=float(manifest.get("total_duration") or 0.0),
+            job_id=str(manifest.get("job_id") or ""),
+        )
+        (out_dir / "duration_report.json").write_text(json.dumps(duration_report, indent=2), encoding="utf-8")
+        print(di.format_duration_log_line(duration_report))
+    except Exception as _dse:
+        print(f"[vintage_bridge] duration_report skip: {_dse}")
 
     ck = _load("vb_ck", "uim_v2/14_color_kit_and_blueprint.py")
     th = _load("vb_th", "uim_v2/18_thumbnails_and_seo_pack.py")
@@ -1455,6 +1545,7 @@ def cmd_stitch(args: argparse.Namespace) -> int:
                     "critic_score": gemma_critic.get("visual_score"),
                     "critic_tech_pass": ffmpeg_scan.get("pass_technical"),
                     "critic_note": gemma_critic.get("note", ""),
+                    "duration_report": duration_report,
                     "message": "VintageDossier PRO render complete! Tab 4 mein MP4, SEO, thumbs & Self-Critic report ready.",
                 }, indent=2), encoding="utf-8")
                 _upsert_drive_file(svc, jf, "critic_report.json", critic_json_p, "application/json")
