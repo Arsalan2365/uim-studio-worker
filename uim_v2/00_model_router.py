@@ -34,7 +34,6 @@ ROLE_POOLS: dict[str, list[dict[str, Any]]] = {
     "script_director": [
         {"id": "gemini-3.8-flash", "rpm": 5, "rpd": 20},
         {"id": "gemini-3.6-flash", "rpm": 5, "rpd": 20},
-        {"id": "gemini-3-flash", "rpm": 5, "rpd": 20},
     ],
     # STRICT VISUAL POOL: Helium + Hydrogen ONLY (zero Flash, zero flash-lite!)
     "visual_director": [
@@ -327,7 +326,7 @@ class ModelRouter:
         image_path: str,
         subject_query: str,
         narration: str = "",
-        timeout: int = 35,
+        timeout: int = 65,
     ) -> tuple[bool, str, str]:
         """Free Vision off-topic photo filter using Gemma 4 31B/26B (28,800 RPD — ZERO Helium/Hydrogen/Flash cost!).
 
@@ -380,13 +379,27 @@ class ModelRouter:
                     headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=35) as resp:
+                with urllib.request.urlopen(req, timeout=65) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(raw_text[raw_text.find("{") : raw_text.rfind("}") + 1] if "{" in raw_text and raw_text.rfind("}") > raw_text.find("{") else raw_text)
                 self.mark_used(mid)
+                parsed = None
+                if "{" in raw_text and raw_text.rfind("}") > raw_text.find("{"):
+                    try:
+                        parsed = json.loads(raw_text[raw_text.find("{") : raw_text.rfind("}") + 1])
+                    except Exception:
+                        parsed = None
                 if isinstance(parsed, dict) and "relevant" in parsed:
                     return bool(parsed["relevant"]), mid, str(parsed.get("reason") or "")
+                print(f"[router:vision] {mid} non-JSON: {raw_text[:160]}")
+                low = raw_text.lower()
+                tokens = set("".join(ch if ch.isalnum() else " " for ch in low).split())
+                no_hit = bool(tokens & {"no", "irrelevant", "reject", "mismatch", "watermark", "stock"})
+                yes_hit = bool(tokens & {"yes", "relevant", "pass", "match"})
+                if no_hit and not yes_hit:
+                    return False, mid, "text_no"
+                if yes_hit and not no_hit:
+                    return True, mid, "text_yes"
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", "ignore")[:240]
                 print(f"[router:vision] {mid} HTTP {e.code}: {err_body}")
