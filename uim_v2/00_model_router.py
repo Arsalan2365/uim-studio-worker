@@ -327,7 +327,7 @@ class ModelRouter:
         image_path: str,
         subject_query: str,
         narration: str = "",
-        timeout: int = 25,
+        timeout: int = 35,
     ) -> tuple[bool, str, str]:
         """Free Vision off-topic photo filter using Gemma 4 31B/26B (28,800 RPD — ZERO Helium/Hydrogen/Flash cost!).
 
@@ -372,7 +372,7 @@ class ModelRouter:
                             {"text": prompt},
                         ]
                     }],
-                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+                    "generationConfig": {"temperature": 0.0},
                 }
                 req = urllib.request.Request(
                     url,
@@ -380,15 +380,18 @@ class ModelRouter:
                     headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                with urllib.request.urlopen(req, timeout=35) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(raw_text)
+                parsed = json.loads(raw_text[raw_text.find("{") : raw_text.rfind("}") + 1] if "{" in raw_text and raw_text.rfind("}") > raw_text.find("{") else raw_text)
                 self.mark_used(mid)
                 if isinstance(parsed, dict) and "relevant" in parsed:
                     return bool(parsed["relevant"]), mid, str(parsed.get("reason") or "")
             except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", "ignore")[:240]
+                print(f"[router:vision] {mid} HTTP {e.code}: {err_body}")
                 self.mark_cooldown(mid, 60.0 if e.code == 429 else 30.0)
-            except Exception:
+            except Exception as e:
+                print(f"[router:vision] {mid} err: {e}")
                 self.mark_cooldown(mid, 25.0)
         return True, "fallback_open", "vision_unavailable"
