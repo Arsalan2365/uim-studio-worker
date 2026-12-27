@@ -1,0 +1,68 @@
+name: UIM V2 POC Remotion Render (v2/dev)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render-v2-poc:
+    runs-on: ubuntu-latest
+    container: ghcr.io/arsalan2365/uim-vintage:latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout v2/dev
+        uses: actions/checkout@v4
+        with:
+          ref: v2/dev
+
+      - name: Link pre-baked Remotion node_modules & TypeScript check
+        run: |
+          rm -rf vintage_dossier/00-setup/engine/node_modules
+          ln -s /opt/uim_vintage/node_modules vintage_dossier/00-setup/engine/node_modules
+          cd vintage_dossier/00-setup/engine
+          npx tsc -p .
+
+      - name: Render UimV2ConstantinoplePoc via Remotion CLI (1080p 30 FPS)
+        run: |
+          mkdir -p /tmp/v2_poc
+          cd vintage_dossier/00-setup/engine
+          npx remotion render UimV2ConstantinoplePoc /tmp/v2_poc/constantinople_v2_remotion_muted.mp4 \
+            --concurrency=$(nproc) --crf=22 --muted --log=error
+          ls -lh /tmp/v2_poc/constantinople_v2_remotion_muted.mp4
+
+      - name: ffprobe, defect scan & 3x3 contact sheet
+        run: |
+          MP4=/tmp/v2_poc/constantinople_v2_remotion_muted.mp4
+          ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate -show_entries format=duration,size -of json "$MP4" | tee /tmp/v2_poc/ffprobe.json
+          FROZEN=$(ffmpeg -hide_banner -nostats -i "$MP4" -vf "freezedetect=n=-60dB:d=3" -f null - 2>&1 | grep -c "freeze_start:" || true)
+          BLACK=$(ffmpeg -hide_banner -nostats -i "$MP4" -vf "blackdetect=d=0.5:pix_th=0.05" -f null - 2>&1 | grep -c "black_start:" || true)
+          echo "DEFECT_SCAN frozen=${FROZEN} black=${BLACK}"
+          python3 - << 'PY'
+          import json, subprocess
+          from PIL import Image, ImageDraw
+          mp4 = "/tmp/v2_poc/constantinople_v2_remotion_muted.mp4"
+          dur = float(json.load(open("/tmp/v2_poc/ffprobe.json"))["format"]["duration"])
+          tw, th = 640, 360
+          sheet = Image.new("RGB", (tw * 3, th * 3), (8, 10, 14))
+          d = ImageDraw.Draw(sheet)
+          for i in range(9):
+              ts = dur * (i + 0.5) / 9.0
+              tmp = f"/tmp/v2_poc/p_{i}.png"
+              subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{ts:.2f}", "-i", mp4, "-frames:v", "1", tmp], check=True)
+              tile = Image.open(tmp).convert("RGB").resize((tw, th))
+              ox, oy = (i % 3) * tw, (i // 3) * th
+              sheet.paste(tile, (ox, oy))
+              d.rectangle([ox + 8, oy + 8, ox + 128, oy + 34], fill=(0, 0, 0))
+              d.text((ox + 16, oy + 14), f"#{i+1} {ts:05.1f}s", fill=(255, 224, 150))
+          sheet.save("/tmp/v2_poc/v2_remotion_sheet_3x3.jpg", "JPEG", quality=90)
+          print("SHEET_OK", dur)
+          PY
+
+      - name: Upload V2 Remotion POC artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v2-remotion-poc
+          path: |
+            /tmp/v2_poc/constantinople_v2_remotion_muted.mp4
+            /tmp/v2_poc/ffprobe.json
+            /tmp/v2_poc/v2_remotion_sheet_3x3.jpg
+          retention-days: 7
