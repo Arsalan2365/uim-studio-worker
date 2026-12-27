@@ -5,6 +5,7 @@ import { MapStyles } from "./selftest/MapStyles";
 import { Falklands1982, DURATION as FALK_DUR } from "./videos/_example-falklands-1982/World";
 import { VintageDossierFull, FullVintageSpec } from "./videos/dynamic/World";
 import DEFAULT_SPEC from "./videos/dynamic/spec.json";
+import { ShotPlayerPoc, V2_POC_TOTAL_FRAMES } from "./videos/v2_poc/ShotPlayerPoc";
 
 export const Root: React.FC = () => <>
   <Composition id="SelfTest" component={SelfTest} width={1920} height={1080} fps={30} durationInFrames={120} />
@@ -25,4 +26,5 @@ export const Root: React.FC = () => <>
       };
     }}
   />
+  <Composition id="UimV2ConstantinoplePoc" component={ShotPlayerPoc} width={1920} height={1080} fps={30} durationInFrames={V2_POC_TOTAL_FRAMES} />
 </>;
