@@ -657,9 +657,6 @@ def cmd_plan(args: argparse.Namespace) -> int:
             "title": str(ch.get("title") or args.topic),
             "theme": theme,
             "chart_style": chart_style,
-        "opener_style": opener_style,
-        "desk_tint": desk_tint,
-        "act_order": act_order,
             "duration": dur,
             "total_frames": total_frames,
             "tts_model": tts_res.get("model"),
@@ -671,9 +668,15 @@ def cmd_plan(args: argparse.Namespace) -> int:
         })
         print(f"[vintage_bridge] {ch_id}/{n_chapters} READY theme={theme} chart={chart_style} dur={dur:.1f}s frames={total_frames}")
 
+    job_id = str(getattr(args, "job_id", "") or "").strip()
+    ntfy_topic = str(getattr(args, "ntfy_topic", "") or "").strip()
+    aspect = str(getattr(args, "aspect", "16:9") or "16:9").strip()
     manifest = {
         "topic": args.topic,
         "niche": args.niche,
+        "aspect": aspect,
+        "job_id": job_id,
+        "ntfy_topic": ntfy_topic,
         "target_minutes": target_min,
         "n_chapters": n_chapters,
         "total_duration": round(total_dur, 2),
@@ -682,8 +685,91 @@ def cmd_plan(args: argparse.Namespace) -> int:
     }
     (wd / "plan_meta.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     (wd / "chapters_json.txt").write_text(json.dumps([{"id": c["id"], "frames": c["total_frames"]} for c in chapters_meta]), encoding="utf-8")
-    print(f"[vintage_bridge] FULL PLAN OK chapters={n_chapters} total_dur={total_dur/60:.2f} min")
+    if job_id:
+        try:
+            svc = _build_drive_svc()
+            if svc:
+                jf = _ensure_job_folder(svc, job_id)
+                st_p = wd / "status_plan.json"
+                st_p.write_text(json.dumps({
+                    "job_id": job_id,
+                    "stage": "render",
+                    "state": "running",
+                    "runner": "github_vintage_20x",
+                    "progress": 18,
+                    "eta_min": max(15, n_chapters * 6),
+                    "message": f"Plan ready ({n_chapters} ch, {total_dur/60:.1f} min). 20-runner VintageDossier render starting...",
+                }, indent=2), encoding="utf-8")
+                _upsert_drive_file(svc, jf, "status.json", st_p, "application/json")
+        except Exception as e:
+            print(f"[vintage_bridge] plan status.json skip: {e}")
+    print(f"[vintage_bridge] FULL PLAN OK chapters={n_chapters} total_dur={total_dur/60:.2f} min job_id={job_id or 'none'}")
     return 0
+
+
+
+def _build_drive_svc():
+    raw = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+    if not raw:
+        return None
+    from google.oauth2 import service_account  # type: ignore
+    from googleapiclient.discovery import build  # type: ignore
+    info = json.loads(raw)
+    if "client_email" in info:
+        creds = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive.file"])
+    else:
+        from google.oauth2.credentials import Credentials  # type: ignore
+        from google.auth.transport.requests import Request  # type: ignore
+        creds = Credentials.from_authorized_user_info(info)
+        if not creds.valid and creds.refresh_token:
+            creds.refresh(Request())
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def _ensure_job_folder(svc, job_id: str) -> str:
+    def _ensure(name: str, parent_id: str | None = None) -> str:
+        safe = name.replace("'", "\\'")
+        q = f"mimeType='application/vnd.google-apps.folder' and name='{safe}' and trashed=false"
+        if parent_id:
+            q += f" and '{parent_id}' in parents"
+        hits = svc.files().list(q=q, fields="files(id,name)", pageSize=5).execute().get("files", [])
+        if hits:
+            return hits[0]["id"]
+        meta = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
+        if parent_id:
+            meta["parents"] = [parent_id]
+        return svc.files().create(body=meta, fields="id").execute()["id"]
+    root_id = _ensure("UniverseInMinute_Studio")
+    proj_id = _ensure("projects", root_id)
+    return _ensure(job_id, proj_id)
+
+
+def _upsert_drive_file(svc, folder_id: str, remote_name: str, local_path: pathlib.Path, mimetype: str) -> dict:
+    from googleapiclient.http import MediaFileUpload  # type: ignore
+    safe = remote_name.replace("'", "\\'")
+    q = f"name='{safe}' and '{folder_id}' in parents and trashed=false"
+    hits = svc.files().list(q=q, fields="files(id,webViewLink)", pageSize=5).execute().get("files", [])
+    media = MediaFileUpload(str(local_path), mimetype=mimetype, resumable=(local_path.stat().st_size > 5 * 1024 * 1024))
+    if hits:
+        return svc.files().update(fileId=hits[0]["id"], media_body=media, fields="id,webViewLink").execute()
+    return svc.files().create(body={"name": remote_name, "parents": [folder_id]}, media_body=media, fields="id,webViewLink").execute()
+
+
+def _send_ntfy(topic: str, title: str, message: str) -> None:
+    t = "".join(ch for ch in (topic or "") if ch.isalnum() or ch in "_-")
+    if not t:
+        return
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            f"https://ntfy.sh/{t}",
+            data=message.encode("utf-8"),
+            headers={"Title": title, "Priority": "high", "Tags": "clapper,white_check_mark"},
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception as e:
+        print(f"[vintage_bridge] ntfy skip: {e}")
 
 
 def cmd_stitch(args: argparse.Namespace) -> int:
@@ -714,12 +800,60 @@ def cmd_stitch(args: argparse.Namespace) -> int:
     seo = th.build_ab_thumbnails_and_seo(manifest["topic"], manifest["niche"], color_sys, out_dir, dry_run=False)
 
     orch = _load("vb_orch", "uim_v2/16_orchestrator_60min.py")
-    drive_mp4 = orch.upload_to_drive_if_configured(final_mp4, manifest["topic"])
+    job_id = str(manifest.get("job_id") or "").strip()
+    ntfy_topic = str(manifest.get("ntfy_topic") or "").strip()
+    drive_mp4 = {"uploaded": False}
     drive_thumbs = {}
-    for tk in ("thumb_a", "thumb_b"):
-        tp = pathlib.Path(seo["thumbnails"][tk]["path"])
-        if tp.exists():
-            drive_thumbs[tk] = orch.upload_to_drive_if_configured(tp, manifest["topic"])
+    if job_id:
+        try:
+            svc = _build_drive_svc()
+            if svc:
+                jf = _ensure_job_folder(svc, job_id)
+                mp4_res = _upsert_drive_file(svc, jf, "Full_Movie_1080p.mp4", final_mp4, "video/mp4")
+                drive_mp4 = {"uploaded": True, "id": mp4_res.get("id"), "webViewLink": mp4_res.get("webViewLink")}
+                for tk, remote_jpg in (("thumb_a", "thumb_A.jpg"), ("thumb_b", "thumb_B.jpg")):
+                    tp = pathlib.Path(seo["thumbnails"][tk]["path"])
+                    if tp.exists():
+                        jpg_p = out_dir / remote_jpg
+                        from PIL import Image
+                        Image.open(tp).convert("RGB").save(jpg_p, "JPEG", quality=92)
+                        tr = _upsert_drive_file(svc, jf, remote_jpg, jpg_p, "image/jpeg")
+                        drive_thumbs[tk] = {"uploaded": True, "id": tr.get("id"), "webViewLink": tr.get("webViewLink")}
+                seo_p = out_dir / "seo.json"
+                seo_p.write_text(json.dumps(seo, indent=2), encoding="utf-8")
+                _upsert_drive_file(svc, jf, "seo.json", seo_p, "application/json")
+                scripts = []
+                for ch in manifest.get("chapters", []):
+                    sp = wd / ch["id"] / "script.txt"
+                    if sp.exists():
+                        scripts.append(f"=== {ch['id'].upper()}: {ch.get('title','')} ===\n{sp.read_text(encoding='utf-8').strip()}")
+                if scripts:
+                    sc_p = out_dir / "script.txt"
+                    sc_p.write_text("\n\n".join(scripts), encoding="utf-8")
+                    _upsert_drive_file(svc, jf, "script.txt", sc_p, "text/plain")
+                st_p = out_dir / "status.json"
+                st_p.write_text(json.dumps({
+                    "job_id": job_id,
+                    "stage": "render",
+                    "state": "completed",
+                    "runner": "github_vintage_20x",
+                    "progress": 100,
+                    "eta_min": 0,
+                    "video_filename": "Full_Movie_1080p.mp4",
+                    "duration_sec": round(manifest.get("total_duration", 0), 2),
+                    "chapters": manifest.get("n_chapters", 1),
+                    "message": "VintageDossier PRO render complete! Tab 4 mein MP4, SEO & A/B thumbnails ready.",
+                }, indent=2), encoding="utf-8")
+                _upsert_drive_file(svc, jf, "status.json", st_p, "application/json")
+                _send_ntfy(ntfy_topic, "UniverseInMinute Render Complete!", f"{manifest['topic']} ({manifest['total_duration']/60:.1f} min) Drive & Vercel mein ready hai.")
+        except Exception as e:
+            print(f"[vintage_bridge] job_id Drive sync failed, falling back: {e}")
+    if not drive_mp4.get("uploaded"):
+        drive_mp4 = orch.upload_to_drive_if_configured(final_mp4, manifest["topic"])
+        for tk in ("thumb_a", "thumb_b"):
+            tp = pathlib.Path(seo["thumbnails"][tk]["path"])
+            if tp.exists():
+                drive_thumbs[tk] = orch.upload_to_drive_if_configured(tp, manifest["topic"])
 
     report = {
         "schema": "uim_vintage_60min_publish_pack_3.0",
@@ -742,6 +876,9 @@ def main() -> int:
     ap.add_argument("--topic", default="How the Romans moved 200-ton columns")
     ap.add_argument("--niche", default="ancient")
     ap.add_argument("--target-minutes", type=int, default=60)
+    ap.add_argument("--aspect", default="16:9")
+    ap.add_argument("--job-id", default="")
+    ap.add_argument("--ntfy-topic", default="")
     ap.add_argument("--chunks-in", default="/tmp/uim_vintage_work/chunks_in")
     ap.add_argument("--out-dir", default="/tmp/uim_vintage_work/final_out")
     args = ap.parse_args()
