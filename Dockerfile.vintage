@@ -1,0 +1,42 @@
+# UniverseInMinute VintageDossier PRO — Pre-baked 100% CPU Render Image (ZERO secrets inside!)
+FROM node:20-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    UIM_VINTAGE_NODE_MODULES=/opt/uim_vintage/node_modules
+
+# System deps: FFmpeg, Python 3, Chromium runtime libraries for Remotion
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    python3 \
+    python3-pip \
+    ca-certificates \
+    curl \
+    fonts-dejavu-core \
+    fonts-liberation \
+    libnss3 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libdrm2 \
+    libxkbcommon0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libasound2 \
+    libpango-1.0-0 \
+    libcairo2 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python deps for make_textures.py & make_textures_pro.py
+RUN pip3 install --no-cache-dir --break-system-packages numpy pillow scipy
+
+# Pre-bake Remotion node_modules + headless Chromium browser
+WORKDIR /opt/uim_vintage
+COPY vintage_dossier/00-setup/engine/package.json ./package.json
+RUN npm install --no-audit --no-fund --loglevel=error && \
+    npx remotion browser ensure
+
+WORKDIR /workspace
