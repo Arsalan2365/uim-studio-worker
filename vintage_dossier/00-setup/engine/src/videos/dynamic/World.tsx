@@ -11,6 +11,8 @@ import {
 import { DayNight, FG, ForeLayer, Letterbox, rackFocus, SectionGrade, Wisps } from "../../styles/dossier/anim";
 import { BlueprintChart, BrassTableChart, ColdWarRadar, MicrofilmChart, NauticalChart, ReliefChart, SketchChart, StarAtlasChart, ThemeGrade, THEMES, TopographicChart, WarTable, WoodcutChart } from "../../styles/dossier/variety";
 import { Diorama, DIO, DioramaSpec } from "./Diorama";
+import { HighlighterSweep, SlapBoil } from "../../styles/dossier/collage";
+import { KineticInkText, KineticReveal } from "../../styles/dossier/kinetic";
 import DEFAULT_SPEC from "./spec.json";
 import GEO_DATA from "./geo.json";
 
@@ -47,6 +49,7 @@ export interface FullVintageSpec {
   chart_style: "sketch" | "relief" | "warTable" | "blueprint" | "nautical" | "topographic" | "starAtlas" | "woodcut" | "radar" | "microfilm" | "brassTable";
   opener_style?: "calendar" | "telegram" | "newspaper" | "casefile" | "ledger" | "postcard" | "blueprint" | "microfiche" | "dossierCover" | "logbook" | "patent" | "radioTranscript" | "expeditionTag" | "courtExhibit";
   desk_tint?: string;
+  kinetic_mode?: KineticReveal;
   date: { year: number; month: number; day: number };
   geo: {
     globe_borders: string[];
@@ -675,9 +678,10 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
           <React.Fragment key={cd.id}>
             <PaperCard x={cd.x} y={cd.y} w={cd.w} h={cd.h} rot={cd.rot} t0={cd.t0}>
               <div style={{ position: "absolute", left: 56, top: 76, right: 56, fontFamily: T.font.serif, fontWeight: 700, fontSize: 48, lineHeight: 1.16, color: INK }}>
-                {cd.headline}
+                <KineticInkText text={cd.headline} t0={cd.t0 + 0.12} dur={0.55} mode={(sp.kinetic_mode as KineticReveal) || "ink_settle"} variant="serif" size={48} theme={theme} />
               </div>
-              {cd.stat_to > 0 ? (
+              <SlapBoil t0={cd.t0 + 0.4} seedKey={cd.id} amp={1.2}>
+                {cd.stat_to > 0 ? (
                 <div style={{ position: "absolute", left: 56, bottom: 72, display: "flex", alignItems: "baseline", gap: 18 }}>
                   <div style={{ fontFamily: T.font.serif, fontWeight: 700, fontSize: 112, lineHeight: 1, color: T.color.red }}>
                     <Roll from={cd.stat_from} to={cd.stat_to} t={cd.t0 + 0.45} t2={cd.t0 + 1.55} />
@@ -687,12 +691,15 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
                   </div>
                 </div>
               ) : null}
+              </SlapBoil>
               <svg width={cd.w} height={cd.h} style={{ position: "absolute", inset: 0, overflow: "visible" }}>
                 <SvgTape x={52} y={42} text={cd.label} t={cd.t0 + 0.25} cps={30} size={26} red={cd.red_tape} />
                 <PenPath d={`M54,${cd.h - 46} Q${cd.w * 0.5},${cd.h - 56} ${cd.w - 58},${cd.h - 44}`} t={cd.t0 + 0.85} dur={0.4} width={4} />
               </svg>
               {cd.stamp ? (
-                <Stamp text={cd.stamp} t={cd.t0 + 1.5} x={cd.w - 250} y={cd.h - 135} rot={-8} size={52} />
+                <SlapBoil t0={cd.t0 + 1.48} seedKey={`${cd.id}-st`} amp={1.0}>
+                  <Stamp text={cd.stamp} t={cd.t0 + 1.5} x={cd.w - 250} y={cd.h - 135} rot={-8} size={52} />
+                </SlapBoil>
               ) : null}
             </PaperCard>
             <Pin x={cd.x} y={cd.y - cd.h / 2 + 28} />
