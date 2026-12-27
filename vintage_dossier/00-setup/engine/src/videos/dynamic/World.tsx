@@ -50,6 +50,8 @@ export interface FullVintageSpec {
   opener_style?: "calendar" | "telegram" | "newspaper" | "casefile" | "ledger" | "postcard" | "blueprint" | "microfiche" | "dossierCover" | "logbook" | "patent" | "radioTranscript" | "expeditionTag" | "courtExhibit";
   desk_tint?: string;
   kinetic_mode?: KineticReveal;
+  opener_variant?: string;
+  chart_variant?: string;
   date: { year: number; month: number; day: number };
   geo: {
     globe_borders: string[];
@@ -601,7 +603,7 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
         <DeskProps />
 
         {/* Real d3-geo Tactical Chart rotated via variety.tsx */}
-        <div style={{ position: "absolute", left: MX0, top: MY0, width: MAPW, height: MAPH, transform: "rotate(-0.8deg)", boxShadow: "30px 44px 60px rgba(0,0,0,0.6)" }}>
+        <div style={{ position: "absolute", left: MX0, top: MY0, width: MAPW, height: MAPH, transform: "rotate(-0.8deg)", boxShadow:String(sp.chart_variant || "").includes("redline") ? "0 0 0 6px rgba(180,35,24,0.45), 30px 44px 60px rgba(0,0,0,0.6)" :  "30px 44px 60px rgba(0,0,0,0.6), filter: String(sp.chart_variant || "").includes("aged") ? "sepia(0.28) contrast(1.06)" : String(sp.chart_variant || "").includes("ink") ? "contrast(1.16) saturate(0.82)" : "none"" }}>
           {sp.chart_style === "relief" ? (
             <ReliefChart w={MAPW} h={MAPH} box={gBox} features={chartFeatures} t={tm.chart_start} id="vchart_rel">{chartOverlays}</ReliefChart>
           ) : sp.chart_style === "warTable" ? (
@@ -628,8 +630,10 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
         </div>
 
         {/* Mechanical Flip Calendar Opener */}
+      <div style={{ position: "relative", filter: String(sp.opener_variant || "").includes("aged") ? "sepia(0.28) contrast(1.06)" : String(sp.opener_variant || "").includes("ink") ? "contrast(1.16) saturate(0.82)" : "none" }}>
         <AltOpener styleName={sp.opener_style || "calendar"} title={sp.title} subtitle={sp.subtitle} opener={sp.opener} date={sp.date} />
-
+        {String(sp.opener_variant || "").includes("redline") ? (<div style={{ position: "absolute", left: -460, top: 210, width: 920, height: 8, background: theme.accent || T.color.red, opacity: 0.72, transform: "rotate(-1.2deg)", pointerEvents: "none" }} />) : null}
+{String(sp.opener_variant || "").includes("stamp") ? (<div style={{ position: "absolute", left: 160, top: -210, pointerEvents: "none" }}><Stamp text="ARCHIVED" t={0.45} x={0} y={0} rot={-11} size={46} /></div>) : null}</div>
         {/* Living Engraved Diorama */}
         <Diorama spec={sp.diorama} />
 
@@ -687,7 +691,7 @@ export const VintageDossierFull: React.FC<{ spec?: FullVintageSpec }> = ({ spec 
                     <Roll from={cd.stat_from} to={cd.stat_to} t={cd.t0 + 0.45} t2={cd.t0 + 1.55} />
                   </div>
                   <div style={{ fontFamily: T.font.mono, fontWeight: 700, fontSize: 28, letterSpacing: "0.14em", color: INK }}>
-                    {cd.stat_unit}
+                    <HighlighterSweep t0={cd.t0 + 0.75} dur={0.4} theme={theme}>{cd.stat_unit}</HighlighterSweep>
                   </div>
                 </div>
               ) : null}
