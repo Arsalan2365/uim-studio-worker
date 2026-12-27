@@ -1,6 +1,11 @@
 name: UIM V2 POC Remotion Render (v2/dev)
 
 on:
+  push:
+    branches: [v2/dev]
+    paths:
+      - ".github/workflows/uim_v2_poc_render.yml"
+      - "vintage_dossier/00-setup/engine/src/videos/v2_poc/**"
   workflow_dispatch:
 
 jobs:
