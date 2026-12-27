@@ -785,7 +785,31 @@ def detect_voice_pauses(vo_wav: pathlib.Path | None) -> list[float]:
         return []
 
 
-def align_cue_time(narration: str, cue: str, duration: float, pauses: list[float]) -> float | None:
+_WHISPER_CACHE: dict[str, list[tuple[float, float, str]]] = {}
+
+def extract_whisper_segments(vo_wav: pathlib.Path | None) -> list[tuple[float, float, str]]:
+    if vo_wav is None or not vo_wav.exists():
+        return []
+    key = str(vo_wav.resolve())
+    if key in _WHISPER_CACHE:
+        return _WHISPER_CACHE[key]
+    segs: list[tuple[float, float, str]] = []
+    try:
+        from faster_whisper import WhisperModel
+        m = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+        raw_segs, _ = m.transcribe(str(vo_wav), beam_size=1, vad_filter=True)
+        for rs in raw_segs:
+            txt = (getattr(rs, "text", "") or "").strip()
+            if txt:
+                segs.append((round(float(rs.start), 2), round(float(rs.end), 2), txt))
+        print(f"[vintage_bridge] whisper synced {len(segs)} real speech segments")
+    except Exception as e:
+        print(f"[vintage_bridge] whisper unavailable, using pause-snap fallback: {e}")
+    _WHISPER_CACHE[key] = segs
+    return segs
+
+
+def align_cue_time(narration: str, cue: str, duration: float, pauses: list[float], vo_wav: pathlib.Path | None = None) -> float | None:
     """Map a verbatim spoken cue phrase in narration to its approximate spoken second, snapping to nearby pause."""
     nar = (narration or "").strip()
     c = (cue or "").strip()
@@ -797,6 +821,18 @@ def align_cue_time(narration: str, cue: str, duration: float, pauses: list[float
     cue_words = norm(c)
     if not nar_words or not cue_words:
         return None
+    if vo_wav is not None:
+        w_segs = extract_whisper_segments(vo_wav)
+        if w_segs:
+            cue_set_w = set(w for w in cue_words if len(w) >= 3)
+            if cue_set_w:
+                best_ov, best_t = 0, None
+                for seg_start, _seg_end, seg_txt in w_segs:
+                    ov = len(cue_set_w.intersection(norm(seg_txt)))
+                    if ov > best_ov:
+                        best_ov, best_t = ov, seg_start
+                if best_ov >= 1 and best_t is not None:
+                    return round(max(0.0, min(duration - 1.0, best_t)), 2)
     # Try exact substring window first, then best token-overlap window
     pos_idx: int | None = None
     cw_len = min(len(cue_words), len(nar_words))
@@ -886,7 +922,7 @@ def build_spec_and_timeline(
     # Compute cue-aligned start times for globe/photo/map when available
     aligned_beats: list[tuple[float, str]] = []
     for s_idx, kind in enumerate(order_seq[:3]):
-        cue_t = align_cue_time(narration, str(beat_cues.get(kind) or ""), dur, voice_pauses)
+        cue_t = align_cue_time(narration, str(beat_cues.get(kind) or ""), dur, voice_pauses, vo_wav=vo_wav)
         if cue_t is not None and cal_end <= cue_t <= max(cal_end + 6.0, pullback_start - 9.0):
             aligned_beats.append((cue_t, kind))
         else:
@@ -942,7 +978,7 @@ def build_spec_and_timeline(
     prev_ct = cards_start
     min_card_dwell = min(2.8, max(1.8, cards_span / max(1, n_cards)))
     for i, raw in enumerate(cards_raw):
-        cue_t = align_cue_time(narration, str(raw.get("spoken_cue") or raw.get("headline") or ""), dur, voice_pauses)
+        cue_t = align_cue_time(narration, str(raw.get("spoken_cue") or raw.get("headline") or ""), dur, voice_pauses, vo_wav=vo_wav)
         fallback_t = cards_start + i * per_card
         target_t = cue_t if (cue_t is not None and cal_end + 2.0 <= cue_t <= pullback_start - 2.0) else fallback_t
         max_ct = max(prev_ct, pullback_start - min_card_dwell * (n_cards - i))
@@ -995,8 +1031,18 @@ def build_spec_and_timeline(
         cam.append({"t": round(t0 + 0.55, 2), "x": cx, "y": cy, "z": 0.96, "tilt": 11 if i % 2 == 0 else 8, "roll": 0.7 if i % 2 == 0 else -0.7, "e": "io"})
         cam.append({"t": round(min(pullback_start - 0.35, t0 + per_card - 0.3), 2), "x": cx, "y": cy, "z": 1.07, "tilt": 6, "roll": 0.0, "e": "soft"})
 
-    cam.append({"t": round(pullback_start + 0.8, 2), "x": 1750, "y": -40, "z": 0.92, "tilt": 10, "roll": 0.0, "e": "io"})
-    cam.append({"t": dur, "x": 1750, "y": -40, "z": 1.04, "tilt": 7, "roll": 0.0, "e": "soft"})
+    if cards:
+        last_cd = cards[-1]
+        end_x, end_y, end_z, end_tilt = last_cd["x"], last_cd["y"] - 40, 0.96, 8
+    elif act_order and act_order[-1] == "map":
+        end_x, end_y, end_z, end_tilt = 1050, 1780, 0.86, 12
+    elif act_order and act_order[-1] == "photo":
+        end_x, end_y, end_z, end_tilt = 3480, -40, 1.08, 2
+    else:
+        end_x, end_y, end_z, end_tilt = 1750, -40, 0.92, 10
+    end_roll = -0.8 if (ch_idx % 2 == 0) else 0.8
+    cam.append({"t": round(pullback_start + 0.8, 2), "x": end_x, "y": end_y, "z": end_z, "tilt": end_tilt, "roll": end_roll, "e": "io"})
+    cam.append({"t": dur, "x": end_x, "y": end_y, "z": round(end_z + 0.08, 2), "tilt": max(0, end_tilt - 3), "roll": 0.0, "e": "soft"})
     sfx.append({"name": "pen", "t": round(pullback_start + 0.45, 2), "gain": 0.46})
 
     raw_date = pkg.get("date") or {}
@@ -1017,6 +1063,7 @@ def build_spec_and_timeline(
         "t0": dio_start,
         "t1": dio_end,
         "photo_file": photo_file,
+        "photo_treatment": str(pkg.get("photo_treatment") or "archival_sepia"),
     }
 
     spec = {
@@ -1032,6 +1079,7 @@ def build_spec_and_timeline(
         "opener_variant": str(opener_style),
         "desk_tint": desk_tint,
         "act_order": act_order,
+        "kinetic_mode": str(pkg.get("kinetic_mode") or "ink_settle"),
         "date": {"year": year, "month": month, "day": day},
         "geo": geo_clean,
         "diorama": diorama,
