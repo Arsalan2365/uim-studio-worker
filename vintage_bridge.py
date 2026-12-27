@@ -307,12 +307,12 @@ def generate_chapter_package(
         "Return strict JSON ONLY with ALL these keys:\n"
         "{\n"
         '  "narration": "Full spoken chapter narration",\n'
-        '  "beat_order": ["globe", "photo", "map"],
-  "beat_cues": {
-    "globe": "exact 3-6 verbatim words from narration where the global location/route should appear",
-    "photo": "exact 3-6 verbatim words from narration where the archival scene/photo should appear",
-    "map": "exact 3-6 verbatim words from narration where the detailed regional map should appear"
-  },\n'
+        '  "beat_order": ["globe", "photo", "map"],\n'
+        '  "beat_cues": {\n'
+        '    "globe": "exact 3-6 verbatim words from narration where the global location/route should appear",\n'
+        '    "photo": "exact 3-6 verbatim words from narration where the archival scene/photo should appear",\n'
+        '    "map": "exact 3-6 verbatim words from narration where the detailed regional map should appear"\n'
+        '  },\n'
         '  "subtitle": "3-5 UPPERCASE WORDS",\n'
         '  "date": {"year": <actual historical year integer, e.g. 125 for Roman Pantheon or 1912 for Titanic>, "month": <1-12>, "day": <1-31>},\n'
         '  "geo": {\n'
