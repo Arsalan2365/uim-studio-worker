@@ -1456,12 +1456,14 @@ def cmd_stitch(args: argparse.Namespace) -> int:
     try:
         di = _load("vb_di", "uim_v2/duration_integrity.py")
         _dp_path = wd / "duration_plan.json"
-        _dp_map = {}
-        if _dp_path.exists():
-            _dp_raw = json.loads(_dp_path.read_text(encoding="utf-8"))
-            for _ce in (_dp_raw.get("chapters") or []):
-                if isinstance(_ce, dict) and _ce.get("id"):
-                    _dp_map[str(_ce["id"])] = _ce
+        _expected_ids = [str(_c.get("id", f"ch{_i:02d}")) for _i, _c in enumerate(manifest.get("chapters") or [])]
+        _dp_map, _dp_reject_reasons = di.validate_duration_plan(
+            _dp_path,
+            expected_job_id=str(manifest.get("job_id") or ""),
+            expected_chapter_ids=_expected_ids,
+        )
+        if _dp_reject_reasons:
+            print(f"[duration_integrity] duration_plan rejected: {','.join(_dp_reject_reasons)}")
         _st_entries = []
         for _idx, _ch in enumerate(manifest.get("chapters") or []):
             _cid = str(_ch.get("id", f"ch{_idx:02d}"))
@@ -1487,6 +1489,8 @@ def cmd_stitch(args: argparse.Namespace) -> int:
             final_video_sec=_final_probe.get("duration_sec"),
             manifest_total_duration_sec=float(manifest.get("total_duration") or 0.0),
             job_id=str(manifest.get("job_id") or ""),
+            allow_manifest_fallback=False,
+            extra_reasons=_dp_reject_reasons,
         )
         (out_dir / "duration_report.json").write_text(json.dumps(duration_report, indent=2), encoding="utf-8")
         print(di.format_duration_log_line(duration_report))
