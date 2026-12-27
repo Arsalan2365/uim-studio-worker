@@ -60,6 +60,8 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg rubberband-cli curl >/dev/null
           pip install -q numpy pillow scipy soundfile pyloudnorm requests google-api-python-client google-auth
+      - name: Ensure faster-whisper for real voiceover timestamps
+        run: python3 -c "import faster_whisper" 2>/dev/null || pip install --no-cache-dir --quiet faster-whisper || true
       - id: run_plan
         name: Build chapter outline, real Natural Earth geo.json, Charon TTS & -14 LUFS SFX per chapter
         env:
