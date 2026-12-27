@@ -365,7 +365,7 @@ def build_real_geo_json(geo_in: dict[str, Any], out_geo_path: pathlib.Path) -> d
         "python3", str(make_geo), str(out_geo_path),
         "--globe-borders", ",".join(globe_borders),
         "--detail", ",".join(detail),
-        "--box", ",".join(str(v) for v in box),
+        "--box=" + ",".join(str(v) for v in box),
         "--maps", str(MAPS_DIR),
     ]
     res = subprocess.run(cmd, check=True, capture_output=True, text=True)
