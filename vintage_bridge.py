@@ -19,6 +19,7 @@ each muxes its own stereo audio, and stitch performs a fast lossless FFmpeg conc
 from __future__ import annotations
 
 import argparse
+import os
 import vintage_critic as vc
 import importlib.util
 import json
