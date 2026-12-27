@@ -86,6 +86,7 @@ jobs:
           name: uim-vintage-plan
           path: |
             /tmp/uim_vintage_work/plan_meta.json
+            /tmp/uim_vintage_work/duration_plan.json
             /tmp/uim_vintage_work/ch*/spec.json
             /tmp/uim_vintage_work/ch*/geo.json
             /tmp/uim_vintage_work/ch*/timeline.json
