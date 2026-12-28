@@ -36,14 +36,15 @@ jobs:
 
       - name: Install Python beta dependencies
         run: |
-          python3 -m venv /tmp/uim_venv
-          /tmp/uim_venv/bin/pip install --upgrade pip pillow numpy
+          python3 --version
+          ffmpeg -version | head -n 1
+          python3 -m pip install --break-system-packages --no-cache-dir pillow numpy
 
       - name: Run 6-chapter episode pipeline (Charon TTS -> Plan -> Render -> QA)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          /tmp/uim_venv/bin/python -m uim_engine_v2.editing.episode_pipeline \
+          python3 -m uim_engine_v2.editing.episode_pipeline \
             --episode "${{ inputs.episode_path || 'episodes/constantinople_1453_4min.json' }}" \
             --plates-dir "vintage_dossier/00-setup/engine/public/v2_poc" \
             --output-dir "/tmp/uim_v2_4min" \
