@@ -1,6 +1,15 @@
 name: UIM V2 Beta 4-Min Constantinople Production (v2/dev)
 
 on:
+  push:
+    branches:
+      - v2/dev
+    paths:
+      - "episodes/constantinople_1453_4min.json"
+      - "uim_engine_v2/editing/**"
+      - "uim_engine_v2/visual_memory/**"
+      - "uim_engine_v2/acquisition/**"
+      - ".github/workflows/uim_v2_beta_4min.yml"
   workflow_dispatch:
     inputs:
       episode_path:
@@ -33,7 +42,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 -m uim_engine_v2.editing.episode_pipeline \
-            --episode "${{ inputs.episode_path }}" \
+            --episode "${{ inputs.episode_path || 'episodes/constantinople_1453_4min.json' }}" \
             --plates-dir "vintage_dossier/00-setup/engine/public/v2_poc" \
             --output-dir "/tmp/uim_v2_4min" \
             --strict-qa
