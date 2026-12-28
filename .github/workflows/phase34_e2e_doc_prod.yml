@@ -1,0 +1,215 @@
+name: Phase 3.4 Full 6-Chapter Documentary Production (Isolated)
+
+on:
+  push:
+    branches:
+      - feat/phase34-e2e-doc-prod
+    paths:
+      - "uim_engine_v2/editing/gemini_tts.py"
+      - "uim_engine_v2/editing/episode_pipeline.py"
+      - "uim_engine_v2/tests/test_gemini_tts_phase33.py"
+      - "uim_engine_v2/tests/test_phase34_e2e_readiness.py"
+      - ".github/workflows/phase34_e2e_doc_prod.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  produce-6chapter-doc:
+    if: github.ref == 'refs/heads/feat/phase34-e2e-doc-prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase34-e2e-doc-prod
+
+      - name: Record resource limits
+        run: |
+          echo "CPUs: $(nproc)"
+          free -h
+          df -h /tmp .
+
+      - name: Verify exact Phase 3.3 verified SHA-256 hashes
+        run: |
+          echo "ea60279b88efd5d3b847fd7a1428da908043e3fcc4bfa5891cf1c6f38bb0b912  uim_engine_v2/editing/gemini_tts.py" | sha256sum -c -
+          echo "64ef39d1648537825f24eea3891ab28203358eea982f45de3c7a6c8d6b7ba63d  uim_engine_v2/editing/episode_pipeline.py" | sha256sum -c -
+          echo "adbb3fd691e1dead62afe19e4c040f10e2ddca4b3205d5f82219181d0a2613b9  uim_engine_v2/tests/test_gemini_tts_phase33.py" | sha256sum -c -
+
+      - name: Install Python deps
+        run: python3 -m pip install --break-system-packages --no-cache-dir pillow numpy
+
+      - name: Run full unit test suite (existing + Phase 3.3 + Phase 3.4)
+        run: python3 -m unittest discover -s uim_engine_v2/tests -p "test_*.py" -v
+
+      - name: Run 6-chapter Constantinople 1453 production (Gemini 3.8 Flash TTS Charon)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/uim_v2_p34
+          python3 -m uim_engine_v2.editing.episode_pipeline \
+            --episode "episodes/constantinople_1453_4min.json" \
+            --plates-dir "vintage_dossier/00-setup/engine/public/v2_poc" \
+            --output-dir "/tmp/uim_v2_p34" \
+            --strict-qa
+
+      - name: Two-pass FFmpeg loudnorm mastering (-14 LUFS / -1.5 dBTP) & full QA
+        run: |
+          python3 - << 'PY'
+          import hashlib, json, re, subprocess, numpy as np
+          from pathlib import Path
+
+          out_dir = Path("/tmp/uim_v2_p34")
+          mp4s = sorted(out_dir.glob("*_1080p.mp4"))
+          assert len(mp4s) == 1, f"Expected 1 MP4, found {mp4s}"
+          raw_mp4 = mp4s[0]
+          master_mp4 = out_dir / "constantinople_1453_phase34_master_1080p_24fps.mp4"
+
+          # Pass 1: measure loudness
+          p1 = subprocess.run(
+              ["ffmpeg", "-i", str(raw_mp4), "-vn", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
+              capture_output=True, text=True, check=True,
+          )
+          before = json.loads(re.search(r'\{\s*"input_i"[\s\S]*?\}', p1.stderr).group(0))
+
+          # Pass 2: linear loudnorm with lossless video copy
+          af = (
+              f"loudnorm=I=-14:TP=-1.5:LRA=11:"
+              f"measured_I={before['input_i']}:measured_TP={before['input_tp']}:"
+              f"measured_LRA={before['input_lra']}:measured_thresh={before['input_thresh']}:"
+              f"offset={before['target_offset']}:linear=true:print_format=summary"
+          )
+          subprocess.run(
+              ["ffmpeg", "-y", "-v", "error", "-i", str(raw_mp4), "-c:v", "copy",
+               "-af", af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(master_mp4)],
+              check=True,
+          )
+
+          # Re-measure final mastered loudness
+          p2 = subprocess.run(
+              ["ffmpeg", "-i", str(master_mp4), "-vn", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
+              capture_output=True, text=True, check=True,
+          )
+          after = json.loads(re.search(r'\{\s*"input_i"[\s\S]*?\}', p2.stderr).group(0))
+
+          # ffprobe streams & A/V sync
+          probe = json.loads(subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_entries",
+              "stream=index,codec_type,codec_name,width,height,r_frame_rate,start_time,duration,nb_frames,sample_rate,channels,bit_rate",
+              "-of", "json", str(master_mp4)
+          ], text=True))
+          v_st = [s for s in probe["streams"] if s["codec_type"] == "video"][0]
+          a_st = [s for s in probe["streams"] if s["codec_type"] == "audio"][0]
+          av_start_delta = abs(float(v_st["start_time"]) - float(a_st["start_time"]))
+          av_dur_delta = abs(float(v_st["duration"]) - float(a_st["duration"]))
+
+          # blackdetect & freezedetect
+          bf = subprocess.run(
+              ["ffmpeg", "-v", "info", "-i", str(master_mp4),
+               "-vf", "blackdetect=d=0.1:pix_th=0.05,freezedetect=n=0.003:d=0.5", "-f", "null", "-"],
+              capture_output=True, text=True,
+          ).stderr
+          black_count = len(re.findall(r"black_start:", bf))
+          freeze_count = len(re.findall(r"freeze_start:", bf))
+
+          # Validate all 6 generated Charon WAVs
+          wavs = sorted(out_dir.rglob("*_charon.wav"))
+          wav_checks = []
+          for w in wavs:
+              wp = json.loads(subprocess.check_output([
+                  "ffprobe", "-v", "error", "-show_entries",
+                  "stream=codec_name,sample_rate,channels,bits_per_sample,duration",
+                  "-of", "json", str(w)
+              ], text=True))["streams"][0]
+              pcm = subprocess.check_output(
+                  ["ffmpeg", "-v", "error", "-i", str(w), "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"]
+              )
+              x = np.frombuffer(pcm, dtype=np.float32)
+              rms_db = float(20 * np.log10(np.sqrt(np.mean(x**2) + 1e-12)))
+              peak_db = float(20 * np.log10(np.max(np.abs(x) + 1e-12)))
+              clipped = int(np.sum(np.abs(x) >= 0.9999))
+              wav_checks.append({
+                  "file": w.name,
+                  "codec": wp["codec_name"],
+                  "sample_rate": int(wp["sample_rate"]),
+                  "channels": int(wp["channels"]),
+                  "duration_sec": round(float(wp["duration"]), 3),
+                  "rms_db": round(rms_db, 2),
+                  "peak_db": round(peak_db, 2),
+                  "clipped_samples": clipped,
+                  "non_silent": rms_db > -50.0,
+                  "sha256": hashlib.sha256(w.read_bytes()).hexdigest(),
+                  "size_bytes": w.stat().st_size,
+              })
+
+          av_sync = {
+              "video": v_st,
+              "audio": a_st,
+              "start_offset_sec": round(av_start_delta, 4),
+              "duration_delta_sec": round(av_dur_delta, 4),
+              "within_tolerance": av_dur_delta <= 0.25 and av_start_delta <= 0.1,
+          }
+          (out_dir / "av_sync_report.json").write_text(json.dumps(av_sync, indent=2))
+
+          final_qa = {
+              "master_mp4": master_mp4.name,
+              "master_mp4_bytes": master_mp4.stat().st_size,
+              "master_mp4_sha256": hashlib.sha256(master_mp4.read_bytes()).hexdigest(),
+              "loudnorm_before": before,
+              "loudnorm_after": after,
+              "av_sync": av_sync,
+              "black_frames": black_count,
+              "freeze_segments": freeze_count,
+              "wav_count": len(wav_checks),
+              "all_wavs_non_silent": all(w["non_silent"] for w in wav_checks),
+              "wav_checks": wav_checks,
+          }
+          final_qa["upload_ready"] = (
+              len(wav_checks) == 6
+              and final_qa["all_wavs_non_silent"]
+              and black_count == 0
+              and av_sync["within_tolerance"]
+              and float(after.get("input_tp", 0.0)) <= -1.0
+          )
+          (out_dir / "final_qa_report.json").write_text(json.dumps(final_qa, indent=2))
+
+          # Build SHA-256 manifest (never includes secrets)
+          manifest_lines = []
+          for fp in sorted(out_dir.rglob("*")):
+              if fp.is_file() and fp.name != "sha256_manifest.txt" and not fp.name.endswith(".pcm"):
+                  if fp.suffix in {".mp4", ".wav", ".json", ".jpg", ".png"}:
+                      manifest_lines.append(f"{hashlib.sha256(fp.read_bytes()).hexdigest()}  {fp.relative_to(out_dir)}")
+          (out_dir / "sha256_manifest.txt").write_text("\n".join(manifest_lines) + "\n")
+          print(json.dumps({
+              "upload_ready": final_qa["upload_ready"],
+              "master_mp4_bytes": final_qa["master_mp4_bytes"],
+              "duration": v_st["duration"],
+              "loudnorm_before_i": before["input_i"],
+              "loudnorm_after_i": after.get("input_i"),
+              "loudnorm_after_tp": after.get("input_tp"),
+              "av_dur_delta": av_sync["duration_delta_sec"],
+              "black_frames": black_count,
+              "freeze_segments": freeze_count,
+              "wav_count": len(wav_checks),
+          }, indent=2))
+          PY
+
+      - name: Upload Phase 3.4 full production artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase34-constantinople-1453-production
+          path: |
+            /tmp/uim_v2_p34/constantinople_1453_phase34_master_1080p_24fps.mp4
+            /tmp/uim_v2_p34/*_contact_sheet_3x3.jpg
+            /tmp/uim_v2_p34/qa_report.json
+            /tmp/uim_v2_p34/final_qa_report.json
+            /tmp/uim_v2_p34/av_sync_report.json
+            /tmp/uim_v2_p34/narration_metadata.json
+            /tmp/uim_v2_p34/beta_scene_manifest.json
+            /tmp/uim_v2_p34/sha256_manifest.txt
+            /tmp/uim_v2_p34/**/*_charon.wav
+          retention-days: 14
+          if-no-files-found: error
+EOF

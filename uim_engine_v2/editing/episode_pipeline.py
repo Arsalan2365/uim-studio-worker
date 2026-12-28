@@ -54,6 +54,12 @@ from uim_engine_v2.editing.beta_renderer import (
     _measure_wav_sec,
     _project_point,
 )
+from uim_engine_v2.editing.gemini_tts import (
+    DEFAULT_PRONUNCIATION_DICT,
+    GEMINI_TTS_PRIMARY_MODEL,
+    TTSConfig,
+    synthesize_with_gemini_tts,
+)
 from uim_engine_v2.editing.niche_profiles import NICHE_PROFILES
 from uim_engine_v2.editing.remotion_adapter import translate_beta_manifest_to_remotion
 from uim_engine_v2.visual_memory import TreatmentSignature, VisualMemoryLedger
@@ -69,7 +75,7 @@ SUPPORTED_ARCHETYPES = frozenset(
         "scientific_diagram",
     }
 )
-GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+GEMINI_TTS_MODEL = GEMINI_TTS_PRIMARY_MODEL
 
 
 def load_episode_spec(episode_path: Path) -> dict[str, Any]:
@@ -134,72 +140,24 @@ def validate_wav_file(wav_path: Path) -> float:
     return dur
 
 
-def synthesize_charon_tts(text: str, out_wav: Path, *, api_key: str) -> float:
-    """Synthesize real Charon narration using the existing Gemini TTS endpoint & convert PCM -> WAV."""
-    clean_key = (api_key or "").strip()
-    if not clean_key:
-        raise RuntimeError("GEMINI_API_KEY is missing; refusing to fabricate narration audio.")
-    if not text.strip():
-        raise ValueError("Cannot synthesize empty narration text.")
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent?key={clean_key}"
-    payload = {
-        "contents": [
-            {
-                "parts": [
-                    {
-                        "text": f"Read aloud in a calm, authoritative, cinematic documentary narrator voice:\n{text}"
-                    }
-                ]
-            }
-        ],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Charon"}}},
-        },
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+def synthesize_charon_tts(
+    text: str,
+    out_wav: Path,
+    *,
+    api_key: str,
+    tts_config: TTSConfig | None = None,
+    return_provenance: bool = False,
+) -> float | tuple[float, dict[str, Any]]:
+    """Synthesize real Charon narration using Gemini 3.8 TTS v1beta REST API."""
+    cfg = tts_config or TTSConfig(
+        primary_model=GEMINI_TTS_MODEL,
+        voice_name="Charon",
+        pronunciation_dict=dict(DEFAULT_PRONUNCIATION_DICT),
     )
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    candidates = body.get("candidates") or []
-    if not candidates:
-        raise RuntimeError("Gemini TTS returned no candidates.")
-    parts = candidates[0].get("content", {}).get("parts") or []
-    inline = parts[0].get("inlineData") if parts else None
-    if not inline or not inline.get("data"):
-        raise RuntimeError("Gemini TTS response missing inline audio data.")
-
-    out_wav.parent.mkdir(parents=True, exist_ok=True)
-    pcm_path = out_wav.with_suffix(".pcm")
-    pcm_path.write_bytes(base64.b64decode(inline["data"]))
-    try:
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "s16le",
-                "-ar",
-                "24000",
-                "-ac",
-                "1",
-                "-i",
-                str(pcm_path),
-                str(out_wav),
-            ],
-            check=True,
-        )
-    finally:
-        pcm_path.unlink(missing_ok=True)
-
-    return validate_wav_file(out_wav)
+    provenance = synthesize_with_gemini_tts(text, out_wav, api_key=api_key, config=cfg)
+    if return_provenance:
+        return float(provenance["duration_sec"]), provenance
+    return float(provenance["duration_sec"])
 
 
 def prepare_chapter_audio(
@@ -222,13 +180,16 @@ def prepare_chapter_audio(
     for sc in episode["scenes"]:
         sid = sc["scene_id"]
         wav_out = work_dir / f"{sid}_charon.wav"
+        prov: dict[str, Any] = {}
         if sid in overrides:
             src_wav = Path(overrides[sid])
             actual_sec = validate_wav_file(src_wav)
             wav_path = src_wav
             source = "provided_wav_override"
         else:
-            actual_sec = synthesize_charon_tts(sc["text"], wav_out, api_key=key)
+            actual_sec, prov = synthesize_charon_tts(
+                sc["text"], wav_out, api_key=key, return_provenance=True
+            )
             wav_path = wav_out
             source = "gemini_charon_tts"
 
@@ -251,6 +212,7 @@ def prepare_chapter_audio(
                 "target_duration_sec": float(sc["target_duration_sec"]),
                 "actual_duration_sec": round(actual_sec, 3),
                 "deviation_sec": round(actual_sec - float(sc["target_duration_sec"]), 3),
+                **({"tts_provenance": prov} if source == "gemini_charon_tts" else {}),
             }
         )
 
