@@ -1,4 +1,4 @@
-"""Read-only Wikimedia Commons connector preserving extmetadata license and attribution evidence."""
+"""Read-only Wikimedia Commons connector preserving extmetadata with honest partial status."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 import urllib.parse
 from typing import Any
 
-from .base import ConnectorItem, http_get_json
+from .base import ConnectorItem, MalformedResponseError, http_get_json
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -21,7 +21,7 @@ def _normalize_license(raw_short: str, raw_usage: str) -> tuple[str, str]:
         return "unknown", "missing_extmetadata_license"
     if "cc0" in joined:
         return "cc0", f"Wikimedia extmetadata: {raw_short or raw_usage}".strip()
-    if "public domain" in joined or re.search(r"\bpd[-\s]", joined) or joined.strip() == "pd":
+    if "public domain" in joined or re.search(r"\bpd-(?:old|us|self|art|ineligible|gov|author)", joined) or raw_short.strip().lower() == "pd":
         return "public_domain", f"Wikimedia extmetadata: {raw_short or raw_usage}".strip()
     if "cc by-sa" in joined or "cc-by-sa" in joined:
         return "cc_by_sa", f"Wikimedia extmetadata: {raw_short or raw_usage}".strip()
@@ -36,7 +36,7 @@ def search_wikimedia_commons(
     limit: int = 3,
     timeout: int = 25,
 ) -> tuple[list[ConnectorItem], list[dict[str, Any]]]:
-    """Return (items, failures) from Wikimedia Commons API. Never assumes PD without extmetadata."""
+    """Return (items, failures) from Wikimedia Commons API. Automated reads are ALWAYS partial/uncertain."""
     items: list[ConnectorItem] = []
     failures: list[dict[str, Any]] = []
     params = {
@@ -56,6 +56,17 @@ def search_wikimedia_commons(
         failures.append({"source_provider": "wikimedia_commons", "query": query, "source_url": url, "reason": str(exc)})
         return items, failures
 
+    if not isinstance(payload, dict):
+        failures.append(
+            {
+                "source_provider": "wikimedia_commons",
+                "query": query,
+                "source_url": url,
+                "reason": str(MalformedResponseError("Expected JSON object from Wikimedia Commons API")),
+            }
+        )
+        return items, failures
+
     if payload.get("error"):
         err = payload["error"]
         failures.append(
@@ -69,6 +80,17 @@ def search_wikimedia_commons(
         return items, failures
 
     pages = (payload.get("query") or {}).get("pages") or {}
+    if not isinstance(pages, dict):
+        failures.append(
+            {
+                "source_provider": "wikimedia_commons",
+                "query": query,
+                "source_url": url,
+                "reason": "malformed_pages_object",
+            }
+        )
+        return items, failures
+
     for _, page in pages.items():
         ii_list = page.get("imageinfo") or []
         if not ii_list:
@@ -98,12 +120,10 @@ def search_wikimedia_commons(
         date_orig = _strip_html((ext.get("DateTimeOriginal") or {}).get("value", "")) or None
         lic_status, lic_evidence = _normalize_license(raw_short, raw_usage)
 
-        if lic_status == "unknown":
-            ver_status = "uncertain"
-        elif lic_status in ("cc_by", "cc_by_sa") and not attribution:
-            ver_status = "partial"
-        else:
-            ver_status = "verified"
+        # Stage 1.1: Automated extmetadata extraction MUST NOT claim "verified" without source-page review.
+        ver_status = "uncertain" if lic_status == "unknown" else "partial"
+        mime = ii.get("mime", "")
+        asset_type = "diagram" if mime == "image/svg+xml" else ("document" if mime == "application/pdf" else "archival_media")
 
         items.append(
             ConnectorItem(
@@ -111,14 +131,14 @@ def search_wikimedia_commons(
                 title=page.get("title", ""),
                 source_url=file_url,
                 source_page_url=page_url,
-                asset_type="archival_photo",
+                asset_type=asset_type,
                 authenticity_class="archival" if lic_status != "unknown" else "unknown",
                 license_status=lic_status,
                 license_evidence=lic_evidence,
                 attribution_text=attribution,
                 source_verification_status=ver_status,
                 historical_date=date_orig,
-                mime_type=ii.get("mime", ""),
+                mime_type=mime,
                 width=ii.get("width"),
                 height=ii.get("height"),
                 material_uncertainty="Automated extmetadata read; verify original archive page before publication.",

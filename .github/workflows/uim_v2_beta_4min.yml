@@ -1,0 +1,52 @@
+name: UIM V2 Beta 4-Min Constantinople Production (v2/dev)
+
+on:
+  workflow_dispatch:
+    inputs:
+      episode_path:
+        description: "Episode spec JSON path inside repository"
+        required: false
+        default: "episodes/constantinople_1453_4min.json"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render-4min-beta:
+    if: github.ref == 'refs/heads/v2/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - name: Checkout v2/dev exclusively
+        uses: actions/checkout@v4
+        with:
+          ref: v2/dev
+
+      - name: Install Python beta dependencies
+        run: python3 -m pip install --upgrade pip pillow numpy
+
+      - name: Run 6-chapter episode pipeline (Charon TTS -> Plan -> Render -> QA)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -m uim_engine_v2.editing.episode_pipeline \
+            --episode "${{ inputs.episode_path }}" \
+            --plates-dir "vintage_dossier/00-setup/engine/public/v2_poc" \
+            --output-dir "/tmp/uim_v2_4min" \
+            --strict-qa
+
+      - name: Upload 4-min MP4, QA JSON, narration metadata & 3x3 contact sheet
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-v2-beta-4min-constantinople
+          path: |
+            /tmp/uim_v2_4min/*_1080p.mp4
+            /tmp/uim_v2_4min/*_contact_sheet_3x3.jpg
+            /tmp/uim_v2_4min/qa_report.json
+            /tmp/uim_v2_4min/narration_metadata.json
+            /tmp/uim_v2_4min/beta_scene_manifest.json
+          retention-days: 14
+          if-no-files-found: error

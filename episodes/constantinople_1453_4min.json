@@ -1,0 +1,53 @@
+{
+  "schema": "uim.episode_spec.v1",
+  "episode_id": "uim_v2_c1453_4min_test",
+  "title": "How a 53-Day Siege Rewired the World (1453)",
+  "niche_id": "history",
+  "target_duration_sec": 240,
+  "tts_voice": "Charon",
+  "audio_status": "PENDING_CI_GEMINI_API_KEY",
+  "scenes": [
+    {
+      "scene_id": "c01_hook",
+      "archetype": "historical_environment",
+      "target_duration_sec": 35,
+      "badge": "SYNTHETIC RECONSTRUCTION · CONSTANTINOPLE · MAY 29, 1453",
+      "text": "At dawn on May twenty-ninth, fourteen fifty-three, a thousand years of Roman history had less than two hours left to live. Behind a triple line of stone that had broken twenty-two invading armies stood fewer than eight thousand exhausted defenders. Outside in the mist waited an Ottoman empire armed with the largest bronze cannon Europe had ever seen. For the final time, the ancient city of Constantinople braced for sunrise."
+    },
+    {
+      "scene_id": "c02_thesis",
+      "archetype": "kinetic_thesis",
+      "target_duration_sec": 35,
+      "badge": "EDITORIAL MOTION GRAPHIC · 53-DAY SIEGE THESIS",
+      "text": "This is not simply the story of a medieval city falling. It is the story of how a rejected weapon designer, an impossible overland engineering gamble, and a single collapsing line permanently rewired the map between Europe and Asia. Fifty-three days of siege shattered a thousand-year border, closed old imperial crossroads, and pushed rival kingdoms westward across open oceans. Every decision came down to geometry, bronze, and nerve."
+    },
+    {
+      "scene_id": "c03_geography",
+      "archetype": "geographic_theater",
+      "target_duration_sec": 38,
+      "badge": "SYNTHETIC RELIEF CARTOGRAPHY · BOSPHORUS & GOLDEN HORN",
+      "text": "To understand why Constantinople survived a full millennium, look closely at the shape of the ground. Built on a jagged triangular peninsula, two entire sides were armored by deep water and fierce coastal currents — the Sea of Marmara to the south, and the sheltered inlet called the Golden Horn to the north. Only one western flank touched dry land, sealed by the mighty Theodosian Walls: a sixty-foot moat, an outer parapet, and massive forty-foot inner towers."
+    },
+    {
+      "scene_id": "c04_cannon",
+      "archetype": "architectural_cutaway",
+      "target_duration_sec": 44,
+      "badge": "SYNTHETIC CUTAWAY · URBAN'S SIEGE ARTILLERY",
+      "text": "When the Hungarian engineer Urban offered his giant cannon design to Emperor Constantine eleven months earlier, the treasury could not afford the bronze or the oxen to haul it. Sultan Mehmed the Second paid double and demanded a barrel twenty-seven feet long, firing twelve-hundred-pound stone spheres. It could fire only a few times a day because the bronze had to cool, giving defenders desperate hours to pack dirt and barrels into every jagged breach. Still, stone built to stop battering rams was never designed for kinetic artillery."
+    },
+    {
+      "scene_id": "c05_overland_fleet",
+      "archetype": "geographic_theater",
+      "target_duration_sec": 45,
+      "badge": "SYNTHETIC MAP ILLUSTRATION · GOLDEN HORN CHAIN & OVERLAND HAUL",
+      "text": "Across the mouth of the Golden Horn stretched a massive iron boom chain, keeping the Ottoman navy locked outside the weaker northern seawall. In late April, Mehmed gambled on pure engineering theater. Crews cleared a greased timber road over the hills of Galata, dragged roughly seventy ships out of the Bosphorus under cover of darkness, and lowered them directly into the sheltered harbor behind the chain. At sunrise, defenders woke to find the entire northern flank exposed without a single link of that iron chain ever snapping."
+    },
+    {
+      "scene_id": "c06_aftermath",
+      "archetype": "archival_document",
+      "target_duration_sec": 43,
+      "badge": "EDITORIAL SUMMARY · POST-1453 TRADE REALIGNMENT",
+      "text": "When the final breach opened before dawn on May twenty-ninth, the fall of one fortress altered global trade routes for centuries. Venetian and Genoese merchants faced higher tolls and uncertain access along old eastern corridors to silk and spice markets. Iberian monarchs funded open-ocean voyages seeking direct sea lanes around Africa and across the Atlantic. The medieval world did not end because one wall crumbled overnight — it ended because gunpowder, logistics, and geography finally aligned against a thousand-year border."
+    }
+  ]
+}

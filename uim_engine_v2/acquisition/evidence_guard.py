@@ -1,10 +1,40 @@
-"""Hard Evidence Guard enforcing provenance, licensing, and disclosure rules."""
+"""Hard Evidence Guard enforcing provenance, licensing, authenticity, and disclosure rules.
+
+NOTE: Automated provider-token and metadata-consistency checks CANNOT independently prove
+that an asset is historically authentic. They exist strictly to block known contradictions,
+prevent restricted assets from entering the registry, and enforce mandatory AI disclosure.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .schemas import ATTRIBUTION_REQUIRED_LICENSES, AssetRecord, validate_asset_record
+from .schemas import (
+    ATTRIBUTION_REQUIRED_LICENSES,
+    LICENSE_EVIDENCE_REQUIRED_STATUSES,
+    AssetRecord,
+    validate_asset_record,
+)
+
+_SYNTHETIC_PROVIDER_TOKENS: tuple[str, ...] = (
+    "flux",
+    "nano_banana",
+    "gemini_image",
+    "image_gen",
+    "synthetic",
+    "midjourney",
+    "dalle",
+    "stable_diffusion",
+    "sdxl",
+    "ideogram",
+)
+
+_DISCLOSURE_AI_MARKERS: tuple[str, ...] = (
+    "ai reconstruction",
+    "ai-generated",
+    "ai generated",
+    "synthetic",
+)
 
 
 @dataclass(frozen=True)
@@ -14,7 +44,7 @@ class EvidenceViolation:
 
 
 def check_evidence_policy(record: AssetRecord) -> list[EvidenceViolation]:
-    """Return all policy violations; non-empty list means the asset MUST NOT be promoted as verified evidence."""
+    """Return all policy violations; non-empty list blocks registration, reload, and manifest validation."""
     violations: list[EvidenceViolation] = []
 
     for err in validate_asset_record(record):
@@ -35,9 +65,11 @@ def check_evidence_policy(record: AssetRecord) -> list[EvidenceViolation]:
                 message="Asset with unknown authenticity cannot be claimed as primary evidence.",
             )
         )
-    # Never allow synthetic provider markers masquerading as archival/primary.
-    provider_l = record.source_provider.lower()
-    if any(k in provider_l for k in ("flux", "nano_banana", "gemini_image", "image_gen", "synthetic")):
+
+    # Synthetic providers cannot masquerade as archival/primary evidence and must carry disclosure.
+    provider_l = (record.source_provider or "").lower()
+    is_known_synthetic_provider = any(tok in provider_l for tok in _SYNTHETIC_PROVIDER_TOKENS)
+    if is_known_synthetic_provider:
         if record.authenticity_class in ("primary_source", "archival"):
             violations.append(
                 EvidenceViolation(
@@ -45,7 +77,7 @@ def check_evidence_policy(record: AssetRecord) -> list[EvidenceViolation]:
                     message=f"Provider '{record.source_provider}' cannot be classified as '{record.authenticity_class}'.",
                 )
             )
-        if not record.disclosure_required or not record.disclosure_label.strip():
+        if not record.disclosure_required or not (isinstance(record.disclosure_label, str) and record.disclosure_label.strip()):
             violations.append(
                 EvidenceViolation(
                     code="synthetic_provider_missing_disclosure",
@@ -53,15 +85,56 @@ def check_evidence_policy(record: AssetRecord) -> list[EvidenceViolation]:
                 )
             )
 
-    # License clarity: downloadable != public domain.
-    if record.license_status in ("public_domain", "cc0", "government_pd") and not record.license_evidence.strip():
+    # Provider-agnostic metadata contradiction checks:
+    if record.license_status == "proprietary_generated":
+        if record.authenticity_class in ("primary_source", "archival"):
+            violations.append(
+                EvidenceViolation(
+                    code="contradictory_generated_license_authenticity",
+                    message="Generated license_status='proprietary_generated' contradicts primary_source/archival class.",
+                )
+            )
+        if not record.disclosure_required or not (isinstance(record.disclosure_label, str) and record.disclosure_label.strip()):
+            violations.append(
+                EvidenceViolation(
+                    code="generated_asset_missing_disclosure",
+                    message="Generated asset requires disclosure_required=True and non-empty disclosure_label.",
+                )
+            )
+
+    label_l = (record.disclosure_label or "").lower()
+    if any(m in label_l for m in _DISCLOSURE_AI_MARKERS) and record.authenticity_class in (
+        "primary_source",
+        "archival",
+    ):
+        violations.append(
+            EvidenceViolation(
+                code="contradictory_disclosure_authenticity",
+                message="AI/synthetic disclosure label contradicts primary_source/archival authenticity_class.",
+            )
+        )
+
+    if record.ai_confidence is not None and record.authenticity_class == "primary_source" and record.claimed_primary:
+        violations.append(
+            EvidenceViolation(
+                code="contradictory_ai_confidence_primary_claim",
+                message="Asset carrying ai_confidence cannot be claimed as unverified primary evidence.",
+            )
+        )
+
+    # License clarity: downloadable != public domain or cleared for use.
+    if record.license_status in LICENSE_EVIDENCE_REQUIRED_STATUSES and not (
+        isinstance(record.license_evidence, str) and record.license_evidence.strip()
+    ):
         violations.append(
             EvidenceViolation(
                 code="missing_license_evidence",
                 message=f"License '{record.license_status}' requires explicit license_evidence from source metadata.",
             )
         )
-    if record.license_status in ATTRIBUTION_REQUIRED_LICENSES and not record.attribution_text.strip():
+    if record.license_status in ATTRIBUTION_REQUIRED_LICENSES and not (
+        isinstance(record.attribution_text, str) and record.attribution_text.strip()
+    ):
         violations.append(
             EvidenceViolation(
                 code="missing_attribution",
