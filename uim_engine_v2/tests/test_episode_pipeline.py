@@ -66,18 +66,23 @@ class TestEpisodePipelineAndCI(unittest.TestCase):
                 validate_wav_file(bad_wav)
 
     def test_prepare_chapter_audio_preserves_order_and_real_duration(self) -> None:
-        repo_root = Path("/working_dir/c_2d0580df2d6397be")
-        vo_dir = repo_root / "user_uploaded_files" / "ttl=63d" / "tool_generated"
+        import wave
         ep = load_episode_spec(ROOT / "episodes" / "constantinople_1453_4min.json")
-        # Use real existing WAV solely to verify ffprobe measurement & honest deviation math
-        real_wav = vo_dir / "poc_s01_hook.wav"
-        overrides = {s["scene_id"]: real_wav for s in ep["scenes"]}
         with tempfile.TemporaryDirectory() as td:
-            scenes, meta = prepare_chapter_audio(ep, Path(td), wav_overrides=overrides, api_key="")
+            td_path = Path(td)
+            # Generate valid portable WAV fixture (2.5s, 24kHz mono 16-bit PCM)
+            sample_wav = td_path / "fixture_chapter.wav"
+            with wave.open(str(sample_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(24000)
+                wf.writeframes(b"\x00\x00" * int(24000 * 2.5))
+            overrides = {s["scene_id"]: sample_wav for s in ep["scenes"]}
+            scenes, meta = prepare_chapter_audio(ep, td_path / "out", wav_overrides=overrides, api_key="")
             self.assertEqual(len(scenes), 6)
             self.assertEqual([s["scene_id"] for s in scenes], [s["scene_id"] for s in ep["scenes"]])
             self.assertEqual(meta["chapter_count"], 6)
-            self.assertAlmostEqual(meta["actual_duration_sec"], 35.28 * 6, delta=0.5)
+            self.assertAlmostEqual(meta["actual_duration_sec"], 2.5 * 6, delta=0.5)
             self.assertNotEqual(meta["deviation_from_target_sec"], 0.0)
 
     def test_missing_plates_rejected_before_render(self) -> None:
