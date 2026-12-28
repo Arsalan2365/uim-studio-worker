@@ -5,6 +5,7 @@ on:
     branches:
       - feat/phase37-prod-validation
     paths:
+      - "uim_engine_v2/context/**"
       - "uim_engine_v2/routing/**"
       - "uim_engine_v2/visual_intelligence/**"
       - "uim_engine_v2/editing/episode_pipeline.py"
