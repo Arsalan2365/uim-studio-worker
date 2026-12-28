@@ -63,6 +63,20 @@ from uim_engine_v2.editing.gemini_tts import (
 from uim_engine_v2.editing.niche_profiles import NICHE_PROFILES
 from uim_engine_v2.editing.remotion_adapter import translate_beta_manifest_to_remotion
 from uim_engine_v2.visual_memory import TreatmentSignature, VisualMemoryLedger
+from uim_engine_v2.routing.specialist_router import (
+    FORBIDDEN_PAID_MODELS,
+    MODEL_REGISTRY,
+    ROLE_POOLS,
+    choose_transcription_backend,
+)
+from uim_engine_v2.visual_intelligence.world_blueprint import (
+    UnifiedWorldLedger,
+    VisualBudgetGuard,
+    build_hierarchical_blueprint,
+    compute_camera_transform,
+    compute_kinetic_text_state,
+    parse_hex_rgb,
+)
 
 EPISODE_SCHEMA = "uim.episode_spec.v1"
 SUPPORTED_ARCHETYPES = frozenset(
@@ -315,6 +329,45 @@ def run_episode_pipeline(
     manifest_path = out / "beta_scene_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
+    # Phase 3.6.1: Wire hierarchical visual blueprint, world ledger dedupe & specialist model manifest
+    world_ledger = UnifiedWorldLedger(window_size=3, ledger_path=out / "phase36_world_ledger.json")
+    world_dup_warnings: list[str] = []
+    for plate_file in sorted(Path(plates_dir).glob("*")):
+        if plate_file.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            ok_img, dup_reason = world_ledger.register_image(plate_file, scene_id=plate_file.stem)
+            if not ok_img:
+                world_dup_warnings.append(f"{plate_file.name}:{dup_reason}")
+    visual_blueprint = build_hierarchical_blueprint(
+        episode_id=episode["episode_id"],
+        niche=episode["niche_id"],
+        chapters=prepared_scenes,
+        world_ledger=world_ledger,
+        budget_guard=VisualBudgetGuard(max_blueprint_calls=4, total_visual_rpd=40),
+        memory_ledger=ledger,
+        provenance_label="phase36_episode_pipeline_bridge",
+    )
+    blueprint_path = out / "phase36_world_blueprint.json"
+    blueprint_dict = visual_blueprint.to_dict()
+    blueprint_dict["duplicate_plate_warnings"] = world_dup_warnings
+    blueprint_path.write_text(json.dumps(blueprint_dict, indent=2), encoding="utf-8")
+    world_ledger.save()
+
+    total_planned_sec = sum(float(s.get("duration_sec", 0.0)) for s in prepared_scenes)
+    tx_decision = choose_transcription_backend(audio_duration_sec=total_planned_sec, prefer_zero_quota=True)
+    routing_manifest_path = out / "phase36_model_routing_manifest.json"
+    routing_manifest = {
+        "phase": "3.6.1",
+        "episode_id": episode["episode_id"],
+        "free_only_enforced": True,
+        "paid_models_forbidden_count": len(FORBIDDEN_PAID_MODELS),
+        "role_pools": {k: list(v) for k, v in ROLE_POOLS.items()},
+        "verified_model_count": len(MODEL_REGISTRY),
+        "transcription_backend": tx_decision.backend,
+        "transcription_reason": tx_decision.reason,
+        "distributed_quota_note": "Local atomic fcntl.flock ledger per runner; global cross-runner enforcement requires external KV/DB.",
+    }
+    routing_manifest_path.write_text(json.dumps(routing_manifest, indent=2), encoding="utf-8")
+
     # Save Remotion-translated spec for parity (without claiming ShotPlayer.tsx renders unsupported archetypes)
     remotion_spec = translate_beta_manifest_to_remotion(
         manifest, fps=FPS, aspect_ratio="16:9", audio_src="narration_mix.wav", strict_shot_player=False
@@ -345,6 +398,9 @@ def run_episode_pipeline(
     p_cut = loaded_plates["plate_s02_cutaway"]
     p_relief = loaded_plates["plate_s03_relief"]
 
+    bp_scenes_by_id: dict[str, dict[str, Any]] = {
+        str(s.get("scene_id", "")): s for s in blueprint_dict.get("scenes", [])
+    }
     all_beats = [b for sc in manifest["scenes"] for b in sc["beats"]]
     boundaries: list[tuple[float, float, dict[str, Any]]] = []
     cur = 0.0
@@ -383,16 +439,29 @@ def run_episode_pipeline(
             badge = sc["evidence_badge"]
             arch = sc["archetype"]
             sid = sc["scene_id"]
+            bp_sc = bp_scenes_by_id.get(sid) or {}
+            bp_colors = bp_sc.get("color_system") or {}
+            bp_bundle = bp_sc.get("style_bundle") or {}
+            bp_mood_rgb = parse_hex_rgb(bp_colors.get("mood_60"), (16, 15, 13))
+            bp_hook_rgb = parse_hex_rgb(bp_colors.get("hook_10"), (212, 163, 89))
+            bp_subj_rgb = parse_hex_rgb(bp_colors.get("subject_30"), (248, 243, 233))
+            bp_zoom, bp_fx, bp_fy = compute_camera_transform(
+                str(bp_bundle.get("camera_move", "slow_dolly_push")), frac
+            )
+            bp_alpha, bp_ox, bp_oy, bp_bar = compute_kinetic_text_state(
+                str(bp_bundle.get("text_animation", "kinetic_mask_rise")), lt, dur
+            )
 
             if active_idx == 0 or (arch == "historical_environment"):
                 if frac < 0.52:
                     p = frac / 0.52
-                    base = _crop_ken_burns(p_aerial, zoom=1.02 + 0.14 * _ease_in_out(p), fx=0.48 + 0.04 * p, fy=0.46)
-                    a = _ease_out_cubic(min(1.0, lt / 1.3))
-                    od.text((92, 160), "MAY 29, 1453", fill=(212, 163, 89, int(245 * a)), font=f_sub)
-                    od.line((92, 200, 92 + int(220 * a), 200), fill=(212, 163, 89, int(245 * a)), width=3)
-                    od.text((92, 218), "CONSTANTINOPLE", fill=(248, 243, 233, int(245 * a)), font=f_title)
-                    od.text((96, 306), "1,000 YEARS OF ROMAN HISTORY  ·  FINAL DAWN", fill=(224, 216, 202, int(220 * a)), font=f_small)
+                    z0, fx0, fy0 = compute_camera_transform(str(bp_bundle.get("camera_move", "slow_dolly_push")), p)
+                    base = _crop_ken_burns(p_aerial, zoom=z0, fx=fx0, fy=fy0)
+                    a = bp_alpha
+                    od.text((92 + bp_ox, 160 + bp_oy), "MAY 29, 1453", fill=(*bp_hook_rgb, int(245 * a)), font=f_sub)
+                    od.line((92 + bp_ox, 200 + bp_oy, 92 + bp_ox + int(220 * bp_bar), 200 + bp_oy), fill=(*bp_hook_rgb, int(245 * a)), width=3)
+                    od.text((92 + bp_ox, 218 + bp_oy), "CONSTANTINOPLE", fill=(*bp_subj_rgb, int(245 * a)), font=f_title)
+                    od.text((96 + bp_ox, 306 + bp_oy), "1,000 YEARS OF ROMAN HISTORY  ·  FINAL DAWN", fill=(224, 216, 202, int(220 * a)), font=f_small)
                 else:
                     p = (frac - 0.52) / 0.48
                     base = _crop_ken_burns(p_walls, zoom=1.03 + 0.15 * _ease_in_out(p), fx=0.52 - 0.04 * p, fy=0.50)
@@ -405,7 +474,7 @@ def run_episode_pipeline(
                     od.text((1565, 312), "DEFENDERS", fill=(235, 228, 214, pa), font=f_small)
 
             elif arch == "kinetic_thesis":
-                base = Image.new("RGB", (W, H), (17, 16, 14))
+                base = Image.new("RGB", (W, H), bp_mood_rgb)
                 bd = ImageDraw.Draw(base)
                 gx_shift = int((lt * 38) % 80)
                 gy_shift = int((lt * 16) % 80)
@@ -414,17 +483,17 @@ def run_episode_pipeline(
                 for gy in range(-80 + gy_shift, H + 80, 80):
                     bd.line((0, gy, W, gy), fill=(36, 32, 26), width=1)
                 sx = int(((lt * 220) % (W + 600)) - 300)
-                od.polygon([(sx, 0), (sx + 260, 0), (sx + 60, H), (sx - 200, H)], fill=(212, 163, 89, 22))
+                od.polygon([(sx, 0), (sx + 260, 0), (sx + 60, H), (sx - 200, H)], fill=(*bp_hook_rgb, 24))
                 day_num = min(53, max(1, int(round(1 + 52 * frac))))
-                od.text((1490, 138), f"DAY {day_num:02d}", fill=(212, 163, 89, 215), font=f_kpi)
-                od.text((1496, 220), "OF 53-DAY SIEGE", fill=(205, 196, 180, 190), font=f_small)
-                od.text((120, 150), "53-DAY SIEGE THESIS", fill=(212, 163, 89, 255), font=f_sub)
-                od.text((120, 208), "GEOMETRY, BRONZE & NERVE", fill=(246, 240, 230, 255), font=f_title_sm)
+                od.text((1490, 138), f"DAY {day_num:02d}", fill=(*bp_hook_rgb, int(235 * bp_alpha)), font=f_kpi)
+                od.text((1496, 220), "OF 53-DAY SIEGE", fill=(*bp_subj_rgb, int(200 * bp_alpha)), font=f_small)
+                od.text((120 + bp_ox, 150 + bp_oy), "53-DAY SIEGE THESIS", fill=(*bp_hook_rgb, int(255 * bp_alpha)), font=f_sub)
+                od.text((120 + bp_ox, 208 + bp_oy), "GEOMETRY, BRONZE & NERVE", fill=(*bp_subj_rgb, int(255 * bp_alpha)), font=f_title_sm)
                 tx0, tx1, ty = 140, 1780, 490
                 od.line((tx0, ty, tx1, ty), fill=(95, 86, 74, 220), width=4)
                 prog = _ease_in_out(min(1.0, frac / 0.88))
                 hx = int(tx0 + (tx1 - tx0) * prog)
-                od.line((tx0, ty, hx, ty), fill=(212, 163, 89, 255), width=6)
+                od.line((tx0, ty, hx, ty), fill=(*bp_hook_rgb, 255), width=6)
                 gr = 18 + int(10 * (0.5 + 0.5 * math.sin(lt * 5.0)))
                 od.ellipse((hx - gr, ty - gr, hx + gr, ty + gr), outline=(244, 178, 92, 190), width=3)
                 for nf, ndate, ntitle, nsub in [
@@ -441,9 +510,8 @@ def run_episode_pipeline(
                     od.text((nx - 105, ty + 72), nsub, fill=(195, 188, 175, 220 if act else 100), font=f_tiny)
 
             elif arch == "geographic_theater" and "fleet" not in sid:
-                zoom_m = 1.02 + 0.14 * _ease_in_out(frac)
-                fx_m = 0.50 + 0.02 * math.sin(frac * math.pi)
-                base = _crop_ken_burns(p_relief, zoom=zoom_m, fx=fx_m, fy=0.50)
+                zoom_m, fx_m, fy_m = bp_zoom, bp_fx, bp_fy
+                base = _crop_ken_burns(p_relief, zoom=zoom_m, fx=fx_m, fy=fy_m)
                 proj = lambda pts: [_project_point(x, y, p_relief.size, zoom_m, fx_m, 0.50) for x, y in pts]
                 water_col = (102, 214, 240, 220)
                 _draw_animated_polyline(od, proj([(820, 325), (845, 395), (905, 455), (975, 488), (1055, 535), (1120, 565), (1185, 535), (1245, 485)]), min(1.0, lt / 3.5), water_col, width=5)
@@ -460,9 +528,8 @@ def run_episode_pipeline(
                     _draw_animated_polyline(od, fp, min(1.0, (frac - 0.45) / 0.18), (244, 118, 92, 245), width=7)
 
             elif arch == "architectural_cutaway":
-                zoom_c = 1.02 + 0.12 * _ease_in_out(frac)
-                fy_c = 0.52 - 0.03 * frac
-                base = _crop_ken_burns(p_cut, zoom=zoom_c, fx=0.50, fy=fy_c)
+                zoom_c, fx_c, fy_c = bp_zoom, bp_fx, bp_fy
+                base = _crop_ken_burns(p_cut, zoom=zoom_c, fx=fx_c, fy=fy_c)
                 for pf, (cpx, cpy), (lx, ly), ltitle, lsub in [
                     (0.05, (460, 870), (140, 420), "60-FT MOAT", "First water barrier"),
                     (0.22, (665, 715), (600, 260), "OUTER PARAPET", "Layered stone wall"),
@@ -483,33 +550,31 @@ def run_episode_pipeline(
                     od.text((1272, 722), "Thermal cooling forced hours between shots", fill=(205, 196, 180, 220), font=f_tiny)
 
             elif arch == "geographic_theater" and "fleet" in sid:
-                # Distinct overland-haul treatment (rotates away from c03_geography)
-                zoom_f = 1.08 + 0.10 * _ease_in_out(frac)
-                fx_f = 0.56 - 0.04 * frac
-                fy_f = 0.42
+                # Distinct overland-haul treatment driven by blueprint camera_move
+                zoom_f, fx_f, fy_f = bp_zoom, bp_fx, bp_fy
                 base = _crop_ken_burns(p_relief, zoom=zoom_f, fx=fx_f, fy=fy_f)
                 proj = lambda pts: [_project_point(x, y, p_relief.size, zoom_f, fx_f, fy_f) for x, y in pts]
                 chain_pts = proj([(1185, 535), (1260, 560)])
                 od.line((chain_pts[0], chain_pts[1]), fill=(244, 196, 92, 245), width=8)
                 od.text((chain_pts[1][0] + 16, chain_pts[1][1] - 14), "IRON BOOM CHAIN", fill=(244, 196, 92, 245), font=f_small)
                 haul_pts = proj([(1380, 415), (1290, 345), (1180, 360), (1095, 425), (1025, 495)])
-                _draw_animated_polyline(od, haul_pts, min(1.0, frac / 0.78), (244, 118, 92, 245), width=6)
+                _draw_animated_polyline(od, haul_pts, min(1.0, frac / 0.78), (*bp_hook_rgb, 245), width=6)
                 idx_p = min(len(haul_pts) - 1, int(frac * len(haul_pts)))
                 hx, hy = haul_pts[idx_p]
                 od.ellipse((hx - 12, hy - 12, hx + 12, hy + 12), fill=(255, 255, 255, 255), outline=(244, 118, 92, 255), width=3)
-                od.rounded_rectangle((100, 150, 620, 270), radius=10, fill=(14, 14, 18, 225), outline=(244, 118, 92, 230), width=2)
+                od.rounded_rectangle((100 + bp_ox, 150 + bp_oy, 620 + bp_ox, 270 + bp_oy), radius=10, fill=(*bp_mood_rgb, 225), outline=(*bp_hook_rgb, 235), width=2)
                 od.text((126, 174), "GALATA OVERLAND HAUL (~70 SHIPS)", fill=(244, 118, 92, 250), font=f_small)
                 od.text((126, 212), "Bypassed Golden Horn chain intact", fill=(244, 238, 226, 235), font=f_tiny)
 
             else:
                 # Archival / Editorial aftermath summary card (zero blank scene)
-                base = Image.new("RGB", (W, H), (16, 15, 13))
+                base = Image.new("RGB", (W, H), bp_mood_rgb)
                 bd = ImageDraw.Draw(base)
                 shift = int((lt * 26) % 90)
                 for gx in range(-90 + shift, W + 90, 90):
                     bd.line((gx, 0, gx, H), fill=(36, 33, 28), width=1)
-                od.text((120, 170), "POST-1453 GLOBAL TRADE SHIFT", fill=(212, 163, 89, 250), font=f_sub)
-                od.text((120, 224), "ONE BREACH. NEW OCEAN ROUTES.", fill=(248, 244, 236, 255), font=f_title_sm)
+                od.text((120 + bp_ox, 170 + bp_oy), "POST-1453 GLOBAL TRADE SHIFT", fill=(*bp_hook_rgb, int(250 * bp_alpha)), font=f_sub)
+                od.text((120 + bp_ox, 224 + bp_oy), "ONE BREACH. NEW OCEAN ROUTES.", fill=(*bp_subj_rgb, int(255 * bp_alpha)), font=f_title_sm)
                 cards = [
                     (0.05, 120, "EASTERN CORRIDORS", "Higher tolls for Venetian & Genoese traders"),
                     (0.30, 700, "IBERIAN PIVOT", "Open-ocean routes sought around Africa"),
@@ -518,10 +583,11 @@ def run_episode_pipeline(
                 for pf, cx, ct, cs in cards:
                     if frac >= pf:
                         ca = int(245 * _ease_out_cubic(min(1.0, (frac - pf) / 0.16)))
-                        od.rounded_rectangle((cx, 410, cx + 520, 620), radius=12, fill=(24, 22, 19, int(ca * 0.92)), outline=(212, 163, 89, ca), width=2)
-                        od.text((cx + 28, 452), ct, fill=(212, 163, 89, ca), font=f_sub)
-                        od.text((cx + 28, 512), cs, fill=(238, 232, 220, ca), font=f_tiny)
+                        od.rounded_rectangle((cx, 410, cx + 520, 620), radius=12, fill=(*bp_mood_rgb, int(ca * 0.92)), outline=(*bp_hook_rgb, ca), width=2)
+                        od.text((cx + 28, 452), ct, fill=(*bp_hook_rgb, ca), font=f_sub)
+                        od.text((cx + 28, 512), cs, fill=(*bp_subj_rgb, ca), font=f_tiny)
 
+            od.line((0, H - 4, int(W * frac), H - 4), fill=(*bp_hook_rgb, 210), width=4)
             frame_rgba = Image.alpha_composite(base.convert("RGBA"), vignette)
             _draw_evidence_badge(od, badge, f_badge)
             _draw_caption_bar(od, all_beats, t, f_cap)
@@ -551,6 +617,14 @@ def run_episode_pipeline(
         asset_integrity_errors=integrity_errors,
     )
     qa_report["narration_metadata"] = narration_meta
+    qa_report["phase36_world_blueprint"] = {
+        "path": str(blueprint_path),
+        "stage_count": visual_blueprint.stage_count,
+        "scene_count": len(visual_blueprint.scenes),
+        "anti_template_passed": visual_blueprint.anti_template_passed,
+        "duplicate_plate_warnings": world_dup_warnings,
+    }
+    qa_report["phase36_model_routing_manifest"] = str(routing_manifest_path)
     qa_path.write_text(json.dumps(qa_report, indent=2), encoding="utf-8")
 
     if strict_qa and qa_report["verdict"] == "FAIL":
@@ -561,6 +635,9 @@ def run_episode_pipeline(
         "sheet_path": str(sheet_path),
         "qa_path": str(qa_path),
         "narration_meta_path": str(narration_meta_path),
+        "blueprint_path": str(blueprint_path),
+        "world_ledger_path": str(out / "phase36_world_ledger.json"),
+        "routing_manifest_path": str(routing_manifest_path),
         "qa": qa_report,
     }
 

@@ -1,0 +1,43 @@
+"""Migrated V3 visual intelligence integrated with Unified V2 renderers & context."""
+
+from .world_blueprint import (
+    CAMERA_MOVES,
+    HEX_PALETTE,
+    MAP_STYLES,
+    METAPHOR_FAMILIES,
+    NICHE_COLOR_SYSTEMS,
+    TEXT_ANIMATIONS,
+    SceneVisualSpec,
+    UnifiedWorldLedger,
+    VisualBlueprint,
+    VisualBudgetGuard,
+    build_hierarchical_blueprint,
+    check_color_contrast_qa,
+    compute_dhash,
+    dhash_distance,
+    file_md5,
+    get_niche_color_system,
+    lint_kinetic_text_and_bridges,
+    validate_palette_pair,
+)
+
+__all__ = [
+    "CAMERA_MOVES",
+    "HEX_PALETTE",
+    "MAP_STYLES",
+    "METAPHOR_FAMILIES",
+    "NICHE_COLOR_SYSTEMS",
+    "TEXT_ANIMATIONS",
+    "SceneVisualSpec",
+    "UnifiedWorldLedger",
+    "VisualBlueprint",
+    "VisualBudgetGuard",
+    "build_hierarchical_blueprint",
+    "check_color_contrast_qa",
+    "compute_dhash",
+    "dhash_distance",
+    "file_md5",
+    "get_niche_color_system",
+    "lint_kinetic_text_and_bridges",
+    "validate_palette_pair",
+]
