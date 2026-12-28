@@ -153,8 +153,10 @@ jobs:
             vintage_dossier/00-setup/engine/public/v2_poc/narration_mix.wav
           retention-days: 3
 
-      - name: TypeScript typecheck
+      - name: Link pre-baked Remotion node_modules & TypeScript check
         run: |
+          rm -rf vintage_dossier/00-setup/engine/node_modules
+          ln -s /opt/uim_vintage/node_modules vintage_dossier/00-setup/engine/node_modules
           cd vintage_dossier/00-setup/engine
           npx tsc -p .
 
