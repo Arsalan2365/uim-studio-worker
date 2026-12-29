@@ -51,7 +51,7 @@ jobs:
           RC=0
           python3 -m uim_engine_v2.editing.universal_pipeline \
             --topic "The Antikythera Mechanism: Ancient Greece's Lost Computer" \
-            --category "engineering_tech" \
+            --category "engineering" \
             --duration-sec 300 \
             --episode-spec "episodes/antikythera_mechanism_5min.json" \
             --assets-dir "assets/antikythera_verified" \

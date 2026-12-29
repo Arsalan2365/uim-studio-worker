@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from uim_engine_v2.planning import plan_topic_documentary
 from uim_engine_v2.qa.freeze_analyzer import analyze_frame_arrays
 from uim_engine_v2.visual_intelligence.editorial_engine import (
     MAX_AV_DRIFT_SEC,
@@ -84,6 +85,8 @@ class TestPhase384Reliability(unittest.TestCase):
             a["file"]: a
             for a in json.loads((self.root / "assets" / "antikythera_verified" / "asset_provenance.json").read_text(encoding="utf-8"))["assets"]
         }
+        bp = plan_topic_documentary(topic=spec["title"], category=spec["category"], target_duration_sec=float(spec["target_duration_sec"]))
+        self.assertEqual(bp.category, "engineering")
         total_words = sum(len(c["narration"].split()) for c in spec["chapters"])
         self.assertGreaterEqual(total_words, 480, f"Too short: {total_words} words")
         self.assertLessEqual(total_words, 660, f"Too long: {total_words} words")
