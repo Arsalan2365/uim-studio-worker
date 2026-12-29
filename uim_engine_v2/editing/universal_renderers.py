@@ -383,6 +383,190 @@ def _safe_pill_y(base_y: int, has_top_badge: bool, badge_bottom_y: int = 86) -> 
     return max(base_y, badge_bottom_y + 12) if has_top_badge else base_y
 
 
+
+
+def render_semantic_action_frame(
+    *,
+    visual_action: dict[str, Any],
+    spec: dict[str, Any],
+    color_system: dict[str, str],
+    progress: float,
+    width: int = 1920,
+    height: int = 1080,
+    primary_plate: Image.Image | None = None,
+    secondary_plates: list[Image.Image] | None = None,
+    return_metadata: bool = False,
+) -> Any:
+    """Phase 3.10 unified semantic action frame renderer (CPU-only)."""
+    from .kinetic_typography import (
+        draw_cutout_stamp,
+        draw_evidence_badge,
+        draw_focus_word_dim,
+        draw_highlight_sweep,
+        draw_mask_reveal_text,
+        draw_number_counter,
+        draw_tracking_compress_text,
+    )
+    from .motion_primitives import (
+        compose_layered_parallax,
+        draw_before_after_wipe,
+        draw_diagram_assembly,
+        draw_map_route_frame,
+        draw_mechanical_cutaway,
+        draw_scale_transition,
+        draw_spotlight_tracking,
+        draw_timeline_construction,
+        make_studio_canvas,
+    )
+
+    p = max(0.0, min(1.0, float(progress)))
+    mood = _hex_rgb(color_system.get("mood_60", "#0C1018"), (12, 16, 24))
+    subj = _hex_rgb(color_system.get("subject_30", "#E8EDF2"), (232, 237, 242))
+    hook = _hex_rgb(color_system.get("hook_10", "#E8B956"), (232, 185, 86))
+    teal = (86, 192, 204)
+
+    action_type = str(visual_action.get("action_type") or "contextual_parallax_examine")
+    params = dict(visual_action.get("params") or {})
+    disclosure = str(visual_action.get("reconstruction_disclosure") or "VERIFIED EVIDENCE")
+    eyebrow = str(spec.get("eyebrow") or params.get("subject") or "").upper()[:42]
+    title = str(spec.get("title") or params.get("subject") or "")[:54]
+    text_boxes: list[dict[str, Any]] = []
+
+    if action_type == "map_route_animation":
+        canvas = draw_map_route_frame(
+            width, height,
+            waypoints=params.get("waypoints") or [],
+            map_bounds=params.get("map_bounds") or {"min_lat": 30.0, "max_lat": 46.0, "min_lon": 0.0, "max_lon": 30.0},
+            progress=p,
+            accent_rgb=hook,
+            coastline_polygons=params.get("coastline_polygons") or spec.get("coastline_polygons"),
+            route_label=str(params.get("route_label") or title),
+        )
+    elif action_type == "mechanical_cutaway_motion":
+        canvas = draw_mechanical_cutaway(
+            width, height,
+            components=params.get("components") or [],
+            progress=p,
+            accent_rgb=hook,
+            teal_rgb=teal,
+            base_rgb=mood,
+        )
+    elif action_type == "diagram_progressive_assembly":
+        canvas = draw_diagram_assembly(
+            width, height,
+            nodes=params.get("nodes") or [],
+            edges=params.get("edges") or [],
+            progress=p,
+            accent_rgb=hook,
+            teal_rgb=teal,
+        )
+    elif action_type == "timeline_event_build":
+        canvas = draw_timeline_construction(
+            width, height,
+            events=params.get("timeline_events") or [],
+            progress=p,
+            accent_rgb=hook,
+        )
+    elif action_type == "data_counter_scale":
+        scale_items = params.get("scale_items") or []
+        q = params.get("quantity") or {}
+        if scale_items:
+            canvas = draw_scale_transition(
+                width, height,
+                scale_items=scale_items,
+                progress=p,
+                accent_rgb=hook,
+                secondary_rgb=teal,
+                unit=str(q.get("unit") or ""),
+            )
+        else:
+            canvas = make_studio_canvas(width, height, base_rgb=mood, accent_rgb=hook)
+        if q.get("value") is not None and q.get("unit"):
+            tb_num = draw_number_counter(
+                canvas,
+                target_value=float(q["value"]),
+                unit=str(q["unit"]),
+                x=int(width * 0.07),
+                y=int(height * 0.16),
+                progress=min(1.0, p * 1.15),
+                font_size=max(42, int(height * 0.078)),
+                color=hook,
+                decimals=1 if (float(q["value"]) % 1.0 != 0.0) else 0,
+            )
+            text_boxes.append(tb_num)
+    elif action_type == "split_before_after_compare" and primary_plate is not None and secondary_plates:
+        before_im = _crop_with_drift(primary_plate.convert("RGB"), width, height, 1.04)
+        after_im = _crop_with_drift(secondary_plates[0].convert("RGB"), width, height, 1.04)
+        canvas = draw_before_after_wipe(before_im, after_im, p, accent_rgb=hook)
+    elif action_type == "archival_examine_reconstruct" and primary_plate is not None:
+        base_im = _crop_with_drift(primary_plate.convert("RGB"), width, height, 1.06 + 0.05 * p)
+        fx = 0.35 + 0.30 * p
+        fy = 0.45 + 0.08 * math.sin(p * math.pi)
+        canvas = draw_spotlight_tracking(base_im.convert("RGBA"), fx, fy, ring_color=hook)
+    else:
+        if primary_plate is not None:
+            canvas = compose_layered_parallax(width, height, primary_plate, p)
+        else:
+            canvas = make_studio_canvas(width, height, base_rgb=mood, accent_rgb=hook)
+
+    # Restrained kinetic typography strictly inside safe area
+    if eyebrow and action_type != "data_counter_scale":
+        text_boxes.append(
+            draw_tracking_compress_text(
+                canvas, eyebrow, int(width * 0.07), int(height * 0.068),
+                progress=min(1.0, p * 2.2), font_size=max(14, int(height * 0.024)), color=hook,
+            )
+        )
+    if title and action_type not in {"data_counter_scale"}:
+        text_boxes.append(
+            draw_mask_reveal_text(
+                canvas, title, int(width * 0.07), int(height * 0.105),
+                progress=min(1.0, p * 2.0), font_size=max(26, int(height * 0.048)), color=subj,
+                max_width=int(width * 0.62),
+            )
+        )
+    elif title and action_type == "data_counter_scale":
+        text_boxes.append(
+            draw_highlight_sweep(
+                canvas, title, int(width * 0.07), int(height * 0.84),
+                progress=min(1.0, p * 1.8), font_size=max(22, int(height * 0.036)),
+                text_color=subj, highlight_rgb=hook,
+            )
+        )
+
+    # Optional stamp when explicitly requested
+    if spec.get("stamp_label"):
+        text_boxes.append(
+            draw_cutout_stamp(
+                canvas, str(spec["stamp_label"]),
+                int(width * 0.84), int(height * 0.84),
+                progress=max(0.0, (p - 0.15) / 0.35),
+                accent_rgb=hook, font_size=max(14, int(height * 0.024)),
+            )
+        )
+
+    # Optional focus-word emphasis phrase
+    if spec.get("focus_phrase"):
+        words = str(spec["focus_phrase"]).split()[:6]
+        if words:
+            text_boxes.append(
+                draw_focus_word_dim(
+                    canvas, words, int(spec.get("focus_index", 0)) % len(words),
+                    int(width * 0.07), int(height * 0.84),
+                    progress=min(1.0, p * 1.6), font_size=max(20, int(height * 0.034)),
+                    bright_rgb=subj, accent_rgb=hook,
+                )
+            )
+
+    # Mandatory evidence/reconstruction disclosure badge
+    text_boxes.append(draw_evidence_badge(canvas, disclosure, width, height, accent_rgb=hook))
+
+    rgb = canvas.convert("RGB")
+    if return_metadata:
+        return rgb, {"text_boxes": text_boxes, "action_type": action_type, "disclosure": disclosure}
+    return rgb
+
+
 def render_editorial_shot(
     *,
     treatment: str,
@@ -398,6 +582,17 @@ def render_editorial_shot(
     caption: str = "",
 ) -> Image.Image:
     """Render one frame using any of the 12 distinct documentary editorial treatments."""
+    if isinstance(spec.get("visual_action"), dict):
+        return render_semantic_action_frame(
+            visual_action=spec["visual_action"],
+            spec=spec,
+            color_system=color_system,
+            progress=progress,
+            width=width,
+            height=height,
+            primary_plate=primary_plate,
+            secondary_plates=secondary_plates,
+        )
     p = max(0.0, min(1.0, progress))
     mood = _hex_rgb(color_system.get("mood_60", "#0C1018"), (12, 16, 24))
     subj = _hex_rgb(color_system.get("subject_30", "#E8EDF2"), (232, 237, 242))

@@ -142,6 +142,12 @@ def render_single_chapter(
             "beat_excerpt": sh.get("beat_excerpt") or "",
             "focal_x": sh.get("focal_x", 0.5),
             "focal_y": sh.get("focal_y", 0.5),
+            "visual_action": sh.get("visual_action"),
+            "semantic_beat": sh.get("semantic_beat"),
+            "continuity": sh.get("continuity"),
+            "stamp_label": sh.get("stamp_label"),
+            "focus_phrase": sh.get("focus_phrase"),
+            "focus_index": sh.get("focus_index", 0),
         }
         treatment = str(sh.get("treatment", "full_frame_archival"))
         motion_profile = str(sh.get("motion_profile") or sh.get("motion") or "gentle_push")
