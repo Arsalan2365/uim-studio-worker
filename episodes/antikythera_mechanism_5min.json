@@ -1,0 +1,266 @@
+{
+  "episode_id": "antikythera_mechanism_5min",
+  "title": "The Antikythera Mechanism: Ancient Greece's Lost Computer",
+  "category": "engineering_tech",
+  "target_duration_sec": 300,
+  "sources": [
+    "Wikimedia Commons \u2014 NAMA Machine d'Anticythere 1 (Fragment A), CC BY 2.5",
+    "Wikimedia Commons \u2014 Mechanism of Antikythera, 150-100 BC, NAMA 191431, CC BY-SA 4.0",
+    "Wikimedia Commons \u2014 Antikythera Mechanism, National Archaeological Museum Athens, CC BY-SA 4.0",
+    "NASA/GSFC/METI/ERSDAC/JAROS/ASTER \u2014 Antikythera Island, Greece, Public Domain",
+    "Wikimedia Commons \u2014 Antikythera Ephebe Upper Body, CC BY 4.0",
+    "Wikimedia Commons \u2014 Antikythera Island Coastline, CC BY 2.5"
+  ],
+  "chapters": [
+    {
+      "chapter_id": "c01_1900_shipwreck_discovery",
+      "title": "A Wreck Beneath the Aegean",
+      "eyebrow": "SPRING 1900 \u00b7 ANTIKYTHERA ISLAND",
+      "subtitle": "Sponge divers stumbled onto a cargo ship carrying a mystery in bronze.",
+      "renderer": "historical_environment",
+      "target_duration_sec": 60,
+      "asset_file": "antikythera_island_coast.jpg",
+      "secondary_assets": [
+        "antikythera_island_aster.jpg",
+        "antikythera_ephebe_shipwreck.jpg"
+      ],
+      "editorial_treatments": [
+        "subject_spotlight",
+        "map_route_overlay",
+        "layered_parallax",
+        "split_screen_compare"
+      ],
+      "map_labels": [
+        {
+          "x": 0.22,
+          "y": 0.68,
+          "text": "Rhodes \u00b7 Origin"
+        },
+        {
+          "x": 0.48,
+          "y": 0.5,
+          "text": "Antikythera \u00b7 1900"
+        },
+        {
+          "x": 0.74,
+          "y": 0.34,
+          "text": "Athens \u00b7 NAMA"
+        }
+      ],
+      "captions": [
+        "In 1900, Greek sponge divers sheltered off the rocky island of Antikythera.",
+        "Forty-five meters below, they found marble statues and a corroded lump of bronze.",
+        "Inside that humble block waited the oldest known analog computer."
+      ],
+      "narration": "In the spring of nineteen hundred, a storm pushed a crew of Greek sponge divers toward the rugged island of Antikythera. When the winds calmed, one diver dropped forty-five meters below the waves and returned shaking. Scattered across the seafloor lay marble horses, bronze statues, and amphorae from a Roman-era cargo ship sunk two thousand years earlier. Among the priceless sculptures sat an unremarkable, heavily corroded lump of bronze fused to wood. At first, archaeologists barely noticed it while celebrating the magnificent Antikythera Ephebe. Only months later in Athens, after the lump dried and cracked open, did museum curators glimpse something impossible: tiny triangular gear teeth cut with breathtaking precision. That accidental dive near a barren Aegean rock quietly rewrote the entire timeline of human engineering and ancient science."
+    },
+    {
+      "chapter_id": "c02_fragment_a_gearwork",
+      "title": "Precision Gears in Ancient Bronze",
+      "eyebrow": "FRAGMENT A \u00b7 2,100 YEARS OLD",
+      "subtitle": "Thirty surviving bronze wheels engineered inside a shoebox-sized case.",
+      "renderer": "scientific_diagram",
+      "target_duration_sec": 60,
+      "asset_file": "antikythera_fragment_a.jpg",
+      "secondary_assets": [
+        "antikythera_athens_panorama.jpg",
+        "antikythera_nama_display.jpg"
+      ],
+      "editorial_treatments": [
+        "detail_closeup_crop",
+        "diagram_assembly",
+        "annotated_evidence",
+        "split_screen_compare"
+      ],
+      "cards": [
+        {
+          "heading": "Main Drive Wheel",
+          "body": "Four-spoke bronze ring powering the dial train."
+        },
+        {
+          "heading": "Triangular Teeth",
+          "body": "Hand-filed 1.5 mm teeth cut to tight ratios."
+        },
+        {
+          "heading": "Modular Case",
+          "body": "Compact wooden housing roughly 34 by 18 cm."
+        }
+      ],
+      "callouts": [
+        {
+          "x": 0.12,
+          "y": 0.24,
+          "label": "Primary Gear",
+          "detail": "Drives solar and lunar cycles"
+        },
+        {
+          "x": 0.58,
+          "y": 0.58,
+          "label": "Epicyclic Train",
+          "detail": "Models variable lunar speed"
+        }
+      ],
+      "captions": [
+        "Fragment A preserves the central four-spoked gear that anchored the entire device.",
+        "Scholars expected nothing like this until European clocks a millennium later.",
+        "Every gear tooth translated ancient astronomical math into physical motion."
+      ],
+      "narration": "Fragment A is the beating heart of the surviving artifact. Dominated by a large four-spoked bronze wheel, it looks far closer to a Renaissance clock than anything expected from the second century before Christ. Historians long assumed precision gear trains did not appear until medieval Europe, more than a thousand years later. Yet inside a wooden box roughly the size of a shoebox, ancient Greek engineers packed at least thirty interlocking bronze gears. Every wheel was hammered flat from bronze sheet and hand-filed with tiny triangular teeth spaced to astonishing mathematical accuracy. By turning a single side crank, an operator could drive the entire sky forward or backward in time. Surviving X-ray cross-sections confirm the gear ratios match the real motions of our Sun and Moon across decades of sky."
+    },
+    {
+      "chapter_id": "c03_museum_fragments_and_xray",
+      "title": "Reading Hidden Inscriptions",
+      "eyebrow": "ATHENS \u00b7 82 FRAGMENTS",
+      "subtitle": "Modern X-ray tomography unlocked gears trapped inside solid stone.",
+      "renderer": "architectural_cutaway",
+      "target_duration_sec": 60,
+      "asset_file": "antikythera_nama_display.jpg",
+      "secondary_assets": [
+        "antikythera_athens_panorama.jpg",
+        "antikythera_fragment_a.jpg"
+      ],
+      "editorial_treatments": [
+        "document_examination",
+        "multi_image_evidence",
+        "annotated_evidence",
+        "detail_closeup_crop"
+      ],
+      "callouts": [
+        {
+          "x": 0.14,
+          "y": 0.22,
+          "label": "82 Fragments",
+          "detail": "Catalogued in Athens museum"
+        },
+        {
+          "x": 0.56,
+          "y": 0.56,
+          "label": "3D Tomography",
+          "detail": "Revealed 3,000 Greek characters"
+        }
+      ],
+      "captions": [
+        "Today eighty-two corroded fragments survive inside the Athens museum.",
+        "Three-dimensional X-rays exposed hidden gears and microscopic Greek text.",
+        "The back cover functioned like a built-in owner's manual for the heavens."
+      ],
+      "narration": "Today, eighty-two fragile fragments rest inside the National Archaeological Museum in Athens. For decades, researchers could only study the visible surface without risking irreversible damage to the brittle bronze. That changed when physicists brought massive three-dimensional X-ray tomography machines into the galleries. Peering right through centuries of seafloor crust, scanners exposed hidden interior gears and nearly three thousand tiny Greek characters engraved on the inner plates. Those inscriptions formed an instruction manual explaining dials, pointers, and planetary cycles. Suddenly the mystery wasn't just mechanical\u2014it proved the builders combined deep observational astronomy with remarkable practical engineering. Rather than relying on myths, modern researchers decoded concrete gear teeth, Greek letters, and pointer markings directly from surviving metal."
+    },
+    {
+      "chapter_id": "c04_eclipse_and_moon_math",
+      "title": "Predicting the Sky by Crank",
+      "eyebrow": "COMPUTATION \u00b7 ANALOG ASTRONOMY",
+      "subtitle": "A mechanical pin-and-slot system captured the Moon's uneven orbit.",
+      "renderer": "geographic_theater",
+      "target_duration_sec": 60,
+      "asset_file": "antikythera_athens_panorama.jpg",
+      "secondary_assets": [
+        "antikythera_fragment_a.jpg",
+        "antikythera_nama_display.jpg"
+      ],
+      "editorial_treatments": [
+        "diagram_assembly",
+        "timeline_construction",
+        "contextual_wipe",
+        "detail_closeup_crop"
+      ],
+      "cards": [
+        {
+          "heading": "Metonic Spiral",
+          "body": "Tracks 235 lunar months over 19 solar years."
+        },
+        {
+          "heading": "Saros Eclipse Dial",
+          "body": "Forecasts lunar and solar eclipse windows."
+        },
+        {
+          "heading": "Olympiad Indicator",
+          "body": "Counts four-year cycles of ancient games."
+        }
+      ],
+      "milestones": [
+        {
+          "label": "19 YR",
+          "title": "Metonic",
+          "detail": "235 months",
+          "pos": 0.16
+        },
+        {
+          "label": "18 YR",
+          "title": "Saros",
+          "detail": "Eclipse cycle",
+          "pos": 0.44
+        },
+        {
+          "label": "4 YR",
+          "title": "Games",
+          "detail": "Olympiad dial",
+          "pos": 0.72
+        },
+        {
+          "label": "53 T",
+          "title": "Pin-Slot",
+          "detail": "Moon anomaly",
+          "pos": 0.9
+        }
+      ],
+      "captions": [
+        "Rotating the hand crank synchronized solar years, lunar phases, and eclipses.",
+        "An ingenious pin-and-slot gear recreated the Moon's changing orbital speed.",
+        "A small four-year dial even counted down to the ancient Olympic Games."
+      ],
+      "narration": "By rotating the crank to any chosen date, an operator could track the Sun, the phase of the Moon, and looming eclipses across decades. One spiral dial divided nineteen solar years into two hundred thirty-five lunar months. Another tracked the Saros cycle, allowing astronomers to predict the month, hour, and even tint of coming eclipses. Most astonishing of all was an offset pin-and-slot gear train built specifically to mimic the Moon's elliptical speed\u2014moving faster when closer to Earth and slower when farther away. A tiny four-year dial even signaled the timing of the ancient Olympic Games. Every single wheel on the back plate served a testable mathematical purpose, transforming wooden framing into a handheld planetary observatory."
+    },
+    {
+      "chapter_id": "c05_lost_engineering_legacy",
+      "title": "A Lost Branch of Genius",
+      "eyebrow": "LEGACY \u00b7 150 BCE TO TODAY",
+      "subtitle": "Proof that ancient minds built machines centuries ahead of their time.",
+      "renderer": "kinetic_thesis",
+      "target_duration_sec": 60,
+      "asset_file": "antikythera_fragment_a.jpg",
+      "secondary_assets": [
+        "antikythera_ephebe_shipwreck.jpg",
+        "antikythera_island_aster.jpg"
+      ],
+      "editorial_treatments": [
+        "timeline_construction",
+        "layered_parallax",
+        "multi_image_evidence",
+        "subject_spotlight"
+      ],
+      "milestones": [
+        {
+          "label": "150 BCE",
+          "title": "Forged",
+          "detail": "Greek workshop",
+          "pos": 0.14
+        },
+        {
+          "label": "1900",
+          "title": "Found",
+          "detail": "Aegean wreck",
+          "pos": 0.4
+        },
+        {
+          "label": "2005",
+          "title": "CT Scan",
+          "detail": "Hidden gears",
+          "pos": 0.66
+        },
+        {
+          "label": "TODAY",
+          "title": "Legacy",
+          "detail": "First computer",
+          "pos": 0.88
+        }
+      ],
+      "captions": [
+        "Only one fragile wreck preserved a technology historians thought never existed.",
+        "Its bronze gears remind us how much ancient ingenuity vanished into the sea.",
+        "Without a single line of code, it computed the cosmos in brass and bronze."
+      ],
+      "narration": "The Antikythera mechanism forces us to rethink what ancient civilizations were capable of building. Because bronze was routinely melted down and reused across empires, almost nothing else from that technical tradition survived. Only a single shipwreck resting quietly off a tiny Greek island kept this masterpiece from vanishing forever. It wasn't magic or an impossible anomaly\u2014it was the peak of Hellenistic science, where astronomers and metalworkers turned pure mathematics into brass and gear teeth. Over two millennia before silicon chips, humanity had already learned how to place the universe inside a wooden box. Its discovery reminds us that innovation is rarely a straight line\u2014entire chapters of brilliance can sink beneath the waves and vanish."
+    }
+  ]
+}

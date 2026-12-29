@@ -186,6 +186,33 @@ _CATEGORY_ALIASES: dict[str, str] = {
 }
 
 
+MAX_AV_DRIFT_SEC = 0.10
+DEFAULT_CHARON_WPM = 120.0
+
+
+def estimate_word_budget(target_duration_sec: float, words_per_minute: float = DEFAULT_CHARON_WPM) -> dict[str, int]:
+    """Estimate target narration word count calibrated to actual TTS speaking rate."""
+    target = max(1, int(round((max(5.0, target_duration_sec) / 60.0) * words_per_minute)))
+    low = max(1, int(round(target * 0.96)))
+    high = max(low + 1, int(round(target * 1.04)))
+    return {"target_words": target, "min_words": low, "max_words": high, "assumed_wpm": int(round(words_per_minute))}
+
+
+def check_chapter_asset_isolation(
+    shots: list["EditorialShot"],
+    allowed_by_chapter: dict[str, set[str]],
+) -> dict[str, Any]:
+    """Verify every shot only uses assets explicitly assigned/approved for its chapter."""
+    violations: list[dict[str, Any]] = []
+    for sh in shots:
+        allowed = allowed_by_chapter.get(sh.chapter_id, set())
+        used = ([sh.primary_asset] if sh.primary_asset else []) + list(sh.secondary_assets)
+        for u in used:
+            if u not in allowed:
+                violations.append({"shot_id": sh.shot_id, "chapter_id": sh.chapter_id, "unauthorized_asset": u})
+    return {"isolated": len(violations) == 0, "violation_count": len(violations), "violations": violations}
+
+
 def resolve_editorial_strategy(category: str) -> dict[str, Any]:
     key = _CATEGORY_ALIASES.get(str(category or "").strip().lower(), "science")
     return {"strategy_key": key, **EDITORIAL_STRATEGIES[key]}
@@ -392,11 +419,7 @@ def build_chapter_shot_manifest(
     for extra in chapter_spec.get("secondary_assets", []):
         if extra and str(extra) not in chapter_assets:
             chapter_assets.append(str(extra))
-    # Add other verified plates strictly as secondary comparative options when needed
-    all_verified = [k for k, v in provenance_by_file.items() if v.get("verified")]
-    for k in all_verified:
-        if k not in chapter_assets:
-            chapter_assets.append(k)
+    # Phase 3.8.4: Strictly no global fallback rotation — chapter isolation enforced.
 
     has_multi = len(chapter_assets) >= 2
     explicit_treatments = chapter_spec.get("editorial_treatments") or []
@@ -420,7 +443,7 @@ def build_chapter_shot_manifest(
         asset_file = chapter_assets[0] if chapter_assets else None
         secondary: list[str] = []
         if treatment in ("split_screen_compare", "contextual_wipe") and has_multi:
-            prev_a = previous_asset if (idx == 0 and previous_asset and previous_asset != asset_file) else chapter_assets[1 % len(chapter_assets)]
+            prev_a = previous_asset if (idx == 0 and previous_asset and previous_asset in chapter_assets and previous_asset != asset_file) else chapter_assets[1 % len(chapter_assets)]
             secondary = [prev_a]
         elif treatment == "multi_image_evidence" and len(chapter_assets) >= 3:
             secondary = [chapter_assets[1], chapter_assets[2]]
@@ -483,7 +506,9 @@ def evaluate_anti_slideshow_qa(
     shots: list[EditorialShot],
     black_frames: int | None = None,
     freeze_segments_d1: int | None = None,
+    true_freeze_segments: int | None = None,
     av_drift_sec: float | None = None,
+    max_av_drift_sec: float = MAX_AV_DRIFT_SEC,
     contact_sheet_inspected: bool = False,
     semantic_review_passed: bool | None = None,
     is_live_production_render: bool = False,
@@ -630,21 +655,22 @@ def evaluate_anti_slideshow_qa(
         "Every shot declares explicit media/reconstruction disclosure.",
     )
 
-    # 13. Black / frozen frames
-    if not is_live_production_render or (black_frames is None or freeze_segments_d1 is None):
-        _add("13_black_and_frozen_frames", "HOLD", {"black": black_frames, "freeze_d1": freeze_segments_d1}, "black==0, freeze_d1==0", "Awaiting rendered MP4 FFmpeg inspection.")
-    elif black_frames == 0 and freeze_segments_d1 == 0:
-        _add("13_black_and_frozen_frames", "PASS", {"black": 0, "freeze_d1": 0}, "black==0, freeze_d1==0", "Zero black or frozen segments detected.")
+    # 13. Black / truly frozen frames (scene-aware when available; raw freeze_d1 reported transparently)
+    eff_freeze = true_freeze_segments if true_freeze_segments is not None else freeze_segments_d1
+    if not is_live_production_render or (black_frames is None or eff_freeze is None):
+        _add("13_black_and_frozen_frames", "HOLD", {"black": black_frames, "true_freeze": true_freeze_segments, "raw_freeze_d1": freeze_segments_d1}, "black==0, true_freeze==0", "Awaiting rendered MP4 motion & FFmpeg inspection.")
+    elif black_frames == 0 and eff_freeze == 0:
+        _add("13_black_and_frozen_frames", "PASS", {"black": 0, "true_freeze": eff_freeze, "raw_freeze_d1": freeze_segments_d1}, "black==0, true_freeze==0", "Zero black frames and zero truly frozen segments (scene-aware check).")
     else:
-        _add("13_black_and_frozen_frames", "FAIL", {"black": black_frames, "freeze_d1": freeze_segments_d1}, "black==0, freeze_d1==0", "Detected black or frozen segments in rendered MP4.")
+        _add("13_black_and_frozen_frames", "FAIL", {"black": black_frames, "true_freeze": eff_freeze, "raw_freeze_d1": freeze_segments_d1}, "black==0, true_freeze==0", "Detected black or genuinely frozen segments in rendered MP4.")
 
-    # 14. A/V sync
+    # 14. A/V sync (single MAX_AV_DRIFT_SEC threshold)
     if not is_live_production_render or av_drift_sec is None:
-        _add("14_av_sync", "HOLD", av_drift_sec, "<= 0.10s drift", "Awaiting FFprobe A/V stream check.")
-    elif av_drift_sec <= 0.10:
-        _add("14_av_sync", "PASS", av_drift_sec, "<= 0.10s drift", f"Measured drift={av_drift_sec:.4f}s.")
+        _add("14_av_sync", "HOLD", av_drift_sec, f"<= {max_av_drift_sec:.2f}s drift", "Awaiting FFprobe A/V stream check.")
+    elif av_drift_sec <= max_av_drift_sec:
+        _add("14_av_sync", "PASS", av_drift_sec, f"<= {max_av_drift_sec:.2f}s drift", f"Measured drift={av_drift_sec:.4f}s.")
     else:
-        _add("14_av_sync", "FAIL", av_drift_sec, "<= 0.10s drift", f"Measured drift={av_drift_sec:.4f}s exceeds 0.10s.")
+        _add("14_av_sync", "FAIL", av_drift_sec, f"<= {max_av_drift_sec:.2f}s drift", f"Measured drift={av_drift_sec:.4f}s exceeds {max_av_drift_sec:.2f}s.")
 
     pass_c = sum(1 for g in gates if g["status"] == "PASS")
     hold_c = sum(1 for g in gates if g["status"] == "HOLD")

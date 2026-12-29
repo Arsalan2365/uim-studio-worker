@@ -1,0 +1,80 @@
+name: Phase 3.8.4 Universal Reliability & 5-Min Antikythera Validation (Isolated)
+
+on:
+  push:
+    branches:
+      - feat/phase384-reliability-generalization
+    paths:
+      - "uim_engine_v2/qa/freeze_analyzer.py"
+      - "uim_engine_v2/visual_intelligence/editorial_engine.py"
+      - "uim_engine_v2/editing/universal_pipeline.py"
+      - "episodes/antikythera_mechanism_5min.json"
+      - "assets/antikythera_verified/**"
+      - "uim_engine_v2/tests/test_phase384_reliability.py"
+      - ".github/workflows/phase384_antikythera_5min.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  phase384-antikythera-5min:
+    if: github.ref == 'refs/heads/feat/phase384-reliability-generalization'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase384-reliability-generalization
+
+      - name: Record runner resources
+        run: |
+          echo "CPUs: $(nproc)"
+          head -n 3 /proc/meminfo || true
+          df -h /tmp .
+
+      - name: Install Python deps
+        run: python3 -m pip install --break-system-packages --no-cache-dir pillow numpy
+
+      - name: Run full test suite (including Phase 3.8.4 reliability tests)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+        run: python3 -m unittest discover -s uim_engine_v2/tests -p "test_*.py" -v
+
+      - name: Render 5-min (300s) Antikythera Mechanism documentary with --strict-qa
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/p384_anti /tmp/p384_out
+          RC=0
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "The Antikythera Mechanism: Ancient Greece's Lost Computer" \
+            --category "engineering_tech" \
+            --duration-sec 300 \
+            --episode-spec "episodes/antikythera_mechanism_5min.json" \
+            --assets-dir "assets/antikythera_verified" \
+            --output-dir "/tmp/p384_anti" \
+            --strict-qa || RC=$?
+
+          cp /tmp/p384_anti/antikythera_mechanism_5min_master_1080p_24fps.mp4 /tmp/p384_out/ || true
+          cp /tmp/p384_anti/antikythera_mechanism_5min_contact_sheet_4x3.jpg /tmp/p384_out/ || true
+          cp /tmp/p384_anti/*.json /tmp/p384_out/ || true
+          cp assets/antikythera_verified/asset_provenance.json /tmp/p384_out/ || true
+          if [ -f /tmp/p384_out/antikythera_mechanism_5min_master_1080p_24fps.mp4 ]; then
+            ffprobe -v error -show_format -show_streams -of json \
+              /tmp/p384_out/antikythera_mechanism_5min_master_1080p_24fps.mp4 > /tmp/p384_out/ffprobe_report.json
+          fi
+          (cd /tmp/p384_out && sha256sum * > sha256_manifest.txt || true)
+          ls -lh /tmp/p384_out
+          exit $RC
+
+      - name: Upload Phase 3.8.4 Antikythera 5-Min Artifact Bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase384-antikythera-5min
+          path: /tmp/p384_out/*
+          retention-days: 14
+          if-no-files-found: error

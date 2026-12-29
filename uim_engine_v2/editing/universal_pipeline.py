@@ -26,10 +26,14 @@ from PIL import Image
 
 from uim_engine_v2.editing.gemini_tts import synthesize_with_gemini_tts
 from uim_engine_v2.editing.universal_renderers import render_editorial_shot, render_universal_frame
+from uim_engine_v2.qa.freeze_analyzer import measure_motion_and_freezes
 from uim_engine_v2.visual_intelligence.editorial_engine import (
     AssetReuseLedger,
     EditorialShot,
+    MAX_AV_DRIFT_SEC,
     build_chapter_shot_manifest,
+    check_chapter_asset_isolation,
+    estimate_word_budget,
     evaluate_anti_slideshow_qa,
 )
 from uim_engine_v2.orchestration import (
@@ -275,8 +279,11 @@ def _render_chapter_mp4(
             "ffmpeg", "-y", "-v", "error",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(fps), "-i", "pipe:0",
             "-i", str(wav_path),
+            "-vsync", "cfr", "-r", str(fps),
+            "-af", f"apad=whole_dur={duration_sec:.4f}",
+            "-t", f"{duration_sec:.4f}",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
             "-movflags", "+faststart", str(out_mp4),
         ],
         stdin=subprocess.PIPE,
@@ -447,8 +454,14 @@ def run_universal_episode(
         else:
             tts_prov = {"reused_from_verified_checkpoint": True, "file": wav_path.name}
         actual_wav_dur = _probe_duration(wav_path)
+        wc = len(narration.split())
+        w_budget = estimate_word_budget(ch.target_duration_sec)
+        measured_wpm = round((wc / max(0.1, actual_wav_dur)) * 60.0, 1)
         narration_records.append({
             "chapter_id": ch.chapter_id,
+            "word_count": wc,
+            "word_budget": w_budget,
+            "measured_wpm": measured_wpm,
             "target_duration_sec": ch.target_duration_sec,
             "actual_wav_duration_sec": round(actual_wav_dur, 3),
             "duration_accuracy": compute_duration_accuracy(ch.target_duration_sec, actual_wav_dur),
@@ -603,22 +616,52 @@ def run_universal_episode(
         "unique_motions_count": len(motion_counts),
         "motion_distribution": motion_counts,
     }
+    motion_report = measure_motion_and_freezes(master_mp4)
+    allowed_by_chapter: dict[str, set[str]] = {}
+    for ch_s in spec_chapters:
+        cid = str(ch_s.get("chapter_id", ""))
+        allowed = set()
+        if ch_s.get("asset_file"):
+            allowed.add(str(ch_s["asset_file"]))
+        for sa in ch_s.get("secondary_assets", []):
+            if sa:
+                allowed.add(str(sa))
+        allowed_by_chapter[cid] = allowed
+    isolation_report = check_chapter_asset_isolation(all_editorial_shots, allowed_by_chapter)
+
     anti_slideshow_qa = evaluate_anti_slideshow_qa(
         episode_id=episode_id,
         shots=all_editorial_shots,
         black_frames=black_frames,
         freeze_segments_d1=freeze_d1,
+        true_freeze_segments=motion_report["true_freeze_segments"],
         av_drift_sec=av["av_drift_sec"],
+        max_av_drift_sec=MAX_AV_DRIFT_SEC,
         contact_sheet_inspected=False,
         semantic_review_passed=None,
         is_live_production_render=True,
     )
+    critical_checks = {
+        "duration_within_tolerance": bool(duration_accuracy.get("within_tolerance")),
+        "av_drift_ok": av["av_drift_sec"] is not None and av["av_drift_sec"] <= MAX_AV_DRIFT_SEC,
+        "black_frames_zero": black_frames == 0,
+        "true_freeze_zero": motion_report["true_freeze_segments"] == 0,
+        "asset_isolation_ok": bool(isolation_report["isolated"]),
+        "provenance_complete": bool(provenance_ok and asset_audit["provenance_loaded"]),
+        "anti_slideshow_no_fails": anti_slideshow_qa["fail_count"] == 0,
+    }
+    all_critical_passed = all(critical_checks.values())
+
     (output_dir / "shot_manifest.json").write_text(json.dumps([s.to_dict() for s in all_editorial_shots], indent=2), encoding="utf-8")
     (output_dir / "editorial_treatment_report.json").write_text(json.dumps(editorial_report, indent=2), encoding="utf-8")
     (output_dir / "anti_slideshow_qa_report.json").write_text(json.dumps(anti_slideshow_qa, indent=2), encoding="utf-8")
     pkg["editorial_report"] = editorial_report
+    pkg["motion_report"] = motion_report
+    pkg["asset_isolation"] = isolation_report
     pkg["anti_slideshow_qa"] = anti_slideshow_qa
-    pkg["phase"] = "3.8.3"
+    pkg["critical_checks"] = critical_checks
+    pkg["all_passed"] = all_critical_passed
+    pkg["phase"] = "3.8.4"
 
     (output_dir / "final_package_manifest.json").write_text(json.dumps(pkg, indent=2), encoding="utf-8")
     (output_dir / "narration_metadata.json").write_text(json.dumps(narration_records, indent=2), encoding="utf-8")
@@ -635,6 +678,7 @@ def main() -> int:
     ap.add_argument("--assets-dir", default=None)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--simulate-fail-once", default=None)
+    ap.add_argument("--strict-qa", action="store_true")
     args = ap.parse_args()
 
     spec = json.loads(Path(args.episode_spec).read_text(encoding="utf-8"))
@@ -655,13 +699,16 @@ def main() -> int:
     )
     print(json.dumps({
         "episode_id": result.get("episode_id"),
-        "all_passed": result.get("all_passed", True),
+        "all_passed": bool(result.get("all_passed", False)),
+        "critical_checks": result.get("critical_checks", {}),
         "exec_summary": result.get("exec_summary"),
         "duration_accuracy": result.get("duration_accuracy"),
         "asset_audit": {k: result.get("asset_audit", {}).get(k) for k in ("visual_relevance_ratio", "duplicate_plates", "verified_count", "total_chapters")},
         "final_mp4": result.get("final_mp4"),
         "final_mp4_sha256": result.get("final_mp4_sha256"),
     }, indent=2))
+    if args.strict_qa and not bool(result.get("all_passed", False)):
+        return 2
     return 0
 
 
