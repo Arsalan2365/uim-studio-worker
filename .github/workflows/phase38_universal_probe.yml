@@ -1,0 +1,194 @@
+name: Phase 3.8 Universal Topic Engine & Live Model Probe (Isolated)
+
+on:
+  push:
+    branches:
+      - feat/phase38-universal-engine
+    paths:
+      - "uim_engine_v2/planning/**"
+      - "uim_engine_v2/orchestration/**"
+      - "uim_engine_v2/qa/**"
+      - "uim_engine_v2/editing/universal_renderers.py"
+      - "uim_engine_v2/routing/live_model_probe.py"
+      - "uim_engine_v2/tests/test_phase38_universal_engine.py"
+      - ".github/workflows/phase38_universal_probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-universal-phase38:
+    if: github.ref == 'refs/heads/feat/phase38-universal-engine'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase38-universal-engine
+
+      - name: Record runner resources
+        run: |
+          echo "CPUs: $(nproc)"
+          head -n 3 /proc/meminfo || true
+          df -h /tmp .
+
+      - name: Install Python deps
+        run: python3 -m pip install --break-system-packages --no-cache-dir pillow numpy
+
+      - name: Run unit & integration test suite (including Phase 3.8)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+        run: python3 -m unittest discover -s uim_engine_v2/tests -p "test_*.py" -v
+
+      - name: Live free-tier specialist model API probe (1 minimal call per model)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/uim_v2_p38
+          python3 -m uim_engine_v2.routing.live_model_probe --out /tmp/uim_v2_p38/phase38_live_model_probe.json
+
+      - name: Render 30s non-Constantinople universal sample (JWST Deep Field, 1080p 24fps) & duration matrix
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+        run: |
+          python3 - << 'PY'
+          import hashlib, json, re, subprocess
+          from pathlib import Path
+          from PIL import Image
+          from uim_engine_v2.editing.universal_renderers import render_universal_frame
+          from uim_engine_v2.planning import SUPPORTED_DURATION_TIERS_SEC, plan_duration_allocation, plan_topic_documentary
+
+          out = Path("/tmp/uim_v2_p38")
+          out.mkdir(parents=True, exist_ok=True)
+
+          # Duration matrix JSON (30s to 60min)
+          matrix = [plan_duration_allocation(sec, category="space_astronomy").to_dict() for sec in SUPPORTED_DURATION_TIERS_SEC]
+          (out / "phase38_duration_matrix.json").write_text(json.dumps(matrix, indent=2))
+
+          # Non-Constantinople universal topic blueprint
+          bp = plan_topic_documentary("James Webb Deep Field", "space_astronomy", 30.0)
+          (out / "phase38_jwst_blueprint.json").write_text(json.dumps(bp.to_dict(), indent=2))
+
+          # Render 30s @ 24fps (720 frames) through FFmpeg rawvideo pipe
+          w, h, fps, dur = 1920, 1080, 24, 30
+          total_frames = fps * dur
+          sample_mp4 = out / "phase38_jwst_universal_sample_30s_1080p_24fps.mp4"
+
+          proc = subprocess.Popen(
+              [
+                  "ffmpeg", "-y", "-v", "error",
+                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "pipe:0",
+                  "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+                  "-t", str(dur),
+                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+                  "-c:a", "aac", "-b:a", "128k", "-shortest",
+                  "-movflags", "+faststart", str(sample_mp4),
+              ],
+              stdin=subprocess.PIPE,
+          )
+          contact_tiles = []
+          tile_indices = {int(total_frames * f) for f in (0.12, 0.50, 0.85)}
+          for idx in range(total_frames):
+              p = idx / max(1, total_frames - 1)
+              if p < 0.35:
+                  local_p = p / 0.35
+                  frame = render_universal_frame(
+                      renderer="cosmic_diagram",
+                      spec={
+                          "eyebrow": "INFRARED TELESCOPE · L2 ORBIT",
+                          "title": "JAMES WEBB",
+                          "subtitle": "1.5 million kilometers from Earth · Sunshield deployed",
+                          "source_badge": "NASA / ESA / STScI",
+                      },
+                      color_system=bp.color_system,
+                      progress=local_p,
+                      width=w, height=h,
+                      caption="Beyond dust clouds, infrared light exposes the earliest galaxies.",
+                  )
+              elif p < 0.70:
+                  local_p = (p - 0.35) / 0.35
+                  frame = render_universal_frame(
+                      renderer="data_timeline",
+                      spec={
+                          "eyebrow": "DEEP FIELD MILESTONES",
+                          "title": "FROM MIRROR TO FIRST LIGHT",
+                          "source_badge": "SPACE & ASTRONOMY ENGINE",
+                          "milestones": [
+                              {"pos": 0.12, "label": "DEC 2021", "title": "ARIANE 5 LAUNCH", "detail": "Kourou, French Guiana"},
+                              {"pos": 0.48, "label": "JAN 2022", "title": "L2 ARRIVAL", "detail": "Halo orbit stabilized"},
+                              {"pos": 0.84, "label": "JUL 2022", "title": "SMACS 0723", "detail": "First deep field image"},
+                          ],
+                      },
+                      color_system=bp.color_system,
+                      progress=local_p,
+                      width=w, height=h,
+                      caption="Six months of alignment unlocked unprecedented infrared resolution.",
+                  )
+              else:
+                  local_p = (p - 0.70) / 0.30
+                  frame = render_universal_frame(
+                      renderer="archival_document",
+                      spec={
+                          "eyebrow": "UNIVERSAL ENGINE PROOF",
+                          "title": "ZERO HARDCODED TOPICS.",
+                          "source_badge": "PHASE 3.8 VERIFICATION",
+                          "cards": [
+                              {"heading": "SCIENCE & SPACE", "body": "Dedicated telemetry color system"},
+                              {"heading": "DURATION SCALING", "body": "30s to 60min dynamic chapters"},
+                              {"heading": "RESUMABLE STATE", "body": "Atomic checkpoint per chapter"},
+                          ],
+                      },
+                      color_system=bp.color_system,
+                      progress=local_p,
+                      width=w, height=h,
+                      caption="Same V2 pipeline — completely different visual grammar and topic.",
+                  )
+              assert proc.stdin is not None
+              proc.stdin.write(frame.tobytes())
+              if idx in tile_indices:
+                  contact_tiles.append(frame.resize((640, 360), Image.Resampling.LANCZOS))
+          assert proc.stdin is not None
+          proc.stdin.close()
+          rc = proc.wait()
+          assert rc == 0, f"FFmpeg exited with {rc}"
+
+          # 3x1 contact sheet
+          sheet = Image.new("RGB", (640 * 3, 360), (0, 0, 0))
+          for i, t in enumerate(contact_tiles[:3]):
+              sheet.paste(t, (i * 640, 0))
+          sheet.save(out / "phase38_jwst_contact_sheet_3x1.jpg", quality=92)
+
+          # Verify blackdetect / freezedetect & SHA-256
+          bf = subprocess.run(
+              ["ffmpeg", "-v", "info", "-i", str(sample_mp4),
+               "-vf", "blackdetect=d=0.1:pix_th=0.05,freezedetect=n=0.003:d=1.0", "-f", "null", "-"],
+              capture_output=True, text=True,
+          ).stderr
+          summary = {
+              "sample_mp4": sample_mp4.name,
+              "bytes": sample_mp4.stat().st_size,
+              "sha256": hashlib.sha256(sample_mp4.read_bytes()).hexdigest(),
+              "black_frames": len(re.findall(r"black_start:", bf)),
+              "freeze_segments_d1": len(re.findall(r"freeze_start:", bf)),
+              "audio_note": "Silent technical placeholder (anullsrc) — visual/renderer proof only, no TTS quota spent.",
+          }
+          (out / "phase38_sample_summary.json").write_text(json.dumps(summary, indent=2))
+          print(json.dumps(summary, indent=2))
+          PY
+
+      - name: Upload Phase 3.8 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase38-universal-engine-validation
+          path: |
+            /tmp/uim_v2_p38/phase38_live_model_probe.json
+            /tmp/uim_v2_p38/phase38_duration_matrix.json
+            /tmp/uim_v2_p38/phase38_jwst_blueprint.json
+            /tmp/uim_v2_p38/phase38_jwst_universal_sample_30s_1080p_24fps.mp4
+            /tmp/uim_v2_p38/phase38_jwst_contact_sheet_3x1.jpg
+            /tmp/uim_v2_p38/phase38_sample_summary.json
+          retention-days: 14
+          if-no-files-found: error
