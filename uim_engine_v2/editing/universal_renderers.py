@@ -429,7 +429,7 @@ def render_semantic_action_frame(
     params = dict(visual_action.get("params") or {})
     disclosure = str(visual_action.get("reconstruction_disclosure") or "VERIFIED EVIDENCE")
     eyebrow = str(spec.get("eyebrow") or params.get("subject") or "").upper()[:42]
-    title = str(spec.get("title") or params.get("subject") or "")[:54]
+    title = str(spec.get("title") or "").strip()[:54]
     text_boxes: list[dict[str, Any]] = []
 
     if action_type == "map_route_animation":
@@ -514,6 +514,15 @@ def render_semantic_action_frame(
     if has_embedded_title and action_type in {"contextual_parallax_examine", "archival_examine_reconstruct"}:
         eyebrow = ""
         title = ""
+
+    # Adaptive dark top scrim so light editorial typography stays legible over bright archival imagery
+    if (eyebrow or title) and action_type != "data_counter_scale":
+        _top_band = canvas.convert("L").crop((0, 0, width, max(1, int(height * 0.24))))
+        from PIL import ImageStat as _ImageStat
+        _top_lum = float(_ImageStat.Stat(_top_band).mean[0])
+        if _top_lum > 118.0:
+            _scrim_str = min(0.85, 0.35 + ((_top_lum - 118.0) / 137.0) * 0.50)
+            canvas = _apply_vignette_rgba(canvas, strength=_scrim_str).convert("RGB")
 
     # Restrained kinetic typography strictly inside safe area
     if eyebrow and action_type != "data_counter_scale":

@@ -1,0 +1,119 @@
+name: "Phase 3.16 — Parallel Documentary Production (Free-Tier CPU)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      episode_file:
+        description: "Episode JSON path"
+        required: true
+        default: "episodes/antikythera_mechanism_5min.json"
+      bundle_dir:
+        description: "Verified local asset bundle path"
+        required: true
+        default: "assets/antikythera_verified"
+      audio_artifact_name:
+        description: "Pre-uploaded real narration WAV bundle directory inside repo/artifact"
+        required: true
+        default: "narration_wavs"
+
+jobs:
+  plan-and-test:
+    name: "1. Regression Tests & Export Plan"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      chapters_json: ${{ steps.export.outputs.chapters_json }}
+      episode_id: ${{ steps.export.outputs.episode_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python deps
+        run: pip install -r requirements.txt
+      - name: Run full unit test suite (zero paid APIs)
+        run: python3 -m unittest discover -s uim_engine_v2/tests -v
+      - name: Export executable scene plan
+        id: export
+        run: |
+          CHAPS=$(python3 -m uim_engine_v2.orchestration.parallel_chapter_producer export-plan \
+            --episode "${{ github.event.inputs.episode_file }}" \
+            --out out_plan/executable_scene_plan.json)
+          EP_ID=$(python3 -c 'import json; print(json.load(open("out_plan/executable_scene_plan.json"))["episode_id"])')
+          echo "chapters_json=${CHAPS}" >> "$GITHUB_OUTPUT"
+          echo "episode_id=${EP_ID}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase316-plan
+          path: out_plan/executable_scene_plan.json
+          retention-days: 3
+
+  render-chapter:
+    name: "2. Render ${{ matrix.chapter.chapter_id }} (1080p24 CPU)"
+    needs: plan-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        chapter: ${{ fromJSON(needs.plan-and-test.outputs.chapters_json) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg & Python deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase316-plan
+          path: out_plan
+      - name: Render chapter locked to real narration WAV
+        run: |
+          python3 -m uim_engine_v2.orchestration.parallel_chapter_producer render-chapter \
+            --plan out_plan/executable_scene_plan.json \
+            --chapter-id "${{ matrix.chapter.chapter_id }}" \
+            --chapter-index "${{ matrix.chapter.chapter_index }}" \
+            --audio-dir "${{ github.event.inputs.audio_artifact_name }}" \
+            --bundle-dir "${{ github.event.inputs.bundle_dir }}" \
+            --out-dir "out_chapters/${{ matrix.chapter.chapter_id }}" \
+            --width 1920 --height 1080 --fps 24
+      - uses: actions/upload-artifact@v4
+        with:
+          name: "phase316-chapter-${{ matrix.chapter.chapter_id }}"
+          path: "out_chapters/${{ matrix.chapter.chapter_id }}/"
+          retention-days: 3
+
+  assemble:
+    name: "3. Verify & Assemble Final 1080p24 MP4"
+    needs: [plan-and-test, render-chapter]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg & Python deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "phase316-chapter-*"
+          path: all_chapters
+          merge-multiple: false
+      - name: Assemble final MP4 & run full QA
+        run: |
+          python3 -m uim_engine_v2.orchestration.parallel_chapter_producer assemble \
+            --chapters-dir all_chapters \
+            --episode-id "${{ needs.plan-and-test.outputs.episode_id }}" \
+            --out-dir out_final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase316-final-mp4
+          path: out_final/
+          retention-days: 3

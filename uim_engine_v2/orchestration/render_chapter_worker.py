@@ -241,8 +241,8 @@ def dispatch_executable_shot_frame(
         note = ""
         if requested_backend == "threejs":
             note = (
-                f"threejs_scene_id='{scene_id_3d}' dispatched to CPU Phase 3.11 renderer "
-                "(headless WebGL POC remains isolated; zero rebuilt renderers)."
+                f"[threejs_isolated=true] threejs_scene_id='{scene_id_3d}' kept isolated; "
+                "rendered via CPU Phase 3.11 backend (zero rebuilt renderers)."
             )
         if technique == "physical_simulation":
             img = render_science_wave_field_3d(width=width, height=height, progress=progress, seed=seed)

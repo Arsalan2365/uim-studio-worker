@@ -139,17 +139,7 @@ def produce_executable_video(
     out_dir.mkdir(parents=True, exist_ok=True)
     episode_id = str(plan.get("episode_id") or "documentary")
 
-    # 1. Asset fulfillment & SHA-256 verification
-    fulfillment = fulfill_plan_assets(
-        plan,
-        local_bundle_dirs=local_bundle_dirs,
-        allow_network=allow_network,
-    )
-    (out_dir / f"{episode_id}_provenance.json").write_text(
-        json.dumps(fulfillment, indent=2) + "\n", encoding="utf-8"
-    )
-
-    # 2. Select shots preserving order & timing
+    # 1. Select shots preserving order & timing BEFORE asset deduplication
     shots = _select_shots_for_render(
         plan,
         max_shots=max_shots,
@@ -158,6 +148,22 @@ def produce_executable_video(
     )
     if not shots:
         raise ValueError("Plan contains zero shots to render.")
+
+    # 2. Asset fulfillment & SHA-256 deduplication scoped to the actual selected shot subset
+    scoped_plan = {
+        "episode_id": episode_id,
+        "topic": plan.get("topic"),
+        "category": plan.get("category"),
+        "chapters": [{"chapter_id": "selected", "shots": shots}],
+    }
+    fulfillment = fulfill_plan_assets(
+        scoped_plan,
+        local_bundle_dirs=local_bundle_dirs,
+        allow_network=allow_network,
+    )
+    (out_dir / f"{episode_id}_provenance.json").write_text(
+        json.dumps(fulfillment, indent=2) + "\n", encoding="utf-8"
+    )
 
     total_planned_sec = sum(max(0.5, float(s.get("duration_sec") or 2.0)) for s in shots)
 
