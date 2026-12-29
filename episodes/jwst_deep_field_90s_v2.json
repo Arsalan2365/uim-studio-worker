@@ -1,0 +1,52 @@
+{
+  "episode_id": "jwst_deep_field_90s_v2",
+  "topic": "James Webb Space Telescope: Deep Field Optics",
+  "category": "space_astronomy",
+  "target_duration_sec": 90,
+  "sources": [
+    "https://science.nasa.gov/mission/webb/",
+    "https://images-api.nasa.gov/",
+    "https://www.stsci.edu/jwst",
+    "https://www.esa.int/Science_Exploration/Space_Science/Webb"
+  ],
+  "chapters": [
+    {
+      "chapter_id": "c01_infrared_eye",
+      "title": "JAMES WEBB",
+      "eyebrow": "L2 ORBIT · 1.5 MILLION KM FROM EARTH",
+      "subtitle": "Eighteen gold-coated beryllium mirrors built for ancient light",
+      "source_badge": "NASA / GODDARD · GSFC_20171208",
+      "asset_file": "jwst_mirror_cleanroom.jpg",
+      "renderer": "cosmic_diagram",
+      "target_duration_sec": 45,
+      "narration": "One and a half million kilometers beyond Earth, the James Webb Space Telescope rides in permanent shadow behind a five-layer sunshield roughly the size of a tennis court. At its heart sit eighteen hexagonal, gold-coated beryllium mirror segments that unfolded in deep space to form a single six-point-five-meter primary eye. Each mirror is polished to nanometer precision and cooled below minus two hundred twenty degrees Celsius so its own heat never blinds the sensors. Because the expanding universe stretches ultraviolet and visible light from the very first galaxies into infrared wavelengths, Webb peers straight through dense interstellar dust clouds that completely block ordinary optical telescopes like Hubble.",
+      "captions": [
+        "1.5 million km beyond Earth, Webb rests behind a five-layer sunshield.",
+        "Eighteen gold-coated beryllium segments form a 6.5-meter infrared eye.",
+        "Cooled below -220 C so telescope heat never blinds faint detectors.",
+        "Infrared sensitivity penetrates cosmic dust that blocks optical light."
+      ]
+    },
+    {
+      "chapter_id": "c02_deep_field_timeline",
+      "title": "FIRST DEEP FIELD",
+      "eyebrow": "SMACS 0723 · 12.5 HOURS OF EXPOSURE",
+      "source_badge": "NASA / STSCI · WEBB_FIRST_DEEP_FIELD",
+      "asset_file": "jwst_deep_field_smacs0723.jpg",
+      "renderer": "data_timeline",
+      "target_duration_sec": 45,
+      "milestones": [
+        { "pos": 0.14, "label": "DEC 2021", "title": "LAUNCH", "detail": "Ariane 5 from Kourou" },
+        { "pos": 0.50, "label": "JAN 2022", "title": "L2 ORBIT", "detail": "Halo orbit stabilized" },
+        { "pos": 0.84, "label": "JUL 2022", "title": "SMACS 0723", "detail": "First deep field image" }
+      ],
+      "narration": "After launching atop an Ariane five rocket in December twenty twenty-one and arriving at the second Sun-Earth Lagrange point a month later, flight engineers spent nearly six months painstakingly aligning all eighteen mirror segments to a tiny fraction of a human hair's width. Then, in July twenty twenty-two, NASA, ESA, and the Canadian Space Agency unveiled Webb's first deep field of galaxy cluster SMACS zero-seven-two-three. Taken in just twelve and a half hours of composite exposure, that single frame captures thousands of galaxies—some warped into luminous orange arcs by gravitational lensing—inside a patch of sky no larger than a single grain of sand held at arm's length.",
+      "captions": [
+        "Launched December 2021; reached Sun-Earth L2 orbit in January 2022.",
+        "Six months aligning 18 mirrors to a fraction of a hair's width.",
+        "SMACS 0723 captured in 12.5 hours of composite infrared exposure.",
+        "Thousands of galaxies inside a grain of sand held at arm's length."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+name: Phase 3.8.2 Honest QA, Duration Accuracy & Real 5-Min Production (Isolated)
+
+on:
+  push:
+    branches:
+      - feat/phase382-production-hardening
+    paths:
+      - "uim_engine_v2/editing/universal_pipeline.py"
+      - "episodes/jwst_*.json"
+      - "assets/jwst_verified/**"
+      - "uim_engine_v2/tests/test_phase382_hardening.py"
+      - ".github/workflows/phase382_production_hardening.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  phase382-hardening-and-5min:
+    if: github.ref == 'refs/heads/feat/phase382-production-hardening'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase382-production-hardening
+
+      - name: Record runner resources
+        run: |
+          echo "CPUs: $(nproc)"
+          head -n 3 /proc/meminfo || true
+          df -h /tmp .
+
+      - name: Install Python deps
+        run: python3 -m pip install --break-system-packages --no-cache-dir pillow numpy
+
+      - name: Run full test suite (including Phase 3.8.2 hardening tests)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+        run: python3 -m unittest discover -s uim_engine_v2/tests -p "test_*.py" -v
+
+      - name: Test A + C — 90s JWST with verified NASA plates + real resume proof
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/p382_90s /tmp/p382_5min /tmp/p382_out
+          # Run 1: pass c01, simulate failure on c02
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "James Webb Space Telescope: Deep Field Optics" \
+            --category "space_astronomy" \
+            --duration-sec 90 \
+            --episode-spec "episodes/jwst_deep_field_90s_v2.json" \
+            --assets-dir "assets/jwst_verified" \
+            --output-dir "/tmp/p382_90s" \
+            --simulate-fail-once "c02_deep_field_timeline"
+
+          # Run 2: resume cleanly (c01 must be skipped)
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "James Webb Space Telescope: Deep Field Optics" \
+            --category "space_astronomy" \
+            --duration-sec 90 \
+            --episode-spec "episodes/jwst_deep_field_90s_v2.json" \
+            --assets-dir "assets/jwst_verified" \
+            --output-dir "/tmp/p382_90s" \
+            --resume
+
+      - name: Test D — Corrupt cached c01 MP4 and prove --resume rejects & re-renders it (WAV reused)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - << 'PY'
+          import json
+          from pathlib import Path
+          st = json.loads(Path("/tmp/p382_90s/handoff_state.json").read_text())
+          c1_mp4 = Path(st["chapters"][0]["mp4_path"])
+          c1_mp4.write_bytes(b"CORRUPTED_MP4_BYTES_PHASE382_TEST")
+          PY
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "James Webb Space Telescope: Deep Field Optics" \
+            --category "space_astronomy" \
+            --duration-sec 90 \
+            --episode-spec "episodes/jwst_deep_field_90s_v2.json" \
+            --assets-dir "assets/jwst_verified" \
+            --output-dir "/tmp/p382_90s" \
+            --resume
+          python3 - << 'PY'
+          import json
+          from pathlib import Path
+          pkg = json.loads(Path("/tmp/p382_90s/final_package_manifest.json").read_text())
+          rej = pkg["exec_summary"]["revalidated_rejected"]
+          assert any(r["chapter_id"] == "c01_infrared_eye" and "sha256_mismatch" in r["reason"] for r in rej), f"Expected rejection, got {rej}"
+          assert "c02_deep_field_timeline" in pkg["exec_summary"]["skipped_already_passed"], pkg["exec_summary"]
+          Path("/tmp/p382_out/corrupt_resume_proof.json").write_text(json.dumps({
+              "revalidated_rejected": rej,
+              "skipped_already_passed": pkg["exec_summary"]["skipped_already_passed"],
+              "succeeded": pkg["exec_summary"]["succeeded"],
+          }, indent=2))
+          print("TEST_D_CORRUPT_REJECTION_OK", rej)
+          PY
+
+      - name: Test B — Real 5-minute (300s) JWST documentary with verified NASA plates
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "James Webb Space Telescope: From Cleanroom to Cosmic Cliffs" \
+            --category "space_astronomy" \
+            --duration-sec 300 \
+            --episode-spec "episodes/jwst_cosmic_origins_5min.json" \
+            --assets-dir "assets/jwst_verified" \
+            --output-dir "/tmp/p382_5min"
+          cp /tmp/p382_90s/jwst_deep_field_90s_v2_master_1080p_24fps.mp4 /tmp/p382_out/
+          cp /tmp/p382_90s/jwst_deep_field_90s_v2_contact_sheet_3x2.jpg /tmp/p382_out/
+          cp /tmp/p382_90s/final_package_manifest.json /tmp/p382_out/manifest_90s.json
+          cp /tmp/p382_5min/jwst_cosmic_origins_5min_master_1080p_24fps.mp4 /tmp/p382_out/
+          cp /tmp/p382_5min/jwst_cosmic_origins_5min_contact_sheet_3x2.jpg /tmp/p382_out/
+          cp /tmp/p382_5min/final_package_manifest.json /tmp/p382_out/manifest_5min.json
+          cp assets/jwst_verified/asset_provenance.json /tmp/p382_out/
+
+      - name: Upload Phase 3.8.2 production artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase382-jwst-90s-and-5min-production
+          path: /tmp/p382_out/*
+          retention-days: 14
+          if-no-files-found: error

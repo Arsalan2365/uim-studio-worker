@@ -1,0 +1,73 @@
+{
+  "episode_id": "jwst_cosmic_origins_5min",
+  "topic": "James Webb Space Telescope: From Cleanroom to Cosmic Cliffs",
+  "category": "space_astronomy",
+  "target_duration_sec": 300,
+  "sources": [
+    "https://science.nasa.gov/mission/webb/",
+    "https://images-api.nasa.gov/",
+    "https://www.stsci.edu/jwst",
+    "https://www.esa.int/Science_Exploration/Space_Science/Webb"
+  ],
+  "chapters": [
+    {
+      "chapter_id": "c01_cleanroom_engineering",
+      "title": "COLD OPTICS",
+      "eyebrow": "GODDARD SPACE FLIGHT CENTER · PRIMARY MIRROR",
+      "subtitle": "Gold-coated beryllium segments engineered for cryogenic space",
+      "source_badge": "NASA / GODDARD · GSFC_20171208",
+      "asset_file": "jwst_mirror_cleanroom.jpg",
+      "renderer": "cosmic_diagram",
+      "target_duration_sec": 100,
+      "narration": "To see the oldest light in the universe, you first have to build an instrument that refuses to glow in the dark. Every warm object radiates infrared light—including the walls of a room, the skin on your hand, and an ordinary telescope sitting in sunlight. That single physical constraint shaped every engineering choice behind the James Webb Space Telescope. Inside cleanrooms at NASA's Goddard Space Flight Center, technicians dressed head to toe in sterile bunny suits inspected eighteen individual hexagonal mirror segments machined from ultra-lightweight beryllium. Each segment weighs roughly twenty kilograms yet spans over one point three meters across, coated with a microscopic layer of pure gold only one hundred nanometers thick because gold reflects infrared wavelengths far more efficiently than silver or aluminum. Together, folded like origami inside an Ariane five rocket fairing, those segments launched in December twenty twenty-one on a million-and-a-half-kilometer voyage to the second Sun-Earth Lagrange point. Once there, a five-layer kite-shaped sunshield separated the spacecraft into two radically different worlds: a sun-facing side hot enough to boil water, and a shadowed cryogenic side plunging below minus two hundred twenty degrees Celsius, quiet enough to catch the faintest ancient photons.",
+      "captions": [
+        "Every warm object glows in infrared — including an ordinary telescope.",
+        "Cleanroom engineers inspected 18 hexagonal beryllium mirror segments.",
+        "A 100-nanometer layer of gold maximizes infrared reflectivity.",
+        "Five-layer sunshield separates boiling sunlight from -220 C optics."
+      ]
+    },
+    {
+      "chapter_id": "c02_deep_field_lens",
+      "title": "FIRST DEEP FIELD",
+      "eyebrow": "SMACS 0723 · GRAVITATIONAL LENSING",
+      "source_badge": "NASA / STSCI · WEBB_FIRST_DEEP_FIELD",
+      "asset_file": "jwst_deep_field_smacs0723.jpg",
+      "renderer": "data_timeline",
+      "target_duration_sec": 100,
+      "milestones": [
+        { "pos": 0.14, "label": "DEC 2021", "title": "LAUNCH", "detail": "Ariane 5 from Kourou" },
+        { "pos": 0.48, "label": "JAN 2022", "title": "L2 ORBIT", "detail": "Sunshield deployed" },
+        { "pos": 0.84, "label": "JUL 2022", "title": "SMACS 0723", "detail": "12.5 hr exposure" }
+      ],
+      "narration": "Once the sunshield stretched taut and the gold mirrors locked into alignment, engineers began the most demanding calibration sequence in observatory history. Over nearly six months, tiny cryogenic actuators behind every hexagon nudged each surface by distances thousands of times thinner than a human hair until all eighteen separate star images merged into a single razor-sharp pinpoint of light. In July twenty twenty-two, Webb turned its freshly aligned instruments toward the southern constellation Volans and stared at galaxy cluster SMACS zero-seven-two-three for twelve and a half hours across multiple near-infrared wavelengths. Compare that with the Hubble Space Telescope, which needed weeks of cumulative exposure to achieve deep-field portraits of comparable depth. Even more astonishing is what sits inside the frame: the combined mass of the white foreground galaxies warps the fabric of spacetime itself, acting as a natural cosmic magnifying glass called gravitational lensing. That distortion stretches distant background galaxies—whose light traveled for more than thirteen billion years to reach us—into vivid, curved amber arcs. Thousands of entire island universes crowd inside a slice of sky no larger than a single grain of sand held at arm's length.",
+      "captions": [
+        "18 mirrors aligned to thousands of times thinner than a human hair.",
+        "Webb stared at SMACS 0723 for 12.5 hours in near-infrared light.",
+        "Foreground cluster mass bends spacetime as a gravitational lens.",
+        "Light traveling over 13 billion years warped into curved amber arcs."
+      ]
+    },
+    {
+      "chapter_id": "c03_carina_stellar_nursery",
+      "title": "COSMIC CLIFFS",
+      "eyebrow": "NGC 3324 · CARINA NEBULA NURSERY",
+      "source_badge": "NASA / ESA / CSA · CARINA_NEBULA",
+      "asset_file": "jwst_carina_nebula.jpg",
+      "renderer": "archival_document",
+      "target_duration_sec": 100,
+      "cards": [
+        { "heading": "7,600 LIGHT-YEARS", "body": "Edge of giant cavity in Carina" },
+        { "heading": "INFRARED VISION", "body": "Pierces opaque dust curtains" },
+        { "heading": "STAR FORMATION", "body": "Reveals hidden infant stars" }
+      ],
+      "narration": "Looking deep into the early universe is only half of Webb's scientific mission. Equally transformative is its power to pull back the curtain on where new stars and planetary systems are being born right now inside our own Milky Way. Seven thousand six hundred light-years from Earth lies the edge of a cavernous star-forming region inside the Carina Nebula known as NGC three-three-two-four. In visible-light photographs, these towering ridges of gas and dust appear as dark, impenetrable silhouettes. Yet when Webb captures the very same scene in near-infrared light, the dusty mountains turn translucent, glowing with hundreds of previously invisible newborn stars, jets, and outflows erupting from collapsing pockets of gas. Intense ultraviolet radiation from massive young stars above continuously carves and erodes these towering cliffs—some rising roughly seven light-years from valley floor to crest. By connecting the birthplaces of nearby stars with the earliest galaxies bent across cosmic time, Webb gives astronomers one continuous timeline from the first dawn of light to the chemistry of living worlds.",
+      "captions": [
+        "NGC 3324 lies 7,600 light-years away inside the Carina Nebula.",
+        "Optical light stops at opaque dust; infrared sees straight inside.",
+        "Towering gas cliffs span roughly seven light-years top to bottom.",
+        "Connecting nearby stellar nurseries to the earliest cosmic dawn."
+      ]
+    }
+  ]
+}

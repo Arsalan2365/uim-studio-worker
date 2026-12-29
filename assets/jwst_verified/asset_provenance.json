@@ -1,0 +1,43 @@
+{
+  "assets": [
+    {
+      "file": "jwst_deep_field_smacs0723.jpg",
+      "nasa_id": "webb_first_deep_field",
+      "title": "Webb_first_deep_field_SMACS_0723",
+      "source_url": "https://images-assets.nasa.gov/image/webb_first_deep_field/webb_first_deep_field~medium.jpg",
+      "creator_provider": "STScI",
+      "license": "Public Domain (NASA Image and Video Library \u2014 non-exclusive editorial/educational use)",
+      "downloaded_at_utc": "2026-12-29T06:47:24.799652+00:00",
+      "sha256": "7e93b5ebf5f80193dabe3349681c9138fd8fe0cb93e077d32911e5d732a7a668",
+      "size_bytes": 156750,
+      "subject_relevance": "SMACS 0723 first deep field",
+      "verified": true
+    },
+    {
+      "file": "jwst_mirror_cleanroom.jpg",
+      "nasa_id": "GSFC_20171208_Archive_e001653",
+      "title": "Webb Telescope Flight Mirrors Delivered to NASA",
+      "source_url": "https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e001653/GSFC_20171208_Archive_e001653~medium.jpg",
+      "creator_provider": "GSFC",
+      "license": "Public Domain (NASA Image and Video Library \u2014 non-exclusive editorial/educational use)",
+      "downloaded_at_utc": "2026-12-29T06:47:25.016284+00:00",
+      "sha256": "f181bcfae940655a8efd79a37d00843551793509adc9bda07e6f893f4cacf777",
+      "size_bytes": 152554,
+      "subject_relevance": "JWST gold beryllium primary mirror",
+      "verified": true
+    },
+    {
+      "file": "jwst_carina_nebula.jpg",
+      "nasa_id": "carina_nebula",
+      "title": "James Webb Space Telescope NIRCam Image of the \u201cCosmic Cliffs\u201d in Carina Nebula",
+      "source_url": "https://images-assets.nasa.gov/image/carina_nebula/carina_nebula~medium.jpg",
+      "creator_provider": "STScI (Webb)",
+      "license": "Public Domain (NASA Image and Video Library \u2014 non-exclusive editorial/educational use)",
+      "downloaded_at_utc": "2026-12-29T06:47:25.261324+00:00",
+      "sha256": "5b5b08536d9aefdf828242810b8ed5a9579fdfd5fc85fc6455e988f9576e2d27",
+      "size_bytes": 196879,
+      "subject_relevance": "Carina Nebula NGC 3324 infrared",
+      "verified": true
+    }
+  ]
+}
