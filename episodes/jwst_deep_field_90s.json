@@ -1,0 +1,47 @@
+{
+  "episode_id": "jwst_deep_field_90s",
+  "topic": "James Webb Space Telescope: Deep Field Optics",
+  "category": "space_astronomy",
+  "target_duration_sec": 90,
+  "sources": [
+    "https://science.nasa.gov/mission/webb/",
+    "https://www.stsci.edu/jwst",
+    "https://www.esa.int/Science_Exploration/Space_Science/Webb"
+  ],
+  "chapters": [
+    {
+      "chapter_id": "c01_infrared_eye",
+      "title": "JAMES WEBB",
+      "eyebrow": "L2 ORBIT · 1.5 MILLION KM FROM EARTH",
+      "subtitle": "Eighteen gold-coated beryllium mirrors built for ancient light",
+      "source_badge": "NASA / ESA / STScI",
+      "renderer": "cosmic_diagram",
+      "target_duration_sec": 45,
+      "narration": "One and a half million kilometers beyond Earth, the James Webb Space Telescope sits in shadow behind a five-layer sunshield the size of a tennis court. Its eighteen gold-coated beryllium mirror segments unfold into a six-point-five-meter eye tuned to infrared light. Because the expanding universe stretches starlight from the earliest galaxies into infrared wavelengths, Webb peers straight through dense cosmic dust clouds that completely block ordinary optical telescopes.",
+      "captions": [
+        "1.5 million km beyond Earth, Webb rests behind a five-layer sunshield.",
+        "Eighteen gold-coated beryllium mirrors collect faint infrared light.",
+        "Cosmic expansion stretches early starlight straight into Webb's bands."
+      ]
+    },
+    {
+      "chapter_id": "c02_deep_field_timeline",
+      "title": "FIRST DEEP FIELD",
+      "eyebrow": "SMACS 0723 · 12.5 HOURS OF EXPOSURE",
+      "source_badge": "NASA.GOV · STSCI.EDU",
+      "renderer": "data_timeline",
+      "target_duration_sec": 45,
+      "milestones": [
+        { "pos": 0.14, "label": "DEC 2021", "title": "LAUNCH", "detail": "Ariane 5 from Kourou" },
+        { "pos": 0.50, "label": "JAN 2022", "title": "L2 ORBIT", "detail": "Halo orbit stabilized" },
+        { "pos": 0.84, "label": "JUL 2022", "title": "SMACS 0723", "detail": "First deep field image" }
+      ],
+      "narration": "After launching in December twenty twenty-one and reaching the second Lagrange point a month later, engineers spent months aligning every mirror segment to a fraction of a hair's width. In July twenty twenty-two, Webb released its first deep field of galaxy cluster SMACS zero-seven-two-three, capturing thousands of galaxies in a patch of sky no larger than a grain of sand held at arm's length.",
+      "captions": [
+        "Launched December 2021, stabilized at L2 orbit in January 2022.",
+        "Mirror segments aligned to a fraction of a human hair.",
+        "SMACS 0723: thousands of galaxies in a grain of sand's worth of sky."
+      ]
+    }
+  ]
+}

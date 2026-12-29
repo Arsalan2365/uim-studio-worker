@@ -1,15 +1,13 @@
-"""Topic-independent universal frame renderers (Phase 3.8).
+"""Topic-independent universal frame renderers (Phase 3.8.1).
 
 Zero Constantinople/siege/1453 hardcoding. All titles, eyebrows, dates,
 timeline milestones, map labels, callouts, legends, and summary cards come
 strictly from the episode specification and category color system.
 
-Draw order enforced strictly on every renderer:
-  1. Raw un-annotated plate (or category-toned atmospheric stage)
-  2. Continuous camera crop/zoom (including subtle motion drift to minimize freeze holds)
-  3. Subtle radial vignette & cinematic grade
-  4. Typography, dark-pill map labels, callout cards, legends
-  5. Caption bar (outside camera crop so text never clips)
+Phase 3.8.1 fix:
+  _build_atmospheric_stage() now renders the drifting diagonal light band on
+  a separate transparent RGBA overlay and combines it via Image.alpha_composite()
+  so ImageDraw never overwrites base alpha with an opaque stripe.
 """
 
 from __future__ import annotations
@@ -81,7 +79,15 @@ def _draw_caption_bar(draw: ImageDraw.ImageDraw, w: int, h: int, caption: str, s
     if not caption:
         return
     f_cap = _load_font(28, serif=False)
-    bbox = draw.textbbox((0, 0), caption, font=f_cap)
+    # Truncate gracefully if very long line exceeds 1720 px
+    max_w = int(w * 0.88)
+    text = caption.strip()
+    while text and (draw.textbbox((0, 0), text, font=f_cap)[2] > max_w):
+        parts = text.split(" ")
+        if len(parts) <= 3:
+            break
+        text = " ".join(parts[:-1]) + "..."
+    bbox = draw.textbbox((0, 0), text, font=f_cap)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
     pad_x, pad_y = 26, 12
@@ -90,7 +96,7 @@ def _draw_caption_bar(draw: ImageDraw.ImageDraw, w: int, h: int, caption: str, s
     x1 = (w + tw) // 2 + pad_x
     y1 = y0 + th + pad_y * 2
     draw.rounded_rectangle([x0, y0, x1, y1], radius=8, fill=(10, 12, 16, 215))
-    draw.text((x0 + pad_x, y0 + pad_y - 2), caption, fill=(*subj, 245), font=f_cap)
+    draw.text((x0 + pad_x, y0 + pad_y - 2), text, fill=(*subj, 245), font=f_cap)
 
 
 def _draw_pill_label(
@@ -101,7 +107,6 @@ def _draw_pill_label(
     text_rgb: tuple[int, int, int],
     font: Any,
 ) -> None:
-    """Draw a high-contrast dark pill backdrop behind map/diagram labels."""
     x, y = xy
     bbox = draw.textbbox((0, 0), text, font=font)
     tw = bbox[2] - bbox[0]
@@ -117,20 +122,43 @@ def _draw_pill_label(
     draw.text((x, y - 1), text, fill=(*text_rgb, 248), font=font)
 
 
-def _build_atmospheric_stage(w: int, h: int, mood: tuple[int, int, int], hook: tuple[int, int, int], progress: float) -> Image.Image:
-    """Subtle non-static atmospheric background with slow drifting diagonal light band."""
-    img = Image.new("RGBA", (w, h), (*mood, 255))
-    d = ImageDraw.Draw(img)
-    shift = int((progress - 0.5) * 260)
-    # Soft drifting diagonal band (keeps visual life alive and reduces freeze holds)
+def _build_atmospheric_stage(
+    w: int,
+    h: int,
+    mood: tuple[int, int, int],
+    hook: tuple[int, int, int],
+    progress: float,
+    band_alpha: int = 18,
+) -> Image.Image:
+    """Subtle non-static atmospheric background using proper RGBA alpha_composite.
+
+    Never draws translucent polygons directly onto the base canvas with ImageDraw,
+    which overwrites alpha channels and produces harsh opaque stripes.
+    """
+    base = Image.new("RGBA", (w, h), (*mood, 255))
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+
+    alpha = max(0, min(64, int(band_alpha)))
+    shift = int((progress - 0.5) * (w * 0.14))
     poly = [
-        (int(w * 0.22) + shift, 0),
-        (int(w * 0.36) + shift, 0),
-        (int(w * 0.14) + shift, h),
-        (int(w * 0.00) + shift, h),
+        (int(w * 0.58) + shift, 0),
+        (int(w * 0.74) + shift, 0),
+        (int(w * 0.50) + shift, h),
+        (int(w * 0.34) + shift, h),
     ]
-    d.polygon(poly, fill=(*hook, 18))
-    return img
+    od.polygon(poly, fill=(*hook, alpha))
+
+    # Secondary even softer parallel glow band
+    poly2 = [
+        (int(w * 0.77) + shift, 0),
+        (int(w * 0.83) + shift, 0),
+        (int(w * 0.59) + shift, h),
+        (int(w * 0.53) + shift, h),
+    ]
+    od.polygon(poly2, fill=(*hook, max(1, alpha // 2)))
+
+    return Image.alpha_composite(base, overlay)
 
 
 def render_universal_frame(
@@ -150,7 +178,7 @@ def render_universal_frame(
     subj = _hex_rgb(color_system.get("subject_30", "#E2E2E2"), (226, 226, 226))
     hook = _hex_rgb(color_system.get("hook_10", "#38BDF8"), (56, 189, 248))
 
-    # 1–2. Raw un-annotated plate + continuous slow camera drift (or drifting atmospheric stage)
+    # 1–2. Raw un-annotated plate + continuous slow camera drift (or composited atmospheric stage)
     if raw_plate is not None:
         zoom = 1.0 + 0.07 * p
         fx = 0.48 + 0.04 * math.sin(p * math.pi)
@@ -161,8 +189,10 @@ def render_universal_frame(
     else:
         canvas = _build_atmospheric_stage(width, height, mood, hook, p)
 
-    # 4. Typography & topic-driven overlays (always AFTER camera transform)
-    od = ImageDraw.Draw(canvas)
+    # 4. Typography & topic-driven overlays composited cleanly onto an RGBA overlay layer
+    text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    od = ImageDraw.Draw(text_layer)
+
     f_eyebrow = _load_font(26, serif=False)
     f_title = _load_font(78, serif=True)
     f_sub = _load_font(30, serif=False)
@@ -233,7 +263,6 @@ def render_universal_frame(
             od.text((cx + 16, cy + 44), str(c.get("detail", "")), fill=(*subj, 235), font=f_tiny)
 
     else:
-        # Summary / archival / evidence cards
         if eyebrow:
             od.text((120, 168 + oy), eyebrow, fill=(*hook, reveal_a), font=f_eyebrow)
         if title:
@@ -251,4 +280,5 @@ def render_universal_frame(
 
     # 5. Caption bar strictly outside camera transforms
     _draw_caption_bar(od, width, height, caption, subj)
-    return canvas.convert("RGB")
+    composited = Image.alpha_composite(canvas, text_layer)
+    return composited.convert("RGB")

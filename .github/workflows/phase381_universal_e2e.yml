@@ -1,0 +1,131 @@
+name: Phase 3.8.1 Real Universal E2E & Resume Validation (Isolated)
+
+on:
+  push:
+    branches:
+      - feat/phase381-universal-e2e
+    paths:
+      - "uim_engine_v2/editing/universal_renderers.py"
+      - "uim_engine_v2/editing/universal_pipeline.py"
+      - "uim_engine_v2/routing/live_model_probe.py"
+      - "episodes/jwst_deep_field_90s.json"
+      - "uim_engine_v2/tests/test_phase381_fixes_and_e2e.py"
+      - ".github/workflows/phase381_universal_e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-universal-phase381:
+    if: github.ref == 'refs/heads/feat/phase381-universal-e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase381-universal-e2e
+
+      - name: Record runner resources
+        run: |
+          echo "CPUs: $(nproc)"
+          head -n 3 /proc/meminfo || true
+          df -h /tmp .
+
+      - name: Install Python deps
+        run: python3 -m pip install --break-system-packages --no-cache-dir pillow numpy
+
+      - name: Run unit & integration test suite (including Phase 3.8.1)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+        run: python3 -m unittest discover -s uim_engine_v2/tests -p "test_*.py" -v
+
+      - name: Hardened free-tier model API probe (x-goog-api-key header)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/uim_v2_p381
+          python3 -m uim_engine_v2.routing.live_model_probe --out /tmp/uim_v2_p381/phase381_live_model_probe.json
+
+      - name: Real E2E Run 1 (JWST 90s, real Charon TTS, simulate failure on c02 after c01 passes)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "James Webb Space Telescope: Deep Field Optics" \
+            --category "space_astronomy" \
+            --duration-sec 90 \
+            --episode-spec "episodes/jwst_deep_field_90s.json" \
+            --output-dir "/tmp/uim_v2_p381" \
+            --simulate-fail-once "c02_deep_field_timeline"
+          python3 - << 'PY'
+          import json, os, hashlib
+          from pathlib import Path
+          st = json.loads(Path("/tmp/uim_v2_p381/handoff_state.json").read_text())
+          c1 = st["chapters"][0]
+          c2 = st["chapters"][1]
+          assert c1["status"] == "qa_passed", f"Expected c01 qa_passed, got {c1['status']}"
+          assert c2["status"] == "failed", f"Expected c02 failed, got {c2['status']}"
+          snap = {
+              "c01_wav_sha256": c1["wav_sha256"],
+              "c01_mp4_sha256": c1["mp4_sha256"],
+              "c01_wav_mtime": os.path.getmtime(c1["wav_path"]),
+              "c01_mp4_mtime": os.path.getmtime(c1["mp4_path"]),
+          }
+          Path("/tmp/uim_v2_p381/resume_before_snapshot.json").write_text(json.dumps(snap, indent=2))
+          print("RUN1_CHECKPOINT_OK", json.dumps(snap))
+          PY
+
+      - name: Real E2E Run 2 (--resume from persisted handoff_state.json; prove c01 untouched)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "James Webb Space Telescope: Deep Field Optics" \
+            --category "space_astronomy" \
+            --duration-sec 90 \
+            --episode-spec "episodes/jwst_deep_field_90s.json" \
+            --output-dir "/tmp/uim_v2_p381" \
+            --resume
+          python3 - << 'PY'
+          import json, os
+          from pathlib import Path
+          snap = json.loads(Path("/tmp/uim_v2_p381/resume_before_snapshot.json").read_text())
+          pkg = json.loads(Path("/tmp/uim_v2_p381/final_package_manifest.json").read_text())
+          st = json.loads(Path("/tmp/uim_v2_p381/handoff_state.json").read_text())
+          c1 = st["chapters"][0]
+          assert pkg["exec_summary"]["skipped_already_passed"] == ["c01_infrared_eye"], pkg["exec_summary"]
+          assert os.path.getmtime(c1["wav_path"]) == snap["c01_wav_mtime"], "c01 WAV was rewritten on resume!"
+          assert os.path.getmtime(c1["mp4_path"]) == snap["c01_mp4_mtime"], "c01 MP4 was rewritten on resume!"
+          proof = {
+              "skipped_already_passed": pkg["exec_summary"]["skipped_already_passed"],
+              "c01_wav_mtime_unchanged": True,
+              "c01_mp4_mtime_unchanged": True,
+              "c01_wav_sha256_unchanged": c1["wav_sha256"] == snap["c01_wav_sha256"],
+              "c01_mp4_sha256_unchanged": c1["mp4_sha256"] == snap["c01_mp4_sha256"],
+          }
+          Path("/tmp/uim_v2_p381/resume_verification_proof.json").write_text(json.dumps(proof, indent=2))
+          print("RESUME_PROOF_OK", json.dumps(proof))
+          PY
+
+      - name: Upload Phase 3.8.1 E2E artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase381-jwst-universal-e2e
+          path: |
+            /tmp/uim_v2_p381/jwst_deep_field_90s_master_1080p_24fps.mp4
+            /tmp/uim_v2_p381/jwst_deep_field_90s_contact_sheet_3x2.jpg
+            /tmp/uim_v2_p381/final_package_manifest.json
+            /tmp/uim_v2_p381/narration_metadata.json
+            /tmp/uim_v2_p381/handoff_state.json
+            /tmp/uim_v2_p381/topic_blueprint.json
+            /tmp/uim_v2_p381/duration_plan.json
+            /tmp/uim_v2_p381/routing_manifest.json
+            /tmp/uim_v2_p381/resume_verification_proof.json
+            /tmp/uim_v2_p381/phase381_live_model_probe.json
+          retention-days: 14
+          if-no-files-found: error

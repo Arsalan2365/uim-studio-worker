@@ -1,10 +1,10 @@
-"""Minimal live free-tier Gemini API capability probe (Phase 3.8).
+"""Minimal live free-tier Gemini API capability probe (Phase 3.8.1).
 
-Strictly enforces:
-  - Free-tier allowlist only (never probes FORBIDDEN_PAID_MODELS).
-  - Never prints, logs, or writes the API key.
-  - Sends 1 tiny request per text/reasoning model (maxOutputTokens=16).
-  - Zero retries on 403/404/400 so quota is never wasted.
+Phase 3.8.1 security hardening:
+  - Uses x-goog-api-key HTTP header (never puts GEMINI_API_KEY in URL query params).
+  - Scrubs secrets from any error message or serialized output.
+  - Enforces free-tier allowlist only (never probes FORBIDDEN_PAID_MODELS).
+  - Zero retries on 400/401/403/404 so quota is never wasted.
 """
 
 from __future__ import annotations
@@ -31,7 +31,34 @@ TEXT_PROBE_CANDIDATES: list[tuple[str, str]] = [
     ("workhorse", "gemini-3.1-flash-lite"),
 ]
 
+NO_RETRY_STATUSES = {400, 401, 403, 404}
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+
+def _scrub_secret(text: str, secret: str) -> str:
+    if not secret:
+        return text
+    return text.replace(secret, "[REDACTED]")
+
+
+def build_probe_request(model_id: str, api_key: str) -> urllib.request.Request:
+    """Build a Gemini generateContent request using x-goog-api-key header (never query param)."""
+    url = f"{API_BASE}/{model_id}:generateContent"
+    payload = json.dumps(
+        {
+            "contents": [{"parts": [{"text": "Reply with OK only."}]}],
+            "generationConfig": {"maxOutputTokens": 16, "temperature": 0.0},
+        }
+    ).encode("utf-8")
+    return urllib.request.Request(
+        url,
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+    )
 
 
 def probe_free_models(api_key: str, out_json: Path | None = None) -> dict[str, Any]:
@@ -44,52 +71,46 @@ def probe_free_models(api_key: str, out_json: Path | None = None) -> dict[str, A
             results.append({"role": role, "model": model_id, "status": "BLOCKED_PAID"})
             continue
 
-        url = f"{API_BASE}/{model_id}:generateContent?key={api_key}"
-        payload = json.dumps(
-            {
-                "contents": [{"parts": [{"text": "Reply with OK only."}]}],
-                "generationConfig": {"maxOutputTokens": 16, "temperature": 0.0},
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            method="POST",
-            headers={"Content-Type": "application/json"},
-        )
+        req = build_probe_request(model_id, api_key)
         t0 = time.monotonic()
-        entry: dict[str, Any] = {"role": role, "model": model_id}
+        entry: dict[str, Any] = {"role": role, "model": model_id, "endpoint_transport": "header_x_goog_api_key"}
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=25) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 entry["http_status"] = resp.status
                 entry["latency_sec"] = round(time.monotonic() - t0, 3)
-                # Extract tiny text snippet only (no raw secrets)
                 cands = body.get("candidates", [])
                 txt = ""
                 if cands:
                     parts = cands[0].get("content", {}).get("parts", [])
                     txt = "".join(p.get("text", "") for p in parts).strip()[:40]
                 entry["status"] = "API_VERIFIED"
-                entry["sample_reply"] = txt
+                entry["sample_reply"] = _scrub_secret(txt, api_key)
         except urllib.error.HTTPError as exc:
             entry["http_status"] = exc.code
             entry["latency_sec"] = round(time.monotonic() - t0, 3)
             entry["status"] = f"HTTP_{exc.code}"
+            entry["retried"] = False
+            if exc.code in NO_RETRY_STATUSES:
+                entry["cooldown_action"] = "disable_or_wrong_endpoint"
+            else:
+                entry["cooldown_action"] = "temporary_cooldown"
             try:
                 err_body = json.loads(exc.read().decode("utf-8", errors="replace"))
-                entry["error_message"] = str(err_body.get("error", {}).get("message", ""))[:140]
+                msg = str(err_body.get("error", {}).get("message", ""))[:140]
+                entry["error_message"] = _scrub_secret(msg, api_key)
             except Exception:
                 entry["error_message"] = "unparsed_error_body"
         except Exception as exc:
             entry["latency_sec"] = round(time.monotonic() - t0, 3)
             entry["status"] = "ERROR"
-            entry["error_message"] = f"{type(exc).__name__}"
+            entry["error_message"] = _scrub_secret(type(exc).__name__, api_key)
         results.append(entry)
 
     summary = {
-        "phase": "3.8",
+        "phase": "3.8.1",
         "free_only_enforced": True,
+        "api_key_transport": "x-goog-api-key header (never query param)",
         "probed_count": len(results),
         "api_verified_count": sum(1 for r in results if r.get("status") == "API_VERIFIED"),
         "api_verified_models": [r["model"] for r in results if r.get("status") == "API_VERIFIED"],
