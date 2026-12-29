@@ -12,7 +12,9 @@ chapter jobs suitable for GitHub Actions matrix CPU workers, with:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import json
+import os
 from pathlib import Path
 import resource
 import subprocess
@@ -88,6 +90,54 @@ def _scale_shots_to_duration(shots: list[dict[str, Any]], target_sec: float) -> 
     return scaled
 
 
+
+def available_ram_mb() -> float:
+    """Read MemAvailable from /proc/meminfo (Linux); fallback conservatively."""
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                return float(line.split()[1]) / 1024.0
+    except Exception:
+        pass
+    return 2048.0
+
+
+def detect_optimal_workers(
+    requested: int = 0,
+    *,
+    per_worker_ram_mb: float = 650.0,
+    ffmpeg_reserve_mb: float = 512.0,
+) -> int:
+    """Adapt worker count to actual CPU cores and available RAM without OOM risk."""
+    cpus = max(1, os.cpu_count() or 1)
+    avail = max(0.0, available_ram_mb() - ffmpeg_reserve_mb)
+    mem_cap = max(1, int(avail // max(256.0, per_worker_ram_mb)))
+    safe_max = max(1, min(cpus, mem_cap))
+    if requested and requested > 0:
+        return max(1, min(requested, safe_max))
+    return safe_max
+
+
+def _render_frame_worker(args: tuple[Any, ...]) -> tuple[int, bytes, str, str, float, Image.Image | None]:
+    """Top-level picklable worker rendering one deterministic shot frame."""
+    fi, prog, shot, color_system, width, height, plate_path, seed, capture_keyframe = args
+    prim_img = None
+    if plate_path and Path(plate_path).exists():
+        prim_img = Image.open(plate_path).convert("RGB")
+    img, backend_used, dispatch_note = dispatch_executable_shot_frame(
+        shot=shot,
+        color_system=color_system,
+        progress=prog,
+        width=width,
+        height=height,
+        primary_plate=prim_img,
+        seed=seed,
+    )
+    arr = np.asarray(img, dtype=np.uint8)
+    kf = img.copy() if capture_keyframe else None
+    return fi, arr.tobytes(), backend_used, dispatch_note, float(arr.mean()), kf
+
+
 def render_chapter_job(
     *,
     plan: dict[str, Any],
@@ -100,6 +150,7 @@ def render_chapter_job(
     height: int = 1080,
     fps: int = 24,
     max_retries: int = 2,
+    workers: int = 0,
 ) -> dict[str, Any]:
     """Render one independent chapter locked to its real narration WAV with checkpointing."""
     out_dir = Path(out_dir)
@@ -152,6 +203,7 @@ def render_chapter_job(
         cur_t += d
     srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
 
+    eff_workers = detect_optimal_workers(workers)
     profile = get_category_profile(str(plan.get("category") or "history"))
     color_system = profile.color_system
     last_err: Exception | None = None
@@ -185,57 +237,88 @@ def render_chapter_job(
             target_total_frames = max(2, int(round(wav_dur * fps)))
             frames_budget_left = target_total_frames
 
-            for si, sh in enumerate(shots):
-                sid = str(sh["shot_id"])
-                dur = max(0.5, float(sh.get("duration_sec") or 2.0))
-                if si == len(shots) - 1:
-                    n_frames = max(2, frames_budget_left)
-                else:
-                    n_frames = max(2, min(frames_budget_left - 2 * (len(shots) - 1 - si), int(round(dur * fps))))
-                frames_budget_left -= n_frames
+            pool = ProcessPoolExecutor(max_workers=eff_workers) if eff_workers > 1 else None
+            try:
+                for si, sh in enumerate(shots):
+                    sid = str(sh["shot_id"])
+                    dur = max(0.5, float(sh.get("duration_sec") or 2.0))
+                    if si == len(shots) - 1:
+                        n_frames = max(2, frames_budget_left)
+                    else:
+                        n_frames = max(2, min(frames_budget_left - 2 * (len(shots) - 1 - si), int(round(dur * fps))))
+                    frames_budget_left -= n_frames
 
-                f_entry = (fulfillment.get("shots") or {}).get(sid) or {}
-                lp = f_entry.get("local_path")
-                prim_img = None
-                if lp and Path(lp).exists():
-                    if lp not in loaded_plates:
-                        loaded_plates[lp] = Image.open(lp).convert("RGB")
-                    prim_img = loaded_plates[lp]
+                    f_entry = (fulfillment.get("shots") or {}).get(sid) or {}
+                    lp = f_entry.get("local_path")
+                    prim_img = None
+                    if lp and Path(lp).exists():
+                        if lp not in loaded_plates:
+                            loaded_plates[lp] = Image.open(lp).convert("RGB")
+                        prim_img = loaded_plates[lp]
 
-                prev_arr: np.ndarray | None = None
-                backend_used = ""
-                dispatch_note = ""
-                for fi in range(n_frames):
-                    prog = fi / max(1, n_frames - 1)
-                    img, backend_used, dispatch_note = dispatch_executable_shot_frame(
-                        shot=sh,
-                        color_system=color_system,
-                        progress=prog,
-                        width=width,
-                        height=height,
-                        primary_plate=prim_img,
-                        seed=101 + chapter_index * 31 + si * 7,
-                    )
-                    arr = np.asarray(img, dtype=np.uint8)
-                    if float(arr.mean()) < 4.0:
-                        black_frames += 1
-                    if prev_arr is not None:
-                        deltas.append(float(np.abs(arr.astype(np.int16) - prev_arr.astype(np.int16)).mean()))
-                    prev_arr = arr
-                    if fi == n_frames // 2:
-                        keyframes.append((f"{sid} ({backend_used})", img.copy()))
-                    proc.stdin.write(arr.tobytes())
-                    total_frames += 1
+                    prev_arr: np.ndarray | None = None
+                    backend_used = ""
+                    dispatch_note = ""
+                    shot_seed = 101 + chapter_index * 31 + si * 7
+                    mid_fi = n_frames // 2
 
-                dispatch_log.append({
-                    "shot_id": sid,
-                    "visual_technique": sh.get("visual_technique"),
-                    "backend_used": backend_used,
-                    "dispatch_note": dispatch_note,
-                    "frames": n_frames,
-                    "asset_status": f_entry.get("status"),
-                    "sha256_verified": bool(f_entry.get("sha256_verified")),
-                })
+                    # Use parallel worker pool for heavy CPU 3D/sim shots (fast 2D shots stay in-process to avoid IPC overhead)
+                    is_heavy = sh.get("visual_technique") in ("scene_3d", "physical_simulation")
+                    if pool is not None and is_heavy and n_frames >= 4:
+                        chunk_size = eff_workers * 4
+                        for start_fi in range(0, n_frames, chunk_size):
+                            end_fi = min(n_frames, start_fi + chunk_size)
+                            tasks = [
+                                (fi, fi / max(1, n_frames - 1), sh, color_system, width, height, lp, shot_seed, fi == mid_fi)
+                                for fi in range(start_fi, end_fi)
+                            ]
+                            for fi, raw_bytes, b_used, d_note, f_mean, kf in pool.map(_render_frame_worker, tasks):
+                                backend_used, dispatch_note = b_used, d_note
+                                if f_mean < 4.0:
+                                    black_frames += 1
+                                arr = np.frombuffer(raw_bytes, dtype=np.uint8).reshape((height, width, 3))
+                                if prev_arr is not None:
+                                    deltas.append(float(np.abs(arr.astype(np.int16) - prev_arr.astype(np.int16)).mean()))
+                                prev_arr = arr.copy()
+                                if kf is not None:
+                                    keyframes.append((f"{sid} ({backend_used})", kf))
+                                proc.stdin.write(raw_bytes)
+                                total_frames += 1
+                    else:
+                        for fi in range(n_frames):
+                            prog = fi / max(1, n_frames - 1)
+                            img, backend_used, dispatch_note = dispatch_executable_shot_frame(
+                                shot=sh,
+                                color_system=color_system,
+                                progress=prog,
+                                width=width,
+                                height=height,
+                                primary_plate=prim_img,
+                                seed=shot_seed,
+                            )
+                            arr = np.asarray(img, dtype=np.uint8)
+                            if float(arr.mean()) < 4.0:
+                                black_frames += 1
+                            if prev_arr is not None:
+                                deltas.append(float(np.abs(arr.astype(np.int16) - prev_arr.astype(np.int16)).mean()))
+                            prev_arr = arr
+                            if fi == mid_fi:
+                                keyframes.append((f"{sid} ({backend_used})", img.copy()))
+                            proc.stdin.write(arr.tobytes())
+                            total_frames += 1
+
+                    dispatch_log.append({
+                        "shot_id": sid,
+                        "visual_technique": sh.get("visual_technique"),
+                        "backend_used": backend_used,
+                        "dispatch_note": dispatch_note,
+                        "frames": n_frames,
+                        "asset_status": f_entry.get("status"),
+                        "sha256_verified": bool(f_entry.get("sha256_verified")),
+                    })
+            finally:
+                if pool is not None:
+                    pool.shutdown(wait=True)
 
             proc.stdin.close()
             rc = proc.wait()
@@ -285,6 +368,7 @@ def render_chapter_job(
                 "loudness": loudness,
                 "streams": streams,
                 "render_time_sec": round(elapsed, 2),
+                "workers_used": eff_workers,
                 "render_fps": round(total_frames / max(0.01, elapsed), 2),
                 "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1),
                 "fulfillment_summary": fulfillment.get("summary"),
@@ -383,6 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ren.add_argument("--width", type=int, default=1920)
     p_ren.add_argument("--height", type=int, default=1080)
     p_ren.add_argument("--fps", type=int, default=24)
+    p_ren.add_argument("--workers", type=int, default=0, help="0 = auto-detect from CPU & available RAM")
 
     p_asm = sub.add_parser("assemble")
     p_asm.add_argument("--chapters-dir", type=Path, required=True)
@@ -413,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
             width=args.width,
             height=args.height,
             fps=args.fps,
+            workers=args.workers,
         )
         print(json.dumps(qa, indent=2))
         return 0 if qa["status"] == "PASS" else 2

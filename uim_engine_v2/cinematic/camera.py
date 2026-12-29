@@ -60,16 +60,25 @@ def apply_depth_of_field(
     """Fast 3-band physically-motivated bokeh depth-of-field blend from Z-buffer."""
     if blur_strength <= 0.01:
         return image_lin
-    coc = np.clip(np.abs(depth - focus_dist) / max(0.5, focus_dist * 0.72), 0.0, 1.0)
-    coc = np.power(coc, 1.35) * np.float32(blur_strength)
+    h, w, _ = image_lin.shape
+    coc = np.clip(np.abs(depth - np.float32(focus_dist)) / np.float32(max(0.5, focus_dist * 0.72)), np.float32(0.0), np.float32(1.0))
+    coc = np.power(coc, np.float32(1.35)) * np.float32(blur_strength)
 
     k1 = max(3, int(max_radius * 0.45) | 1)
     k2 = max(5, int(max_radius) | 1)
-    blur_mid = cv2.GaussianBlur(image_lin, (k1, k1), 0)
-    blur_far = cv2.GaussianBlur(image_lin, (k2, k2), 0)
+    if w >= 640 and h >= 360:
+        hw, hh = max(16, w // 2), max(16, h // 2)
+        small = cv2.resize(image_lin, (hw, hh), interpolation=cv2.INTER_AREA)
+        blur_mid_s = cv2.GaussianBlur(small, (max(3, (k1 // 2) | 1), max(3, (k1 // 2) | 1)), 0)
+        blur_far_s = cv2.GaussianBlur(small, (max(5, (k2 // 2) | 1), max(5, (k2 // 2) | 1)), 0)
+        blur_mid = cv2.resize(blur_mid_s, (w, h), interpolation=cv2.INTER_LINEAR)
+        blur_far = cv2.resize(blur_far_s, (w, h), interpolation=cv2.INTER_LINEAR)
+    else:
+        blur_mid = cv2.GaussianBlur(image_lin, (k1, k1), 0)
+        blur_far = cv2.GaussianBlur(image_lin, (k2, k2), 0)
 
-    w1 = np.clip(coc * 2.0, 0.0, 1.0)[..., None]
-    w2 = np.clip((coc - 0.45) * 1.85, 0.0, 1.0)[..., None]
-    out = image_lin * (1.0 - w1) + blur_mid * w1
-    out = out * (1.0 - w2) + blur_far * w2
+    w1 = np.clip(coc * np.float32(2.0), np.float32(0.0), np.float32(1.0))[..., None]
+    w2 = np.clip((coc - np.float32(0.45)) * np.float32(1.85), np.float32(0.0), np.float32(1.0))[..., None]
+    out = image_lin * (np.float32(1.0) - w1) + blur_mid * w1
+    out = out * (np.float32(1.0) - w2) + blur_far * w2
     return out

@@ -96,60 +96,156 @@ def shade_pbr_inspired(
     ao: np.ndarray | None = None,
     shadow_mask: np.ndarray | None = None,
     roughness_map: np.ndarray | None = None,
+    mask: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Vectorized GGX-inspired BRDF shading across (H, W, 3) float32 buffers."""
-    n = normals.astype(np.float32)
-    v = view_dir.astype(np.float32)
-    n_dot_v = np.clip(np.sum(n * v, axis=-1, keepdims=True), 1e-4, 1.0)
+    """Fast vectorized GGX-inspired BRDF shading across (H, W, 3) float32 buffers.
+
+    When `mask` (H, W bool) is supplied, shading runs strictly on active pixels
+    so multi-material scenes pay 1.0x instead of Nx pixel shading cost.
+    """
+    if mask is not None:
+        out_full = np.zeros(albedo.shape, dtype=np.float32)
+        if not np.any(mask):
+            return out_full
+        sub_n = normals[mask]
+        sub_v = view_dir[mask]
+        sub_a = albedo[mask]
+        sub_ao = ao[mask] if ao is not None else None
+        sub_sh = shadow_mask[mask] if shadow_mask is not None else None
+        sub_rm = roughness_map[mask] if roughness_map is not None else None
+        out_full[mask] = _shade_flat(sub_n, sub_v, sub_a, material, rig, sub_ao, sub_sh, sub_rm)
+        return out_full
+
+    n = np.ascontiguousarray(normals, dtype=np.float32)
+    v = np.ascontiguousarray(view_dir, dtype=np.float32)
+    a = np.ascontiguousarray(albedo, dtype=np.float32)
+    shape = a.shape
+    res = _shade_flat(
+        n.reshape(-1, 3),
+        v.reshape(-1, 3),
+        a.reshape(-1, 3),
+        material,
+        rig,
+        np.ascontiguousarray(ao, dtype=np.float32).reshape(-1) if ao is not None else None,
+        np.ascontiguousarray(shadow_mask, dtype=np.float32).reshape(-1) if shadow_mask is not None else None,
+        np.ascontiguousarray(roughness_map, dtype=np.float32).reshape(-1) if roughness_map is not None else None,
+    )
+    return res.reshape(shape)
+
+
+def _shade_flat(
+    n: np.ndarray,
+    v: np.ndarray,
+    albedo: np.ndarray,
+    material: Material,
+    rig: LightRig,
+    ao: np.ndarray | None,
+    shadow_mask: np.ndarray | None,
+    roughness_map: np.ndarray | None,
+) -> np.ndarray:
+    """Flat (N, 3) float32 BRDF evaluation with minimal intermediate allocations."""
+    n = np.asarray(n, dtype=np.float32)
+    v = np.asarray(v, dtype=np.float32)
+    albedo = np.asarray(albedo, dtype=np.float32)
+
+    nx, ny, nz = n[:, 0], n[:, 1], n[:, 2]
+    vx, vy, vz = v[:, 0], v[:, 1], v[:, 2]
+
+    n_dot_v = nx * vx + ny * vy + nz * vz
+    np.clip(n_dot_v, np.float32(1e-4), np.float32(1.0), out=n_dot_v)
 
     metallic = np.float32(np.clip(material.metallic, 0.0, 1.0))
-    rough = (
-        np.clip(roughness_map, 0.05, 1.0)[..., None].astype(np.float32)
-        if roughness_map is not None
-        else np.float32(np.clip(material.roughness, 0.05, 1.0))
-    )
-    a2 = np.square(np.square(rough))
+    inv_m = np.float32(1.0) - metallic
+    if roughness_map is not None:
+        rough = np.clip(np.asarray(roughness_map, dtype=np.float32), np.float32(0.05), np.float32(1.0))
+        a2 = rough * rough
+        a2 *= a2
+        a2 = a2[:, None]
+        a2_1 = a2 - np.float32(1.0)
+        a2_f = a2[:, 0]
+        a2_1_f = a2_1[:, 0]
+    else:
+        r_s = np.float32(np.clip(material.roughness, 0.05, 1.0))
+        a2_f = r_s * r_s * r_s * r_s
+        a2_1_f = a2_f - np.float32(1.0)
 
-    # Dielectric base F0 = 0.04, metallic tints F0 with albedo
-    f0 = 0.04 * (1.0 - metallic) + albedo * metallic
-    k_diff = (1.0 - metallic) * albedo / np.pi
+    inv_pi = np.float32(1.0 / np.pi)
+    f0 = np.float32(0.04) * inv_m + albedo * metallic
+    k_diff = albedo * (inv_m * inv_pi)
 
     out = albedo * np.array(rig.ambient, dtype=np.float32)
     if ao is not None:
-        ao_f = np.clip(ao[..., None], 0.05, 1.0).astype(np.float32)
-        out *= (1.0 - material.ao_strength) + material.ao_strength * ao_f
+        ao_f = np.clip(np.asarray(ao, dtype=np.float32), np.float32(0.05), np.float32(1.0))
+        ao_s = np.float32(material.ao_strength)
+        ao_mul = (np.float32(1.0) - ao_s) + ao_s * ao_f
+        out *= ao_mul[:, None]
 
-    lights = [(rig.key, True), (rig.fill, False), (rig.rim, False)]
-    for lt, use_shadow in lights:
+    f0_r, f0_g, f0_b = f0[:, 0], f0[:, 1], f0[:, 2]
+    kd_r, kd_g, kd_b = k_diff[:, 0], k_diff[:, 1], k_diff[:, 2]
+    out_r, out_g, out_b = out[:, 0], out[:, 1], out[:, 2]
+    sh_clamped = np.clip(np.asarray(shadow_mask, dtype=np.float32), np.float32(0.12), np.float32(1.0)) if shadow_mask is not None else None
+
+    for lt, use_shadow in ((rig.key, True), (rig.fill, False), (rig.rim, False)):
         l_dir = _norm_vec(lt.direction)
-        l_col = np.array(lt.color, dtype=np.float32) * np.float32(lt.intensity)
-        n_dot_l = np.clip(np.sum(n * l_dir, axis=-1, keepdims=True), 0.0, 1.0)
-        h = v + l_dir
-        h = h / np.maximum(np.linalg.norm(h, axis=-1, keepdims=True), 1e-6)
-        n_dot_h = np.clip(np.sum(n * h, axis=-1, keepdims=True), 0.0, 1.0)
-        v_dot_h = np.clip(np.sum(v * h, axis=-1, keepdims=True), 0.0, 1.0)
+        lx, ly, lz = l_dir[0], l_dir[1], l_dir[2]
+        lc_r = np.float32(lt.color[0] * lt.intensity)
+        lc_g = np.float32(lt.color[1] * lt.intensity)
+        lc_b = np.float32(lt.color[2] * lt.intensity)
 
-        # GGX normal distribution approximation
-        denom = np.square(n_dot_h) * (a2 - 1.0) + 1.0
-        d_term = a2 / np.maximum(np.pi * np.square(denom), 1e-5)
+        n_dot_l = nx * lx + ny * ly + nz * lz
+        np.clip(n_dot_l, np.float32(0.0), np.float32(1.0), out=n_dot_l)
 
-        # Schlick Fresnel
-        f_term = f0 + (1.0 - f0) * np.power(1.0 - v_dot_h, 5.0)
-        spec = np.clip(d_term * f_term / np.maximum(4.0 * n_dot_v * n_dot_l + 0.08, 0.08), 0.0, 12.0)
+        hx = vx + lx
+        hy = vy + ly
+        hz = vz + lz
+        inv_hlen = np.float32(1.0) / np.maximum(np.sqrt(hx * hx + hy * hy + hz * hz), np.float32(1e-6))
+        hx *= inv_hlen
+        hy *= inv_hlen
+        hz *= inv_hlen
 
-        atten = n_dot_l * l_col
-        if use_shadow and shadow_mask is not None:
-            atten = atten * np.clip(shadow_mask[..., None], 0.12, 1.0)
-        out += (k_diff + spec) * atten
+        n_dot_h = nx * hx + ny * hy + nz * hz
+        np.clip(n_dot_h, np.float32(0.0), np.float32(1.0), out=n_dot_h)
+        v_dot_h = vx * hx + vy * hy + vz * hz
+        np.clip(v_dot_h, np.float32(0.0), np.float32(1.0), out=v_dot_h)
+
+        denom = (n_dot_h * n_dot_h) * a2_1_f + np.float32(1.0)
+        d_term = a2_f / np.maximum(np.float32(np.pi) * (denom * denom), np.float32(1e-5))
+
+        t = np.float32(1.0) - v_dot_h
+        t2 = t * t
+        t5 = t2 * t2 * t
+        inv_4 = np.float32(1.0) / np.maximum(np.float32(4.0) * n_dot_v * n_dot_l + np.float32(0.08), np.float32(0.08))
+        dg = d_term * inv_4
+
+        sr = np.clip(dg * (f0_r + (np.float32(1.0) - f0_r) * t5), np.float32(0.0), np.float32(12.0))
+        sg = np.clip(dg * (f0_g + (np.float32(1.0) - f0_g) * t5), np.float32(0.0), np.float32(12.0))
+        sb = np.clip(dg * (f0_b + (np.float32(1.0) - f0_b) * t5), np.float32(0.0), np.float32(12.0))
+
+        att = n_dot_l
+        if use_shadow and sh_clamped is not None:
+            att = att * sh_clamped
+
+        out_r += (kd_r + sr) * (att * lc_r)
+        out_g += (kd_g + sg) * (att * lc_g)
+        out_b += (kd_b + sb) * (att * lc_b)
 
     # Rim Fresnel silhouette highlight for cinematic separation
-    rim_fresnel = np.power(1.0 - n_dot_v, 3.2) * (0.25 + 0.65 * metallic)
-    out += rim_fresnel * np.array(rig.rim.color, dtype=np.float32) * 0.45
+    one_m_nv = np.float32(1.0) - n_dot_v
+    rim_f = np.power(one_m_nv, np.float32(3.2)) * np.float32((0.25 + 0.65 * float(metallic)) * 0.45)
+    out_r += rim_f * np.float32(rig.rim.color[0])
+    out_g += rim_f * np.float32(rig.rim.color[1])
+    out_b += rim_f * np.float32(rig.rim.color[2])
 
     if any(c > 0.0 for c in material.emissive):
-        out += np.array(material.emissive, dtype=np.float32)
+        out_r += np.float32(material.emissive[0])
+        out_g += np.float32(material.emissive[1])
+        out_b += np.float32(material.emissive[2])
 
-    return np.clip(out, 0.0, 16.0)
+    np.clip(out, np.float32(0.0), np.float32(16.0), out=out)
+    return out
+
+
+_SHAFT_CACHE: dict[tuple[int, int, tuple[float, float], float], np.ndarray] = {}
 
 
 def apply_volumetric_shafts(
@@ -159,17 +255,24 @@ def apply_volumetric_shafts(
     intensity: float = 0.20,
     angle_deg: float = 34.0,
 ) -> np.ndarray:
-    """Soft volumetric light-shaft scattering overlay (linear HDR float32)."""
+    """Soft volumetric light-shaft scattering overlay (linear HDR float32, cached field)."""
     h, w, _ = image_lin.shape
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    nx = xx / max(1, w) - origin_xy[0]
-    ny = yy / max(1, h) - origin_xy[1]
-    rad = np.radians(angle_deg)
-    along = nx * np.cos(rad) + ny * np.sin(rad)
-    perp = -nx * np.sin(rad) + ny * np.cos(rad)
-
-    cone = np.exp(-np.square(perp / (0.14 + 0.34 * np.clip(along, 0.0, 1.4))))
-    streaks = 0.68 + 0.32 * np.sin(perp * 38.0) * np.cos(perp * 17.0)
-    falloff = np.exp(-np.clip(along, 0.0, 2.0) * 1.45) * (along > -0.1)
-    shaft = np.clip(cone * streaks * falloff, 0.0, 1.0)[..., None] * np.float32(intensity)
-    return image_lin + shaft * np.array(color, dtype=np.float32)
+    key = (h, w, (round(origin_xy[0], 4), round(origin_xy[1], 4)), round(angle_deg, 2))
+    shaft_base = _SHAFT_CACHE.get(key)
+    if shaft_base is None:
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        nx = xx / max(1, w) - np.float32(origin_xy[0])
+        ny = yy / max(1, h) - np.float32(origin_xy[1])
+        rad = np.float32(np.radians(angle_deg))
+        ca, sa = np.cos(rad), np.sin(rad)
+        along = nx * ca + ny * sa
+        perp = -nx * sa + ny * ca
+        cone = np.exp(-np.square(perp / (np.float32(0.14) + np.float32(0.34) * np.clip(along, np.float32(0.0), np.float32(1.4)))))
+        streaks = np.float32(0.68) + np.float32(0.32) * np.sin(perp * np.float32(38.0)) * np.cos(perp * np.float32(17.0))
+        falloff = np.exp(-np.clip(along, np.float32(0.0), np.float32(2.0)) * np.float32(1.45)) * (along > np.float32(-0.1))
+        shaft_base = np.clip(cone * streaks * falloff, np.float32(0.0), np.float32(1.0)).astype(np.float32)
+        if len(_SHAFT_CACHE) >= 16:
+            _SHAFT_CACHE.clear()
+        _SHAFT_CACHE[key] = shaft_base
+    col = np.array(color, dtype=np.float32) * np.float32(intensity)
+    return image_lin + shaft_base[..., None] * col

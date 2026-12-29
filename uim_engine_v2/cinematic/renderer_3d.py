@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .camera import CinematicCamera, apply_depth_of_field, build_camera_rays
 from .compositor import composite_cinematic_frame
-from .lighting import LIGHT_RIGS, apply_volumetric_shafts, shade_pbr_inspired
+from .lighting import LIGHT_RIGS, _shade_flat, apply_volumetric_shafts, shade_pbr_inspired
 from .materials import (
     Material,
     fbm_noise_2d,
@@ -193,21 +193,67 @@ def _gear_heightfield(
     return h, solid
 
 
+_GEAR_STATIC_CACHE: dict[tuple[int, int, int], dict] = {}
+
+
 def render_engineering_gear_3d(
     width: int = 1280,
     height: int = 720,
     progress: float = 0.35,
     seed: int = 23,
 ) -> Image.Image:
-    """Pure CPU 3D extruded machined metallic gear assembly with cast shadows, AO & DoF."""
-    rig = LIGHT_RIGS["engineering_studio_rim"]
-    aspect = width / max(1.0, float(height))
-    u = np.linspace(-aspect, aspect, width, dtype=np.float32)
-    v = np.linspace(1.0, -1.0, height, dtype=np.float32)
-    xx, yy = np.meshgrid(u, v)
+    """Pure CPU 3D extruded machined metallic gear assembly with cast shadows, AO & DoF.
 
-    # Tilt slightly in perspective-like plane
-    yy_t = yy * 1.18 + 0.05
+    Caches static per-(width, height, seed) geometry/material fields and shades
+    each material mask strictly once (1.0x pixel shading instead of 3.0x).
+    """
+    rig = LIGHT_RIGS["engineering_studio_rim"]
+    brass_mat = get_material("anodized_brass")
+    titan_mat = get_material("machined_titanium")
+    steel_mat = get_material("dark_steel")
+
+    cache_key = (width, height, seed)
+    sc = _GEAR_STATIC_CACHE.get(cache_key)
+    if sc is None:
+        aspect = width / max(1.0, float(height))
+        u = np.linspace(-aspect, aspect, width, dtype=np.float32)
+        v = np.linspace(1.0, -1.0, height, dtype=np.float32)
+        xx, yy = np.meshgrid(u, v)
+        yy_t = (yy * np.float32(1.18) + np.float32(0.05)).astype(np.float32)
+
+        view_dir = np.stack([-xx * np.float32(0.25), -yy * np.float32(0.25), np.ones_like(xx)], axis=-1).astype(np.float32)
+        view_dir /= np.maximum(np.linalg.norm(view_dir, axis=-1, keepdims=True), np.float32(1e-6))
+
+        brushed = generate_brushed_metal_map(height, width, seed=seed).astype(np.float32)
+        scratches = fbm_noise_2d(height, width, seed=seed + 5, octaves=4, base_scale=14.0).astype(np.float32)
+        bump = (brushed * np.float32(0.6) + scratches * np.float32(0.4)).astype(np.float32)
+
+        floor_n = np.zeros((height, width, 3), dtype=np.float32)
+        floor_n[..., 2] = 1.0
+        floor_n = perturb_normals_from_height(floor_n, scratches, strength=0.03).astype(np.float32)
+        floor_alb = (np.array([0.055, 0.068, 0.088], dtype=np.float32) * (np.float32(0.8) + np.float32(0.35) * scratches[..., None])).astype(np.float32)
+
+        sc = {
+            "xx": xx,
+            "yy_t": yy_t,
+            "view_dir": view_dir,
+            "brushed": brushed,
+            "scratches": scratches,
+            "bump": bump,
+            "floor_n": floor_n,
+            "floor_alb": floor_alb,
+            "brass_alb": (np.array(brass_mat.albedo, dtype=np.float32) * (np.float32(0.85) + np.float32(0.30) * brushed[..., None])).astype(np.float32),
+            "titan_alb": (np.array(titan_mat.albedo, dtype=np.float32) * (np.float32(0.88) + np.float32(0.24) * brushed[..., None])).astype(np.float32),
+            "steel_alb": (np.array([0.46, 0.50, 0.56], dtype=np.float32) * (np.float32(0.84) + np.float32(0.28) * scratches[..., None])).astype(np.float32),
+            "abs_xx_dof": (np.abs(xx) * np.float32(0.45)).astype(np.float32),
+        }
+        if len(_GEAR_STATIC_CACHE) >= 8:
+            _GEAR_STATIC_CACHE.clear()
+        _GEAR_STATIC_CACHE[cache_key] = sc
+
+    xx = sc["xx"]
+    yy_t = sc["yy_t"]
+    view_dir = sc["view_dir"]
 
     ang1 = progress * 1.4
     ang2 = -ang1 * (32.0 / 16.0) + math.pi / 16.0
@@ -220,61 +266,45 @@ def render_engineering_gear_3d(
     total_h = np.maximum(np.maximum(h1, h2), h3)
     is_gear = total_h > 0.001
 
-    # Compute true 3D surface normals from extruded heightfield
-    gy, gx = np.gradient(total_h * 520.0)
+    gy, gx = np.gradient(total_h * np.float32(520.0))
     normals = np.stack([-gx, gy, np.ones_like(gx)], axis=-1).astype(np.float32)
-    normals /= np.maximum(np.linalg.norm(normals, axis=-1, keepdims=True), 1e-6)
+    normals /= np.maximum(np.linalg.norm(normals, axis=-1, keepdims=True), np.float32(1e-6))
+    normals = perturb_normals_from_height(normals, sc["bump"], strength=0.05)
 
-    # Perspective view direction
-    view_dir = np.stack([-xx * 0.25, -yy * 0.25, np.ones_like(xx)], axis=-1).astype(np.float32)
-    view_dir /= np.maximum(np.linalg.norm(view_dir, axis=-1, keepdims=True), 1e-6)
+    is_brass = (h1 >= h2) & (h1 >= h3) & m1 & is_gear
+    is_titan = (h2 >= h1) & (h2 >= h3) & m2 & is_gear & (~is_brass)
+    is_other_gear = is_gear & (~is_brass) & (~is_titan)
+    is_floor = ~is_gear
 
-    # Brushed metal micro-bump + material assignment (brass vs machined titanium)
-    brushed = generate_brushed_metal_map(height, width, seed=seed)
-    scratches = fbm_noise_2d(height, width, seed=seed + 5, octaves=4, base_scale=14.0)
-    normals = perturb_normals_from_height(normals, brushed * 0.6 + scratches * 0.4, strength=0.05)
-
-    is_brass = (h1 >= h2) & (h1 >= h3) & m1
-    is_titan = (h2 >= h1) & (h2 >= h3) & m2
-    brass_mat = get_material("anodized_brass")
-    titan_mat = get_material("machined_titanium")
-    steel_mat = get_material("dark_steel")
-
-    albedo_gear = np.where(
-        is_brass[..., None],
-        np.array(brass_mat.albedo, dtype=np.float32) * (0.85 + 0.30 * brushed[..., None]),
-        np.where(
-            is_titan[..., None],
-            np.array(titan_mat.albedo, dtype=np.float32) * (0.88 + 0.24 * brushed[..., None]),
-            np.array([0.46, 0.50, 0.56], dtype=np.float32) * (0.84 + 0.28 * scratches[..., None]),
-        ),
-    )
-
-    # Soft directional cast shadow onto anodized studio backplate
+    # Soft directional cast shadow onto anodized studio backplate (1/2 res blur for speed)
     sh_dx, sh_dy = -26, 22
     gear_alpha = is_gear.astype(np.float32)
     shifted = np.roll(np.roll(gear_alpha, sh_dy, axis=0), sh_dx, axis=1)
-    shadow_floor = 1.0 - np.clip(cv2.GaussianBlur(shifted, (51, 51), 0) * 0.85, 0.0, 0.85)
-    ao = 1.0 - np.clip(cv2.GaussianBlur(gear_alpha, (21, 21), 0) * 0.65, 0.0, 0.65)
+    if width >= 640 and height >= 360:
+        hw, hh = width // 2, height // 2
+        sh_s = cv2.GaussianBlur(cv2.resize(shifted, (hw, hh), interpolation=cv2.INTER_AREA), (25, 25), 0)
+        ao_s = cv2.GaussianBlur(cv2.resize(gear_alpha, (hw, hh), interpolation=cv2.INTER_AREA), (11, 11), 0)
+        shadow_floor = np.float32(1.0) - np.clip(cv2.resize(sh_s, (width, height), interpolation=cv2.INTER_LINEAR) * np.float32(0.85), np.float32(0.0), np.float32(0.85))
+        ao = np.float32(1.0) - np.clip(cv2.resize(ao_s, (width, height), interpolation=cv2.INTER_LINEAR) * np.float32(0.65), np.float32(0.0), np.float32(0.65))
+    else:
+        shadow_floor = np.float32(1.0) - np.clip(cv2.GaussianBlur(shifted, (51, 51), 0) * np.float32(0.85), np.float32(0.0), np.float32(0.85))
+        ao = np.float32(1.0) - np.clip(cv2.GaussianBlur(gear_alpha, (21, 21), 0) * np.float32(0.65), np.float32(0.0), np.float32(0.65))
 
-    # Shade gear hero (blend brass/titanium PBR-inspired shading)
-    shaded_brass = shade_pbr_inspired(normals, view_dir, albedo_gear, brass_mat, rig, ao=ao)
-    shaded_titan = shade_pbr_inspired(normals, view_dir, albedo_gear, titan_mat, rig, ao=ao)
-    shaded_gear = np.where(is_brass[..., None], shaded_brass, shaded_titan)
+    # Shade strictly active pixels per material (1.0x pixel shading cost, zero full-frame temp buffers)
+    hdr = np.empty((height, width, 3), dtype=np.float32)
+    if np.any(is_brass):
+        hdr[is_brass] = _shade_flat(normals[is_brass], view_dir[is_brass], sc["brass_alb"][is_brass], brass_mat, rig, ao[is_brass], None, None)
+    if np.any(is_titan):
+        hdr[is_titan] = _shade_flat(normals[is_titan], view_dir[is_titan], sc["titan_alb"][is_titan], titan_mat, rig, ao[is_titan], None, None)
+    if np.any(is_other_gear):
+        hdr[is_other_gear] = _shade_flat(normals[is_other_gear], view_dir[is_other_gear], sc["steel_alb"][is_other_gear], titan_mat, rig, ao[is_other_gear], None, None)
+    if np.any(is_floor):
+        hdr[is_floor] = _shade_flat(sc["floor_n"][is_floor], view_dir[is_floor], sc["floor_alb"][is_floor], steel_mat, rig, None, shadow_floor[is_floor], None)
 
-    # Anodized dark studio floor/backplate with subtle metallic reflection
-    floor_n = np.zeros_like(normals)
-    floor_n[..., 2] = 1.0
-    floor_n = perturb_normals_from_height(floor_n, scratches, strength=0.03)
-    floor_alb = np.array([0.055, 0.068, 0.088], dtype=np.float32) * (0.8 + 0.35 * scratches[..., None])
-    shaded_floor = shade_pbr_inspired(floor_n, view_dir, floor_alb, steel_mat, rig, shadow_mask=shadow_floor)
-
-    hdr = np.where(is_gear[..., None], shaded_gear, shaded_floor)
     hdr = apply_volumetric_shafts(hdr, origin_xy=(0.15, -0.10), color=(0.55, 0.82, 1.0), intensity=0.14, angle_deg=32.0)
 
-    # Real Z-buffer Depth-of-Field (crisp center pinion, gently softened outer edges)
-    depth = np.where(is_gear, 3.0 - total_h * 2.2, 5.2).astype(np.float32)
-    depth += np.abs(xx) * 0.45
+    depth = np.where(is_gear, np.float32(3.0) - total_h * np.float32(2.2), np.float32(5.2)).astype(np.float32)
+    depth += sc["abs_xx_dof"]
     hdr = apply_depth_of_field(hdr, depth, focus_dist=2.75, blur_strength=0.42, max_radius=9)
 
     img = composite_cinematic_frame(hdr, grade_id="engineering_cool_titanium", exposure=1.08, bloom_strength=0.22, grain_strength=0.014, seed=seed)
