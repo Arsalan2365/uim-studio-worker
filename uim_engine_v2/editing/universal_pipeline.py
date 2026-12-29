@@ -235,7 +235,7 @@ def _apply_two_pass_loudnorm(in_mp4: Path, out_mp4: Path) -> tuple[dict[str, Any
         f"offset={before['target_offset']}:linear=true:print_format=summary"
     )
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(in_mp4), "-c:v", "copy", "-af", af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(out_mp4)],
+        ["ffmpeg", "-y", "-v", "error", "-i", str(in_mp4), "-c:v", "copy", "-af", af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", str(out_mp4)],
         check=True,
     )
     return before, _measure_audio_loudness(out_mp4)
@@ -280,10 +280,8 @@ def _render_chapter_mp4(
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(fps), "-i", "pipe:0",
             "-i", str(wav_path),
             "-vsync", "cfr", "-r", str(fps),
-            "-af", f"apad=whole_dur={duration_sec:.4f}",
-            "-t", f"{duration_sec:.4f}",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest",
             "-movflags", "+faststart", str(out_mp4),
         ],
         stdin=subprocess.PIPE,
@@ -608,7 +606,7 @@ def run_universal_episode(
         motion_counts[sh.motion_profile] = motion_counts.get(sh.motion_profile, 0) + 1
 
     editorial_report = {
-        "phase": "3.8.3",
+        "phase": "3.8.4",
         "episode_id": episode_id,
         "total_shots": len(all_editorial_shots),
         "unique_treatments_count": len(treatment_counts),

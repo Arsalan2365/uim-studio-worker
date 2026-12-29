@@ -267,6 +267,9 @@ def _paste_framed_card(
     accent: tuple[int, int, int],
     label: str = "",
     font: Any = None,
+    zoom: float = 1.02,
+    fx: float = 0.5,
+    fy: float = 0.5,
 ) -> None:
     x0, y0, x1, y1 = box
     pw, ph = max(20, x1 - x0), max(20, y1 - y0)
@@ -275,7 +278,7 @@ def _paste_framed_card(
     sd.rounded_rectangle([x0 + 8, y0 + 10, x1 + 8, y1 + 10], radius=10, fill=(0, 0, 0, 145))
     canvas.alpha_composite(shadow)
 
-    fitted = _fit_panel(plate, pw, ph, zoom=1.02)
+    fitted = _fit_panel(plate, pw, ph, zoom=zoom, fx=fx, fy=fy)
     canvas.paste(fitted, (x0, y0))
     od = ImageDraw.Draw(canvas)
     od.rectangle([x0, y0, x1, y1], outline=(*accent, 210), width=2)
@@ -346,12 +349,12 @@ def render_editorial_shot(
         canvas = _apply_vignette_rgba(bg_blur, strength=0.45)
         shift_x = int((p - 0.5) * 44)
         card_box = (int(width * 0.14) + shift_x, 128, int(width * 0.86) + shift_x, height - 165)
-        _paste_framed_card(canvas, primary_plate, card_box, hook, title[:38], f_tiny)
+        _paste_framed_card(canvas, primary_plate, card_box, hook, title[:38], f_tiny, zoom=1.02 + 0.08 * p, fx=0.48 + 0.04 * p)
 
     elif treatment == "document_examination" and primary_plate is not None:
         canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=14)
         doc_box = (int(width * 0.24), 108, int(width * 0.76), height - 150)
-        _paste_framed_card(canvas, primary_plate, doc_box, hook, "ARCHIVAL RECORD", f_tiny)
+        _paste_framed_card(canvas, primary_plate, doc_box, hook, "ARCHIVAL RECORD", f_tiny, zoom=1.02 + 0.08 * p, fy=0.47 + 0.06 * p)
         # Moving amber/cyan optical scan bar across the document plate
         scan_y = int(doc_box[1] + 20 + (doc_box[3] - doc_box[1] - 40) * p)
         scan_ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -383,7 +386,7 @@ def render_editorial_shot(
         ]
         for idx, (im, box, lbl) in enumerate(panels):
             if p >= idx * 0.14:
-                _paste_framed_card(canvas, im, box, hook, lbl, f_tiny)
+                _paste_framed_card(canvas, im, box, hook, lbl, f_tiny, zoom=1.02 + 0.08 * p, fx=0.47 + 0.06 * p)
         od = ImageDraw.Draw(canvas)
         _draw_pill_label(od, (90, 82), f"EVIDENCE BOARD · {eyebrow[:34]}", hook, subj, f_small)
 
@@ -401,11 +404,9 @@ def render_editorial_shot(
             od.line([(100, gy), (width - 100, gy)], fill=(*subj, 26), width=1)
 
         route_pts = [
-            (220, 720, "1977 · EARTH"),
-            (610, 560, "1979 · JUPITER"),
-            (980, 440, "1980 · SATURN"),
-            (1360, 340, "2012 · HELIOPAUSE"),
-            (1680, 250, "INTERSTELLAR"),
+            (260, 700, (eyebrow or "ORIGIN")[:22]),
+            (940, 480, (title or "KEY SITE")[:22]),
+            (1600, 280, "EVIDENCE ARCHIVE"),
         ]
         labels = spec.get("map_labels") or []
         if len(labels) >= 2:
@@ -442,10 +443,9 @@ def render_editorial_shot(
         od = ImageDraw.Draw(canvas)
         _draw_hero_lockup(od, 110, 116 + oy, eyebrow, title, "", hook, subj, reveal_a, title_size=56, with_backing=True)
         milestones = spec.get("milestones") or [
-            {"label": "1977", "title": "Launch", "detail": "Titan IIIE", "pos": 0.14},
-            {"label": "1979", "title": "Jupiter", "detail": "Gravity assist", "pos": 0.38},
-            {"label": "1980", "title": "Saturn", "detail": "Ring flyby", "pos": 0.62},
-            {"label": "2012", "title": "Heliopause", "detail": "Interstellar", "pos": 0.86},
+            {"label": "PHASE 01", "title": (eyebrow or "CONTEXT")[:18], "detail": "Primary evidence", "pos": 0.18},
+            {"label": "PHASE 02", "title": (title or "ANALYSIS")[:18], "detail": "Verified source", "pos": 0.50},
+            {"label": "PHASE 03", "title": "LEGACY", "detail": (subtitle or "Historical impact")[:20], "pos": 0.82},
         ]
         y_line = 520
         od.line([(120, y_line), (width - 120, y_line)], fill=(*subj, 95), width=4)
@@ -465,13 +465,14 @@ def render_editorial_shot(
     elif treatment == "diagram_assembly" and primary_plate is not None:
         canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=14)
         left_box = (84, 152, 1140, height - 165)
-        _paste_framed_card(canvas, primary_plate, left_box, hook, "TECHNICAL PLATE", f_tiny)
+        _paste_framed_card(canvas, primary_plate, left_box, hook, "TECHNICAL PLATE", f_tiny, zoom=1.03 + 0.11 * p, fx=0.46 + 0.08 * p, fy=0.48 + 0.04 * p)
         od = ImageDraw.Draw(canvas)
         _draw_pill_label(od, (84, 92), f"ANATOMY · {eyebrow[:32]}", hook, subj, f_small)
+        excerpt_short = str(spec.get("beat_excerpt", subtitle or title)).strip()
         cards = spec.get("cards") or [
-            {"heading": "Primary Structure", "body": "Verified agency hardware plate."},
-            {"heading": "Mission Function", "body": "Long-duration deep-space operation."},
-            {"heading": "Signal Continuity", "body": "Low-wattage radio link across AU."},
+            {"heading": (eyebrow or "PRIMARY EXHIBIT")[:24], "body": (title or "Verified archival exhibit")[:44]},
+            {"heading": "EVIDENCE NOTE", "body": (subtitle or excerpt_short)[:44]},
+            {"heading": "SOURCE RECORD", "body": (badge or "Verified public archive")[:44]},
         ]
         for i, card in enumerate(cards[:3]):
             if p < i * 0.16:

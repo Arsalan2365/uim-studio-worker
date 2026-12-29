@@ -114,5 +114,12 @@ class TestPhase384Reliability(unittest.TestCase):
         self.assertEqual(qa["overall_status"], "HOLD")
 
 
+
+    def test_universal_renderers_contain_zero_topic_hardcoding(self) -> None:
+        src = (self.root / "uim_engine_v2" / "editing" / "universal_renderers.py").read_text(encoding="utf-8").lower()
+        for forbidden in ("jupiter", "saturn", "heliopause", "titan iiie", "deep-space", "constantinople", "theodosian"):
+            self.assertNotIn(forbidden, src, f"Found forbidden topic hardcoding '{forbidden}' in universal_renderers.py")
+
+
 if __name__ == "__main__":
     unittest.main()
