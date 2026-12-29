@@ -39,7 +39,8 @@ jobs:
             uim_engine_v2/tests/test_phase39_autonomous.py \
             uim_engine_v2/tests/test_phase391_universal_fixes.py \
             uim_engine_v2/tests/test_phase392_audio_and_review.py \
-            uim_engine_v2/tests/test_phase393_quota_and_diversity.py -v
+            uim_engine_v2/tests/test_phase393_quota_and_diversity.py \
+            uim_engine_v2/tests/test_phase394_end_to_end_resume_and_semantics.py -v
 
       - name: Generate canonical episode plan, evidence, assets & Charon TTS
         env:

@@ -36,6 +36,7 @@ from ..editing.gemini_tts import GEMINI_TTS_FALLBACK_MODEL, TTSConfig, synthesiz
 from ..planning.topic_engine import get_category_profile
 from ..routing.resilient_router import ResilientModelRouter
 from dataclasses import asdict
+from ..visual_intelligence.semantic_plates import generate_evidence_grounded_plates
 from ..visual_intelligence.editorial_engine import (
     AssetReuseLedger,
     build_chapter_shot_manifest,
@@ -559,6 +560,105 @@ def generate_procedural_chapter_plates(
     return generated
 
 
+
+def _tokenize_rel(text: str) -> set[str]:
+    toks = {t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(t) >= 3}
+    return toks - {"the", "and", "for", "from", "with", "into", "over", "that", "this", "was", "were", "file", "jpg", "png"}
+
+
+def compute_narration_asset_relevance(narration_excerpt: str, asset: dict[str, Any]) -> float:
+    """Compute token-overlap relevance score (0.0..1.0) between a shot's narration and an asset."""
+    n_toks = _tokenize_rel(narration_excerpt)
+    a_text = " ".join([
+        str(asset.get("title") or ""),
+        str(asset.get("semantic_terms") or ""),
+        str(asset.get("attribution") or ""),
+    ])
+    a_toks = _tokenize_rel(a_text)
+    if not n_toks or not a_toks:
+        return 0.0
+    overlap = len(n_toks & a_toks)
+    return round(min(1.0, overlap / max(1.0, min(len(a_toks), 6.0))), 3)
+
+
+def _reassign_chapter_shots_by_relevance(
+    ch_shots: list[dict[str, Any]],
+    ch_assets: list[dict[str, Any]],
+    chapter_narration: str,
+    episode_asset_counts: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    """Select replacement assets by narration-to-asset relevance while avoiding unjustified repeats.
+
+    Never swaps an irrelevant asset for another arbitrary asset solely to avoid repetition.
+    Tracks both adjacent and episode-wide reuse counts and records selection_reason.
+    """
+    if not ch_assets or not ch_shots:
+        return ch_shots
+    ep_counts = episode_asset_counts if episode_asset_counts is not None else {}
+    words = (chapter_narration or "").split()
+    n_shots = len(ch_shots)
+    seg_len = max(1, len(words) // max(1, n_shots))
+    prev_sha: str | None = None
+
+    for idx, sh in enumerate(ch_shots):
+        excerpt = " ".join(words[idx * seg_len : min(len(words), (idx + 2) * seg_len)]) or chapter_narration
+        if bool(sh.get("is_recurring_motif")) and sh.get("narrative_justification"):
+            cur_rel = str(sh.get("asset_file") or "")
+            matched = next((a for a in ch_assets if a["rel_path"] == cur_rel), None)
+            if matched:
+                sha = matched["sha256"]
+                sh["asset_id"] = sha
+                sh["narration_relevance_score"] = compute_narration_asset_relevance(excerpt, matched)
+                sh["selection_reason"] = "justified_recurring_motif"
+                ep_counts[sha] = ep_counts.get(sha, 0) + 1
+                prev_sha = sha
+                continue
+
+        # Score all chapter assets against this shot's narration excerpt
+        scored = []
+        for a in ch_assets:
+            rel_score = compute_narration_asset_relevance(excerpt, a)
+            sha = a["sha256"]
+            is_adj = (sha == prev_sha)
+            ep_used = ep_counts.get(sha, 0)
+            # Strongly prefer non-adjacent + lower episode reuse, ranked by semantic relevance
+            priority = (0 if is_adj else 1, round(rel_score - (0.08 * ep_used), 3), -ep_used)
+            scored.append((priority, rel_score, a))
+        scored.sort(key=lambda t: t[0], reverse=True)
+
+        best_prio, best_rel, best_asset = scored[0]
+        cur_rel_path = str(sh.get("asset_file") or "")
+        cur_asset = next((a for a in ch_assets if a["rel_path"] == cur_rel_path), None)
+
+        # Do not swap solely to avoid repetition if replacement has zero relevance & current was already relevant
+        if (
+            cur_asset is not None
+            and cur_asset["sha256"] == prev_sha
+            and best_rel == 0.0
+            and compute_narration_asset_relevance(excerpt, cur_asset) > 0.0
+        ):
+            chosen = cur_asset
+            chosen_rel = compute_narration_asset_relevance(excerpt, cur_asset)
+            reason = "kept_relevant_no_relevant_alternative"
+        else:
+            chosen = best_asset
+            chosen_rel = best_rel
+            reason = (
+                "highest_narration_relevance_non_adjacent"
+                if chosen["sha256"] != prev_sha
+                else "single_best_or_exhausted_chapter_pool"
+            )
+
+        sh["asset_file"] = chosen["rel_path"]
+        sh["asset_id"] = chosen["sha256"]
+        sh["narration_relevance_score"] = chosen_rel
+        sh["selection_reason"] = reason
+        ep_counts[chosen["sha256"]] = ep_counts.get(chosen["sha256"], 0) + 1
+        prev_sha = chosen["sha256"]
+
+    return ch_shots
+
+
 def _de_repeat_chapter_shots(ch_shots: list[dict[str, Any]], ch_assets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Eliminate unjustified adjacent duplicate asset assignments when >= 2 unique assets exist."""
     if len(ch_assets) < 2 or len(ch_shots) < 2:
@@ -596,6 +696,7 @@ def acquire_chapter_assets(
     allow_nasa: bool = False,
     allow_procedural_fallback: bool = True,
     category: str = "engineering",
+    evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Autonomously fetch, verify, deduplicate, and chapter-isolate archival images."""
     assets_dir = Path(assets_dir)
@@ -723,18 +824,20 @@ def acquire_chapter_assets(
                     "bytes": meta["bytes"],
                 })
 
-        if allow_procedural_fallback and len(collected) < min_per_chapter:
+        if allow_procedural_fallback and len(collected) < min_per_chapter and evidence:
             needed = min_per_chapter - len(collected)
-            proc_plates = generate_procedural_chapter_plates(
+            sem_plates = generate_evidence_grounded_plates(
                 topic=topic,
                 chapter_id=cid,
                 chapter_title=str(ch.get("title") or cid),
                 category=category,
+                evidence=evidence,
+                chapter_evidence_refs=list(ch.get("evidence_refs") or []),
                 ch_dir=ch_dir,
                 needed_count=needed,
                 existing_count=len(collected),
             )
-            collected.extend(proc_plates)
+            collected.extend(sem_plates)
         by_chapter[cid] = collected
 
     report = {
@@ -772,17 +875,40 @@ def build_autonomous_episode(
 
     router = ResilientModelRouter(state_path=out_dir / "router_state.json", allow_network_calls=True)
     chapter_specs = compute_chapter_structure(target_duration_sec)
-    evidence = fetch_wikipedia_evidence(topic, max_articles=max(4, len(chapter_specs)))
-    (out_dir / "evidence.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+    tts_checkpoint_path_pre = out_dir / "tts_checkpoint.json"
+    draft_chapters_path = out_dir / "draft_chapters.json"
+    evidence_path = out_dir / "evidence.json"
 
-    chapters, script_meta = generate_chapters_script(
-        topic=topic,
-        category=category,
-        chapter_specs=chapter_specs,
-        evidence=evidence,
-        router=router,
-        api_key=api_key,
-    )
+    resuming_from_pause = False
+    if tts_checkpoint_path_pre.exists() and draft_chapters_path.exists() and evidence_path.exists():
+        try:
+            ck = json.loads(tts_checkpoint_path_pre.read_text(encoding="utf-8"))
+            if str(ck.get("status", "")).startswith("paused_"):
+                resuming_from_pause = True
+        except Exception:
+            resuming_from_pause = False
+
+    if resuming_from_pause:
+        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+        saved = json.loads(draft_chapters_path.read_text(encoding="utf-8"))
+        chapters = saved["chapters"]
+        script_meta = dict(saved.get("script_meta") or {})
+        script_meta["resumed_from_checkpoint"] = True
+    else:
+        evidence = fetch_wikipedia_evidence(topic, max_articles=max(4, len(chapter_specs)))
+        evidence_path.write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+        chapters, script_meta = generate_chapters_script(
+            topic=topic,
+            category=category,
+            chapter_specs=chapter_specs,
+            evidence=evidence,
+            router=router,
+            api_key=api_key,
+        )
+        draft_chapters_path.write_text(
+            json.dumps({"chapters": chapters, "script_meta": script_meta}, indent=2),
+            encoding="utf-8",
+        )
 
     if allow_network_assets:
         assets_by_ch, asset_report = acquire_chapter_assets(
@@ -792,6 +918,7 @@ def build_autonomous_episode(
             cache_dir=out_dir / "assets_cache",
             allow_nasa=is_nasa_allowed_for_category(category),
             category=category,
+            evidence=evidence,
         )
     else:
         assets_by_ch, asset_report = {c["chapter_id"]: [] for c in chapters}, {"total_assets": 0, "skipped": True}
@@ -933,6 +1060,7 @@ def build_autonomous_episode(
     ledger = AssetReuseLedger()
     all_shot_objs = []
     allowed_by_ch: dict[str, set[str]] = {}
+    episode_asset_counts: dict[str, int] = {}
     for ch in chapters:
         cid = ch["chapter_id"]
         ch_assets = assets_by_ch.get(cid) or []
@@ -988,7 +1116,7 @@ def build_autonomous_episode(
                     ch_shots_dicts.append(sd)
             else:
                 ch_shots_dicts.append(d)
-        ch["shots"] = _de_repeat_chapter_shots(ch_shots_dicts, ch_assets)
+        ch["shots"] = _reassign_chapter_shots_by_relevance(ch_shots_dicts, ch_assets, ch["narration"], episode_asset_counts=episode_asset_counts)
         ch["assets"] = ch_assets
         all_shot_objs.extend(shot_objs)
 
