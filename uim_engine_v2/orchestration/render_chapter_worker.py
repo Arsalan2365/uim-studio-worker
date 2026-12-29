@@ -144,13 +144,15 @@ def render_single_chapter(
             "focal_y": sh.get("focal_y", 0.5),
         }
         treatment = str(sh.get("treatment", "full_frame_archival"))
-        motion = str(sh.get("motion", "gentle_push"))
+        motion_profile = str(sh.get("motion_profile") or sh.get("motion") or "gentle_push")
+        fp = (float(sh.get("focal_x", 0.5)), float(sh.get("focal_y", 0.5)))
+        cap = str(sh.get("beat_excerpt") or "")
 
         for fi in range(n_frames):
             prog = fi / max(1, n_frames - 1)
             frame_rgb = render_editorial_shot(
                 treatment=treatment,
-                motion=motion,
+                motion_profile=motion_profile,
                 spec=spec,
                 color_system=color_system,
                 progress=prog,
@@ -158,6 +160,8 @@ def render_single_chapter(
                 height=height,
                 primary_plate=prim_img,
                 secondary_plates=sec_imgs,
+                focal_point=fp,
+                caption=cap,
             )
             proc.stdin.write(frame_rgb.tobytes())
             total_frames_written += 1

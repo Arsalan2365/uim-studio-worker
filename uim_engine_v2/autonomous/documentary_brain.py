@@ -48,7 +48,7 @@ USER_AGENT = (
 )
 
 ALLOWED_AUTO_LICENSES = frozenset({"cc0", "public_domain", "government_pd", "cc_by", "cc_by_sa"})
-MEASURED_DEFAULT_WPM = 115.0  # Measured across Phase 3.8.4 Gemini Charon TTS chapters
+MEASURED_DEFAULT_WPM = 132.0  # Updated from Phase 3.8.4 (115 WPM) + Phase 3.9 Run 52519434066 (136 WPM)
 MIN_IMAGE_DIM = 400
 MAX_DOWNLOAD_BYTES = 18 * 1024 * 1024
 
@@ -245,7 +245,7 @@ def _deterministic_evidence_script(
             "target_words": ch["target_words"],
             "narration": narration,
             "evidence_refs": [ev["id"]] if ev.get("id") else all_ev_ids[:1],
-            "asset_queries": [f"{base_title} archive photo", f"{topic} diagram"],
+            "asset_queries": [base_title, re.sub(r":.*$", "", topic).strip(), f"{re.sub(r':.*$', '', topic).strip()} artifact", f"{re.sub(r':.*$', '', topic).strip()} diagram"],
             "script_source": "evidence_grounded_fallback",
         })
     return chapters_out

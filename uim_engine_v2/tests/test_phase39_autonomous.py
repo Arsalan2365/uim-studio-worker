@@ -211,5 +211,26 @@ class TestPhase39Autonomous(unittest.TestCase):
             self.assertIn("EV-001", ch["evidence_refs"])
 
 
+
+    def test_render_editorial_shot_worker_signature_regression(self) -> None:
+        from uim_engine_v2.editing.universal_renderers import render_editorial_shot
+        from uim_engine_v2.planning.topic_engine import get_category_profile
+        prof = get_category_profile("engineering")
+        im = render_editorial_shot(
+            treatment="timeline_construction",
+            motion_profile="gentle_push",
+            spec={"eyebrow": "ORIGINS", "title": "Ancient Gears", "subtitle": "Bronze record", "badge": "ARCHIVE"},
+            color_system=prof.color_system,
+            progress=0.5,
+            width=320,
+            height=180,
+            primary_plate=None,
+            secondary_plates=[],
+            focal_point=(0.5, 0.5),
+            caption="Test caption line",
+        )
+        self.assertEqual(im.size, (320, 180))
+        self.assertEqual(im.mode, "RGB")
+
 if __name__ == "__main__":
     unittest.main()
