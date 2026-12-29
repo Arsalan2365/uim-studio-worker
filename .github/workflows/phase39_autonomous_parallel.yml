@@ -1,16 +1,19 @@
 name: "Phase 3.9 — Autonomous Parallel Documentary (5-Min)"
 
 on:
+  push:
+    branches:
+      - "feat/phase39-autonomous-documentary"
   workflow_dispatch:
     inputs:
       topic:
         description: "Documentary topic"
         required: true
-        default: "The Transistor: How a Tiny Crystal Built the Modern World"
+        default: "The Antikythera Mechanism: The Ancient Machine That Predicted the Cosmos"
       category:
         description: "Topic category"
         required: true
-        default: "technology"
+        default: "engineering"
       duration_sec:
         description: "Target duration in seconds"
         required: true
@@ -40,8 +43,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 -m uim_engine_v2.autonomous.plan_cli \
-            --topic "${{ github.event.inputs.topic || 'The Transistor: How a Tiny Crystal Built the Modern World' }}" \
-            --category "${{ github.event.inputs.category || 'technology' }}" \
+            --topic "${{ github.event.inputs.topic || 'The Antikythera Mechanism: The Ancient Machine That Predicted the Cosmos' }}" \
+            --category "${{ github.event.inputs.category || 'engineering' }}" \
             --duration "${{ github.event.inputs.duration_sec || '300' }}" \
             --out-dir out_plan \
             --voice Charon \
