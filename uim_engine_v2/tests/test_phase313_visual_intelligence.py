@@ -350,6 +350,75 @@ class TestPhase313VisualIntelligence(unittest.TestCase):
         self.assertGreaterEqual(rm["max_dimension_score"], 2.5)
         self.assertIn(rm["verdict"], ("acceptable", "revise", "high_risk"))
 
+    def test_motion_three_state_distinction_and_uncertainty(self) -> None:
+        # 1. Missing motion metadata -> uncertainty warning, NO automatic penalty, NOT 'strong' or 'high_risk'
+        missing_shots = _clone_rich_shots(4)
+        for s in missing_shots:
+            s.pop("motion_profile", None)
+            s.pop("motion", None)
+            s.pop("camera", None)
+        rm = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": missing_shots}]})
+        self.assertEqual(rm["dimensions"]["insufficient_meaningful_motion"]["score"], 0.0)
+        self.assertEqual(rm["dimensions"]["insufficient_meaningful_motion"]["status"], "uncertain")
+        self.assertTrue(rm["has_uncertainty"])
+        self.assertGreater(len(rm["uncertainty_warnings"]), 0)
+        self.assertEqual(rm["motion_state_counts"]["missing"], 4)
+        self.assertEqual(rm["motion_state_counts"]["explicit_static"], 0)
+        self.assertEqual(rm["motion_state_counts"]["meaningful_motion"], 0)
+        self.assertEqual(rm["motion_evidence_coverage"], 0.0)
+        self.assertEqual(rm["verdict"], "uncertain")
+
+        # 2. Explicit static (unexempted) -> full penalty + high_risk
+        static_shots = _clone_rich_shots(4)
+        for s in static_shots:
+            s["treatment"] = "hero_establishing"
+            s["motion_profile"] = "static"
+            s["description"] = "Plain bronze plate facing camera straight ahead."
+        rs = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": static_shots}]})
+        self.assertGreater(rs["dimensions"]["insufficient_meaningful_motion"]["score"], 4.0)
+        self.assertEqual(rs["dimensions"]["insufficient_meaningful_motion"]["status"], "evaluated")
+        self.assertFalse(rs["has_uncertainty"])
+        self.assertEqual(rs["motion_state_counts"]["explicit_static"], 4)
+        self.assertEqual(rs["verdict"], "high_risk")
+
+        # 3. Explicit static with intentional_static=True -> exempted, strong
+        hold_shots = _clone_rich_shots(4)
+        for s in hold_shots:
+            s["motion_profile"] = "static"
+            s["intentional_static"] = True
+            s["static_reason"] = "Viewer reads archival inscription."
+        rh = score_slideshow_risk({"category": "history", "chapters": [{"chapter_id": "c01", "shots": hold_shots}]})
+        self.assertEqual(rh["dimensions"]["insufficient_meaningful_motion"]["score"], 0.0)
+        self.assertEqual(rh["motion_state_counts"]["intentional_static"], 4)
+        self.assertEqual(rh["motion_state_counts"]["explicit_static"], 0)
+        self.assertFalse(rh["has_uncertainty"])
+        self.assertEqual(rh["verdict"], "strong")
+
+        # 4. Meaningful motion -> evaluated, 0 penalty, no uncertainty, strong
+        dyn_shots = _clone_rich_shots(4)
+        rd = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": dyn_shots}]})
+        self.assertEqual(rd["dimensions"]["insufficient_meaningful_motion"]["score"], 0.0)
+        self.assertEqual(rd["dimensions"]["insufficient_meaningful_motion"]["status"], "evaluated")
+        self.assertFalse(rd["has_uncertainty"])
+        self.assertEqual(rd["motion_state_counts"]["meaningful_motion"], 4)
+        self.assertEqual(rd["motion_evidence_coverage"], 1.0)
+        self.assertEqual(rd["verdict"], "strong")
+
+        # 5. Mixed states -> counts all 3 accurately and evaluates only known shots
+        mix = _clone_rich_shots(4)
+        mix[0].pop("motion_profile", None)  # missing
+        mix[1]["motion_profile"] = "static"  # explicit_static (unexempted)
+        mix[1]["treatment"] = "hero_establishing"
+        mix[1]["description"] = "Plain wall facing camera straight ahead."
+        # mix[2] & mix[3] stay meaningful_motion
+        rx = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": mix}]})
+        self.assertEqual(rx["motion_state_counts"]["missing"], 1)
+        self.assertEqual(rx["motion_state_counts"]["explicit_static"], 1)
+        self.assertEqual(rx["motion_state_counts"]["meaningful_motion"], 2)
+        self.assertEqual(rx["dimensions"]["insufficient_meaningful_motion"]["status"], "partial_evidence")
+        self.assertEqual(rx["motion_evidence_coverage"], 0.75)
+        self.assertTrue(rx["has_uncertainty"])
+
     def test_malformed_plans_do_not_crash(self) -> None:
         for bad in (None, {}, [], "not a dict", {"chapters": ["bad", {"shots": [123]}]}):
             rep = evaluate_plan_preflight(bad)
@@ -377,7 +446,7 @@ class TestPhase313VisualIntelligence(unittest.TestCase):
             self.assertEqual(rep["mode"], "shadow")
             self.assertFalse(rep["blocking"])
             self.assertGreater(rep["shot_count"], 0)
-            self.assertIn(rep["slideshow_risk"]["verdict"], ("strong", "acceptable", "revise", "high_risk"))
+            self.assertIn(rep["slideshow_risk"]["verdict"], ("strong", "acceptable", "revise", "high_risk", "uncertain"))
             self.assertIn(
                 rep["plan_completeness"]["granularity"],
                 ("shot_level", "chapter_with_treatments", "chapter_only", "scene_list", "mixed"),

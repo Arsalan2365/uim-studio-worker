@@ -359,6 +359,15 @@ def _normalize_single_shot(
         "source_kind": source_kind,
         "inherited_narration": inherited_narration,
         "motion_missing": motion == "",
+        "motion_state": (
+            "missing"
+            if motion == ""
+            else (
+                "explicit_static"
+                if motion in ("none", "static", "locked_off", "hold")
+                else "meaningful_motion"
+            )
+        ),
         "treatment": treatment,
         "motion": motion,
         "shot_size": shot_size,
@@ -565,33 +574,59 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
             )
     dim2_score = _clamp((deco_hits / n) * 5.0)
 
-    # 3. Insufficient meaningful motion (exempts intentional_static)
-    missing_motion = 0.0
+    # 3. Insufficient meaningful motion (distinguishes missing vs explicit_static vs meaningful_motion)
+    uncertainty_warnings: list[str] = []
+    unexempted_static = 0.0
     motion_meta_missing = 0
     explicit_static_count = 0
+    meaningful_motion_count = 0
     intentional_static_count = 0
     for s in shots:
+        m_state = s["motion_state"]
+        if m_state == "missing":
+            motion_meta_missing += 1
+            continue
         if s["intentional_static"]:
             intentional_static_count += 1
             fp_indicators.append(
                 f"Exempted static framing on {s['shot_id']} (intentional contemplative/archival hold)."
             )
             continue
-        if s["motion"] in ("", "none", "static", "locked_off", "hold"):
-            missing_motion += 1.0
-            if s["motion"] == "":
-                motion_meta_missing += 1
-            else:
-                explicit_static_count += 1
+        if m_state == "explicit_static":
+            explicit_static_count += 1
+            unexempted_static += 1.0
             flag(
                 s["shot_id"],
                 "insufficient_meaningful_motion",
-                f"Motion profile is '{s['motion'] or 'missing'}' without intentional-static justification.",
+                f"Explicit static motion profile '{s['motion']}' without intentional-static justification.",
                 "Assign a narrative camera/subject action or mark intentional_static=true with reason.",
                 1.1,
             )
-    motion_missing_ratio = missing_motion / n
-    dim3_score = _clamp(max(0.0, motion_missing_ratio - (profile["static_tolerance"] * 0.25)) * 5.0)
+        else:
+            meaningful_motion_count += 1
+
+    evaluated_motion_count = n - motion_meta_missing
+    motion_evidence_coverage = evaluated_motion_count / n if n > 0 else 0.0
+    if motion_meta_missing > 0:
+        uncertainty_warnings.append(
+            f"Motion metadata missing on {motion_meta_missing}/{n} shot(s); "
+            "treated as uncertainty (no automatic slideshow-risk penalty)."
+        )
+
+    if evaluated_motion_count > 0:
+        static_ratio = unexempted_static / evaluated_motion_count
+        dim3_score = _clamp(max(0.0, static_ratio - (profile["static_tolerance"] * 0.25)) * 5.0)
+        dim3_status = "evaluated" if motion_meta_missing == 0 else "partial_evidence"
+    else:
+        dim3_score = 0.0
+        dim3_status = "uncertain"
+
+    motion_state_counts = {
+        "missing": motion_meta_missing,
+        "explicit_static": explicit_static_count,
+        "meaningful_motion": meaningful_motion_count,
+        "intentional_static": intentional_static_count,
+    }
 
     # 4. Weak or missing shot intent
     weak_intent = 0
@@ -653,10 +688,11 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
         },
         "insufficient_meaningful_motion": {
             "score": round(dim3_score, 2),
+            "status": dim3_status,
             "explanation": (
-                f"Unjustified static/missing-motion shots={int(missing_motion)}/{n} "
-                f"(missing_metadata={motion_meta_missing}, explicit_static={explicit_static_count}); "
-                f"intentional static exempted={intentional_static_count}."
+                f"Unexempted explicit_static={int(unexempted_static)}/{evaluated_motion_count} evaluated "
+                f"(meaningful_motion={meaningful_motion_count}, intentional_static={intentional_static_count}, "
+                f"missing_metadata={motion_meta_missing} [uncertainty only, unpenalized])."
             ),
         },
         "weak_shot_intent": {
@@ -677,6 +713,13 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
     verdict, raw_avg_verdict, guard_triggered, max_dim_name, max_dim_score, verdict_reason = (
         _severity_aware_verdict(avg_score, dimensions)
     )
+    has_uncertainty = bool(uncertainty_warnings)
+    if has_uncertainty and verdict == "strong":
+        verdict = "uncertain"
+        verdict_reason = (
+            f"uncertainty: missing motion metadata on {motion_meta_missing}/{n} shot(s); "
+            "cannot certify plan 'strong' without motion evidence."
+        )
     per_scene = [
         {
             "shot_id": s["shot_id"],
@@ -697,6 +740,8 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
         suggestions.append("Attach evidence-backed assets or semantic visual actions to ungrounded shots.")
     if dim3_score >= 2.0:
         suggestions.append("Specify meaningful camera/subject motion or explicitly mark intentional_static holds.")
+    if motion_meta_missing > 0:
+        suggestions.append("Populate motion_profile or camera.movement metadata to remove motion-evaluation uncertainty.")
     if dim4_score >= 2.0:
         suggestions.append("Add narrative_purpose or visual_action metadata to under-specified shots.")
     if dim5_score >= 2.0:
@@ -715,6 +760,10 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
         "max_dimension_name": max_dim_name,
         "max_dimension_score": max_dim_score,
         "severity_guard_triggered": guard_triggered,
+        "has_uncertainty": has_uncertainty,
+        "uncertainty_warnings": uncertainty_warnings,
+        "motion_evidence_coverage": round(motion_evidence_coverage, 2),
+        "motion_state_counts": motion_state_counts,
         "verdict": verdict,
         "verdict_reason": verdict_reason,
         "dimensions": dimensions,
