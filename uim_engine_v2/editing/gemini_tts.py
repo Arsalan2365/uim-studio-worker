@@ -1,7 +1,14 @@
 """Programmatic Google Gemini 3.8 TTS client for UniverseInMinute Studio V2.
 
-Uses the official Gemini Developer API v1beta generateContent REST schema
-with zero external SDK dependencies and zero silent paid/provider fallbacks.
+Phase 3.9.3 additions:
+- Classifies HTTP 429 responses into `rate_limit` vs `quota_exhausted` vs `unknown_429`
+  using actual provider response bodies (`RetryInfo.retryDelay`, `QuotaFailure`,
+  `Retry-After`). Never wastes 5 repeated attempts on exhausted daily quota.
+- Stable content/model/voice/style hash caching (`compute_tts_cache_key`) so successful
+  chapter audio is never regenerated after a later chapter fails.
+- Preserves requested voice (`Charon`) and never silently substitutes voice or model.
+- Exposes `probe_gemini_tts_quota` so quota availability is never claimed without an
+  actual successful API probe.
 """
 
 from __future__ import annotations
@@ -39,10 +46,22 @@ DEFAULT_PRONUNCIATION_DICT: dict[str, str] = {
 class GeminiTTSError(RuntimeError):
     """Structured error raised by programmatic Gemini TTS synthesis."""
 
-    def __init__(self, message: str, *, status_code: int | None = None, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retryable: bool = False,
+        quota_status: str = "error",
+        retry_after_sec: float | None = None,
+        error_detail: str = "",
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.retryable = retryable
+        self.quota_status = quota_status
+        self.retry_after_sec = retry_after_sec
+        self.error_detail = error_detail
 
 
 @dataclass(frozen=True)
@@ -55,6 +74,7 @@ class TTSConfig:
     language_code: str = "en-US"
     max_retries: int = 3
     retry_base_delay_sec: float = 1.0
+    max_retry_delay_sec: float = 60.0
     max_chunk_chars: int = 1200
     target_sample_rate: int = 48000
     target_channels: int = 2
@@ -77,6 +97,108 @@ class TTSConfig:
             raise ValueError("max_retries must be between 0 and 5.")
         if self.max_chunk_chars < 80:
             raise ValueError("max_chunk_chars must be >= 80.")
+
+
+def compute_tts_cache_key(
+    text: str,
+    *,
+    model: str,
+    voice_name: str,
+    style: str,
+    language_code: str = "en-US",
+) -> str:
+    """Stable content/model/voice/style hash used for resumable chapter narration caching."""
+    normalized = " ".join((text or "").split())
+    payload = f"{model}|{voice_name}|{style.strip()}|{language_code}|{normalized}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def _parse_duration_seconds(raw_val: Any) -> float | None:
+    if raw_val is None:
+        return None
+    s = str(raw_val).strip()
+    m = re.match(r"^(\d+(?:\.\d+)?)s?$", s, flags=re.I)
+    if not m:
+        return None
+    try:
+        return max(0.0, float(m.group(1)))
+    except ValueError:
+        return None
+
+
+def classify_429_error(
+    status_code: int,
+    body_text: str = "",
+    headers: Any = None,
+) -> dict[str, Any]:
+    """Classify an HTTP 429 response into `rate_limit` vs `quota_exhausted` vs `unknown_429`."""
+    if int(status_code) != 429:
+        return {"quota_status": f"http_{status_code}", "retryable": int(status_code) in TRANSIENT_HTTP_STATUSES, "retry_after_sec": None, "detail": ""}
+
+    retry_after_sec: float | None = None
+    if headers:
+        try:
+            ra = headers.get("Retry-After")
+            if ra is not None:
+                retry_after_sec = _parse_duration_seconds(ra)
+        except Exception:
+            pass
+
+    parsed_msg = body_text or ""
+    quota_ids: list[str] = []
+    if body_text:
+        try:
+            obj = json.loads(body_text)
+            err = obj.get("error") if isinstance(obj, dict) else {}
+            if isinstance(err, dict):
+                parsed_msg = str(err.get("message") or parsed_msg)
+                for det in (err.get("details") or []):
+                    if not isinstance(det, dict):
+                        continue
+                    if "retryDelay" in det and retry_after_sec is None:
+                        retry_after_sec = _parse_duration_seconds(det.get("retryDelay"))
+                    for v in (det.get("violations") or []):
+                        if isinstance(v, dict) and v.get("quotaId"):
+                            quota_ids.append(str(v["quotaId"]))
+        except Exception:
+            pass
+
+    combined = f"{parsed_msg} {' '.join(quota_ids)}".lower()
+
+    daily_markers = (
+        "perday", "per day", "daily", "rpd", "quota_exhausted",
+        "generate_content_free_tier_requests", "exhausted your capacity",
+        "billing", "monthly",
+    )
+    rate_markers = (
+        "perminute", "per minute", "rpm", "tpm", "rate limit", "rate_limit",
+        "too many requests per", "requests per minute",
+    )
+
+    is_daily = any(m in combined for m in daily_markers)
+    is_rate = any(m in combined for m in rate_markers)
+
+    # Long provider retry delays (> 120s) indicate exhausted quota window rather than short RPM burst
+    if is_daily or (retry_after_sec is not None and retry_after_sec > 120.0):
+        return {
+            "quota_status": "quota_exhausted",
+            "retryable": False,
+            "retry_after_sec": retry_after_sec,
+            "detail": parsed_msg[:240],
+        }
+    if is_rate or (retry_after_sec is not None and retry_after_sec <= 120.0):
+        return {
+            "quota_status": "rate_limit",
+            "retryable": True,
+            "retry_after_sec": retry_after_sec,
+            "detail": parsed_msg[:240],
+        }
+    return {
+        "quota_status": "unknown_429",
+        "retryable": True,
+        "retry_after_sec": retry_after_sec,
+        "detail": parsed_msg[:240],
+    }
 
 
 def apply_pronunciation_dict(text: str, pronunciation_dict: dict[str, str]) -> str:
@@ -105,11 +227,9 @@ def chunk_narration_text(text: str, *, max_chunk_chars: int = 1200) -> list[str]
     current = ""
     for sent in sentences:
         if len(sent) > max_chunk_chars:
-            # Flush pending chunk first to preserve order
             if current:
                 chunks.append(current)
                 current = ""
-            # Split oversized single sentence at word boundaries
             words = sent.split()
             part = ""
             for w in words:
@@ -144,11 +264,7 @@ def build_gemini_38_request_payload(
     style: str,
     language_code: str = "en-US",
 ) -> dict[str, Any]:
-    """Build official Gemini 3.8 TTS generateContent request payload.
-
-    CRITICAL: Input transcript text stays strictly verbatim. Sustained delivery
-    instructions live exclusively inside ``speech_metadata.style``.
-    """
+    """Build official Gemini 3.8 TTS generateContent request payload."""
     clean_text = transcript_text.strip()
     if not clean_text:
         raise ValueError("Transcript text cannot be empty.")
@@ -158,20 +274,13 @@ def build_gemini_38_request_payload(
         part["speechMetadata"] = {"style": style.strip()}
 
     return {
-        "contents": [
-            {
-                "role": "user",
-                "parts": [part],
-            }
-        ],
+        "contents": [{"role": "user", "parts": [part]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {
                 "languageCode": language_code,
                 "voiceConfig": {
-                    "prebuiltVoiceConfig": {
-                        "voiceName": voice_name,
-                    }
+                    "prebuiltVoiceConfig": {"voiceName": voice_name},
                 },
             },
         },
@@ -179,33 +288,23 @@ def build_gemini_38_request_payload(
 
 
 def detect_audio_container(raw_bytes: bytes, mime_type: str = "") -> str:
-    """Detect whether API bytes are genuine RIFF/WAVE or headerless raw PCM.
-
-    Never classifies WAV/RIFF bytes as raw PCM. Rejects empty or non-audio payloads.
-    """
+    """Detect whether API bytes are genuine RIFF/WAVE or headerless raw PCM."""
     if not raw_bytes or len(raw_bytes) < 16:
         raise ValueError(f"Audio payload is empty or too short ({len(raw_bytes) if raw_bytes else 0} bytes).")
-
-    # Magic-byte check always takes precedence over declared MIME header
     if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WAVE":
         if len(raw_bytes) < 44:
             raise ValueError("Truncated RIFF/WAVE header in TTS response.")
         return "wav"
-
-    # Reject obvious non-audio text/HTML/JSON error bodies
     head = raw_bytes[:32].lstrip()
     if head.startswith((b"{", b"[", b"<", b"<!DOCTYPE", b"HTTP/")):
         raise ValueError("TTS payload appears to be text/HTML/JSON rather than audio bytes.")
-
     mt = (mime_type or "").lower().strip()
     if any(tok in mt for tok in ("audio/l16", "audio/pcm", "pcm", "s16le")):
         if len(raw_bytes) % 2 != 0:
             raise ValueError("Raw 16-bit PCM payload has odd byte length.")
         return "pcm_s16le"
-
     if "audio/wav" in mt or "audio/x-wav" in mt or "audio/wave" in mt:
         raise ValueError("Response declared audio/wav but lacks valid RIFF/WAVE magic header.")
-
     raise ValueError(f"Unsupported or unrecognized audio payload format (mime={mime_type!r}).")
 
 
@@ -215,16 +314,9 @@ def probe_and_validate_audio(wav_path: Path, *, min_duration_sec: float = 0.1) -
         raise ValueError(f"Invalid or empty WAV file: {wav_path}")
     out = subprocess.check_output(
         [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=codec_name,sample_rate,channels,bits_per_sample,duration",
-            "-of",
-            "json",
-            str(wav_path),
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=codec_name,sample_rate,channels,bits_per_sample,duration",
+            "-of", "json", str(wav_path),
         ],
         text=True,
     )
@@ -252,21 +344,18 @@ def probe_and_validate_audio(wav_path: Path, *, min_duration_sec: float = 0.1) -
     }
 
 
-def _parse_retry_after(headers: Any, default_delay: float) -> float:
+def _parse_retry_after(headers: Any, default_delay: float, *, max_delay: float = 60.0) -> float:
     if not headers:
-        return default_delay
+        return min(default_delay, max_delay)
     val = None
     try:
         val = headers.get("Retry-After")
     except Exception:
         val = None
-    if val is None:
-        return default_delay
-    try:
-        parsed = float(str(val).strip())
-        return max(0.0, min(parsed, 60.0))
-    except ValueError:
-        return default_delay
+    parsed = _parse_duration_seconds(val)
+    if parsed is None:
+        return min(default_delay, max_delay)
+    return max(0.0, min(parsed, max_delay))
 
 
 def _extract_inline_audio(body: dict[str, Any]) -> tuple[bytes, str]:
@@ -311,6 +400,14 @@ def _decode_chunk_to_wav(raw_bytes: bytes, mime_type: str, out_chunk_wav: Path, 
     return kind
 
 
+def _read_http_error_body(exc: urllib.error.HTTPError) -> str:
+    try:
+        raw = exc.read()
+        return raw.decode("utf-8", errors="replace") if raw else ""
+    except Exception:
+        return ""
+
+
 def _call_model_with_retry(
     model: str,
     payload: dict[str, Any],
@@ -324,10 +421,7 @@ def _call_model_with_retry(
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-        },
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST",
     )
     attempts = 0
@@ -342,25 +436,98 @@ def _call_model_with_retry(
         except urllib.error.HTTPError as exc:
             last_err = exc
             code = int(exc.code)
-            if code in TRANSIENT_HTTP_STATUSES and attempt < config.max_retries:
-                delay = _parse_retry_after(getattr(exc, "headers", None), config.retry_base_delay_sec * (2 ** attempt))
+            err_body = _read_http_error_body(exc)
+            headers = getattr(exc, "headers", None)
+            cls = classify_429_error(code, err_body, headers) if code == 429 else {
+                "quota_status": f"http_{code}",
+                "retryable": code in TRANSIENT_HTTP_STATUSES,
+                "retry_after_sec": _parse_retry_after(headers, config.retry_base_delay_sec * (2 ** attempt), max_delay=config.max_retry_delay_sec),
+                "detail": err_body[:240],
+            }
+
+            # CRITICAL: Do NOT waste repeated attempts on exhausted daily quota!
+            if cls["quota_status"] == "quota_exhausted":
+                raise GeminiTTSError(
+                    f"Gemini TTS quota exhausted (HTTP 429) on model '{model}' after {attempts} attempt(s).",
+                    status_code=code,
+                    retryable=False,
+                    quota_status="quota_exhausted",
+                    retry_after_sec=cls["retry_after_sec"],
+                    error_detail=cls["detail"],
+                ) from None
+
+            # For ambiguous 429, bound retries tightly (at most 1 retry)
+            effective_max = min(config.max_retries, 1) if cls["quota_status"] == "unknown_429" else config.max_retries
+            if cls["retryable"] and attempt < effective_max:
+                default_delay = config.retry_base_delay_sec * (2 ** attempt)
+                delay = cls["retry_after_sec"] if cls["retry_after_sec"] is not None else default_delay
+                delay = max(0.0, min(float(delay), config.max_retry_delay_sec))
                 sleep_fn(delay)
                 continue
+
             raise GeminiTTSError(
-                f"Gemini TTS HTTP {code} on model '{model}' after {attempts} attempt(s).",
+                f"Gemini TTS HTTP {code} ({cls['quota_status']}) on model '{model}' after {attempts} attempt(s).",
                 status_code=code,
-                retryable=code in TRANSIENT_HTTP_STATUSES,
+                retryable=bool(cls["retryable"]),
+                quota_status=cls["quota_status"],
+                retry_after_sec=cls["retry_after_sec"],
+                error_detail=cls["detail"],
             ) from None
         except (urllib.error.URLError, TimeoutError) as exc:
             last_err = exc
             if attempt < config.max_retries:
-                sleep_fn(config.retry_base_delay_sec * (2 ** attempt))
+                sleep_fn(min(config.retry_base_delay_sec * (2 ** attempt), config.max_retry_delay_sec))
                 continue
             raise GeminiTTSError(
                 f"Gemini TTS network/timeout error on model '{model}' after {attempts} attempt(s).",
                 retryable=True,
+                quota_status="network_error",
             ) from None
     raise GeminiTTSError(f"Gemini TTS failed on model '{model}': {type(last_err).__name__}")
+
+
+def probe_gemini_tts_quota(
+    *,
+    api_key: str,
+    model: str = GEMINI_TTS_PRIMARY_MODEL,
+    voice_name: str = "Charon",
+    http_opener: Callable[..., Any] | None = None,
+    timeout_sec: int = 20,
+) -> dict[str, Any]:
+    """Perform a tiny real probe; never claims availability without an HTTP 200 audio response."""
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return {"available": False, "quota_status": "missing_api_key", "model": model, "voice": voice_name}
+    opener = http_opener or urllib.request.urlopen
+    payload = build_gemini_38_request_payload(
+        "Probe.",
+        voice_name=voice_name,
+        style="Calm neutral test.",
+    )
+    url = f"https://generativelanguage.googleapis.com/{GEMINI_TTS_API_VERSION}/models/{model}:generateContent"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": clean_key},
+        method="POST",
+    )
+    try:
+        with opener(req, timeout=timeout_sec) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        _extract_inline_audio(body)
+        return {"available": True, "quota_status": "available", "model": model, "voice": voice_name}
+    except urllib.error.HTTPError as exc:
+        cls = classify_429_error(int(exc.code), _read_http_error_body(exc), getattr(exc, "headers", None))
+        return {
+            "available": False,
+            "quota_status": cls["quota_status"],
+            "status_code": int(exc.code),
+            "retry_after_sec": cls["retry_after_sec"],
+            "model": model,
+            "voice": voice_name,
+        }
+    except Exception as exc:
+        return {"available": False, "quota_status": f"probe_error:{type(exc).__name__}", "model": model, "voice": voice_name}
 
 
 def synthesize_with_gemini_tts(
@@ -369,34 +536,68 @@ def synthesize_with_gemini_tts(
     *,
     api_key: str,
     config: TTSConfig | None = None,
+    cache_dir: Path | None = None,
     http_opener: Callable[..., Any] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Synthesize script text to a validated 48 kHz stereo PCM WAV with full provenance.
+    """Synthesize script text to a validated 48 kHz stereo PCM WAV with caching & full provenance.
 
-    Never logs API keys or sensitive headers. Never falls back silently to paid tiers
-    or external providers.
+    Never logs API keys. Never silently substitutes voice or model.
     """
     cfg = config or TTSConfig()
     cfg.validate()
     clean_key = (api_key or "").strip()
-    if not clean_key:
-        raise GeminiTTSError("GEMINI_API_KEY is missing; refusing to fabricate narration audio.")
     if not (text or "").strip():
         raise ValueError("Cannot synthesize empty narration text.")
+
+    out_wav = Path(out_wav)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    cache_key = compute_tts_cache_key(
+        text,
+        model=cfg.primary_model,
+        voice_name=cfg.voice_name,
+        style=cfg.style,
+        language_code=cfg.language_code,
+    )
+
+    # Resumable cache lookup BEFORE any API call (requires valid probed audio)
+    if cache_dir is not None:
+        c_root = Path(cache_dir)
+        cached_wav = c_root / f"{cache_key}.wav"
+        cached_meta = c_root / f"{cache_key}.json"
+        if cached_wav.is_file() and cached_meta.is_file():
+            try:
+                probe = probe_and_validate_audio(cached_wav)
+                meta = json.loads(cached_meta.read_text(encoding="utf-8"))
+                out_wav.write_bytes(cached_wav.read_bytes())
+                meta.update({
+                    "cache_hit": True,
+                    "cache_key": cache_key,
+                    "attempts": 0,
+                    "quota_status": "cached",
+                    "audio_sha256": probe["sha256"],
+                    "duration_sec": probe["duration_sec"],
+        "sample_rate": probe["sample_rate"],
+        "channels": probe["channels"],
+        "codec": probe["codec"],
+                })
+                return meta
+            except Exception:
+                pass
+
+    if not clean_key:
+        raise GeminiTTSError("GEMINI_API_KEY is missing; refusing to fabricate narration audio.", quota_status="missing_api_key")
 
     opener = http_opener or urllib.request.urlopen
     processed_text = apply_pronunciation_dict(text, cfg.pronunciation_dict)
     chunks = chunk_narration_text(processed_text, max_chunk_chars=cfg.max_chunk_chars)
 
-    out_wav = Path(out_wav)
-    out_wav.parent.mkdir(parents=True, exist_ok=True)
     chunk_wavs: list[Path] = []
     detected_formats: list[str] = []
     t_start = time.perf_counter()
     total_attempts = 0
     model_used = cfg.primary_model
-    fallback_used = False
+    fallback_status = "none"
 
     try:
         for idx, chunk_text in enumerate(chunks):
@@ -417,11 +618,13 @@ def synthesize_with_gemini_tts(
                 )
                 total_attempts += attempts
             except GeminiTTSError as primary_exc:
+                # Only fall back when EXPLICITLY opted in AND not daily quota exhausted
                 if (
                     cfg.allow_free_tier_fallback
                     and cfg.fallback_model
                     and cfg.fallback_model != cfg.primary_model
                     and primary_exc.retryable
+                    and primary_exc.quota_status != "quota_exhausted"
                 ):
                     raw_bytes, mime_type, attempts = _call_model_with_retry(
                         cfg.fallback_model,
@@ -433,7 +636,7 @@ def synthesize_with_gemini_tts(
                     )
                     total_attempts += attempts
                     model_used = cfg.fallback_model
-                    fallback_used = True
+                    fallback_status = "explicit_free_tier_model_fallback"
                 else:
                     raise
 
@@ -459,8 +662,8 @@ def synthesize_with_gemini_tts(
                     [
                         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                         "-f", "concat", "-safe", "0", "-i", str(concat_list),
-                        "-ar", str(cfg.target_sample_rate), "-ac", str(cfg.target_channels), "-c:a", "pcm_s16le",
-                        str(out_wav),
+                        "-ar", str(cfg.target_sample_rate), "-ac", str(cfg.target_channels),
+                        "-c:a", "pcm_s16le", str(out_wav),
                     ],
                     check=True,
                 )
@@ -470,18 +673,38 @@ def synthesize_with_gemini_tts(
         for p in chunk_wavs:
             p.unlink(missing_ok=True)
 
-    meta = probe_and_validate_audio(out_wav)
-    return {
-        "provider": "google_gemini_api",
-        "api_version": GEMINI_TTS_API_VERSION,
-        "model_used": model_used,
-        "fallback_used": fallback_used,
-        "voice": cfg.voice_name,
-        "language_code": cfg.language_code,
-        "chunk_count": len(chunks),
-        "attempts": total_attempts,
-        "latency_sec": round(time.perf_counter() - t_start, 3),
-        "input_formats_detected": detected_formats,
+    probe = probe_and_validate_audio(out_wav)
+    receipt = {
         "status": "SUCCESS",
-        **meta,
+        "provider": "google_gemini_api",
+        "model_used": model_used,
+        "fallback_used": fallback_status != "none",
+        "model": model_used,
+        "requested_model": cfg.primary_model,
+        "voice": cfg.voice_name,
+        "style": cfg.style,
+        "language_code": cfg.language_code,
+        "duration_sec": probe["duration_sec"],
+        "sample_rate": probe["sample_rate"],
+        "channels": probe["channels"],
+        "codec": probe["codec"],
+        "audio_sha256": probe["sha256"],
+        "size_bytes": probe["size_bytes"],
+        "chunks": len(chunks),
+        "detected_formats": detected_formats,
+        "input_formats_detected": detected_formats,
+        "attempts": total_attempts,
+        "quota_status": "ok",
+        "fallback_status": fallback_status,
+        "cache_hit": False,
+        "cache_key": cache_key,
+        "elapsed_sec": round(time.perf_counter() - t_start, 3),
     }
+
+    if cache_dir is not None:
+        c_root = Path(cache_dir)
+        c_root.mkdir(parents=True, exist_ok=True)
+        (c_root / f"{cache_key}.wav").write_bytes(out_wav.read_bytes())
+        (c_root / f"{cache_key}.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+
+    return receipt

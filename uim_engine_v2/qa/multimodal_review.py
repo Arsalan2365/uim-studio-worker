@@ -133,6 +133,8 @@ def run_multimodal_alignment_review(
             "reason": "multimodal_review_disabled_in_offline_stitch_job",
             "checks": list(REVIEW_CHECKS),
             "samples_evaluated": 0,
+            "sampled_timestamps": [],
+            "evidence_samples": [],
         }
 
     key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
@@ -143,6 +145,8 @@ def run_multimodal_alignment_review(
             "reason": "gemini_api_key_unavailable",
             "checks": list(REVIEW_CHECKS),
             "samples_evaluated": 0,
+            "sampled_timestamps": [],
+            "evidence_samples": [],
         }
 
     if router is not None and not router.allow_network_calls:
@@ -152,6 +156,8 @@ def run_multimodal_alignment_review(
             "reason": "router_network_calls_disabled",
             "checks": list(REVIEW_CHECKS),
             "samples_evaluated": 0,
+            "sampled_timestamps": [],
+            "evidence_samples": [],
         }
 
     models = _eligible_vision_models()
@@ -162,6 +168,8 @@ def run_multimodal_alignment_review(
             "reason": "no_free_tier_vision_model_verified",
             "checks": list(REVIEW_CHECKS),
             "samples_evaluated": 0,
+            "sampled_timestamps": [],
+            "evidence_samples": [],
         }
 
     samples = sample_frames_for_shots(Path(video_path), chapters, Path(out_dir) / "_mm_frames", max_samples=max_samples)
@@ -172,6 +180,8 @@ def run_multimodal_alignment_review(
             "reason": "no_video_frames_extracted",
             "checks": list(REVIEW_CHECKS),
             "samples_evaluated": 0,
+            "sampled_timestamps": [],
+            "evidence_samples": [],
         }
 
     parts: list[dict[str, Any]] = [
@@ -252,6 +262,8 @@ def run_multimodal_alignment_review(
             "summary": str(parsed.get("summary") or ""),
             "checks": list(REVIEW_CHECKS),
             "samples_evaluated": len(samples),
+            "sampled_timestamps": [s["timestamp_sec"] for s in samples],
+            "evidence_samples": [{"chapter_id": s["chapter_id"], "timestamp_sec": s["timestamp_sec"]} for s in samples],
         }
 
     return {
@@ -260,4 +272,6 @@ def run_multimodal_alignment_review(
         "reason": "all_vision_models_failed:" + ",".join(errors),
         "checks": list(REVIEW_CHECKS),
         "samples_evaluated": len(samples),
+            "sampled_timestamps": [s["timestamp_sec"] for s in samples],
+            "evidence_samples": [{"chapter_id": s["chapter_id"], "timestamp_sec": s["timestamp_sec"]} for s in samples],
     }

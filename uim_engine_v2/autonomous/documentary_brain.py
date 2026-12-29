@@ -450,15 +450,152 @@ def _download_and_verify_image(url: str, dest: Path, *, timeout: int = 25) -> tu
         return False, {"reason": str(exc)[:180]}
 
 
+
+def _title_token_set(title: str) -> set[str]:
+    clean = re.sub(r"^file:", "", (title or "").lower())
+    clean = re.sub(r"\.(jpg|jpeg|png|webp|svg|tif|tiff)$", "", clean)
+    toks = {t for t in re.findall(r"[a-z0-9]+", clean) if len(t) >= 3 and not t.isdigit()}
+    return toks - {"the", "and", "for", "from", "with", "into", "over", "view", "photo", "image", "jpg", "png"}
+
+
+def _title_token_jaccard(a: str, b: str) -> float:
+    sa, sb = _title_token_set(a), _title_token_set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / float(len(sa | sb))
+
+
+def generate_procedural_chapter_plates(
+    *,
+    topic: str,
+    chapter_id: str,
+    chapter_title: str,
+    category: str,
+    ch_dir: Path,
+    needed_count: int,
+    existing_count: int = 0,
+) -> list[dict[str, Any]]:
+    """Synthesize topic-grounded, clearly labeled procedural plates when real assets < min_per_chapter."""
+    from PIL import ImageDraw
+    ch_dir.mkdir(parents=True, exist_ok=True)
+    generated: list[dict[str, Any]] = []
+    variants = ("technical_diagram", "chronology_timeline", "comparative_grid")
+
+    for i in range(needed_count):
+        slot = existing_count + i + 1
+        variant = variants[(slot - 1) % len(variants)]
+        out_path = ch_dir / f"{chapter_id}_proc_{slot:02d}.png"
+        w, h = 1920, 1080
+        im = Image.new("RGB", (w, h), (14, 18, 26))
+        draw = ImageDraw.Draw(im)
+
+        # Subtle engineering/editorial grid
+        grid_col = (28, 36, 52)
+        for gx in range(0, w, 96):
+            draw.line([(gx, 0), (gx, h)], fill=grid_col, width=1)
+        for gy in range(0, h, 96):
+            draw.line([(0, gy), (w, gy)], fill=grid_col, width=1)
+
+        accent = (232, 178, 72) if category in ("engineering", "history", "technology") else (96, 188, 240)
+        muted = (148, 162, 184)
+
+        if variant == "technical_diagram":
+            cx, cy = 960, 540
+            for r in (130, 220, 310, 390):
+                draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=accent if r == 220 else (62, 78, 106), width=3 if r == 220 else 2)
+            draw.line([(cx - 460, cy), (cx + 460, cy)], fill=(70, 86, 115), width=2)
+            draw.line([(cx, cy - 420), (cx, cy + 420)], fill=(70, 86, 115), width=2)
+            for deg in range(0, 360, 30):
+                import math
+                rad = math.radians(deg)
+                x1, y1 = cx + int(math.cos(rad) * 205), cy + int(math.sin(rad) * 205)
+                x2, y2 = cx + int(math.cos(rad) * 238), cy + int(math.sin(rad) * 238)
+                draw.line([(x1, y1), (x2, y2)], fill=accent, width=2)
+            label = f"SCHEMATIC PLATE {slot:02d}"
+        elif variant == "chronology_timeline":
+            y_axis = 560
+            draw.line([(180, y_axis), (1740, y_axis)], fill=accent, width=4)
+            for idx, px in enumerate(range(260, 1700, 340)):
+                draw.ellipse([px - 18, y_axis - 18, px + 18, y_axis + 18], fill=accent, outline=(255, 255, 255), width=2)
+                draw.rectangle([px - 110, y_axis - 150 - (idx % 2) * 50, px + 110, y_axis - 50 - (idx % 2) * 50], outline=(86, 104, 136), width=2)
+                draw.line([(px, y_axis - 50 - (idx % 2) * 50), (px, y_axis - 18)], fill=muted, width=2)
+            label = f"TIMELINE SCHEMATIC {slot:02d}"
+        else:
+            for col in range(3):
+                x0 = 180 + col * 530
+                draw.rectangle([x0, 260, x0 + 470, 820], outline=accent if col == 1 else (70, 86, 115), width=3 if col == 1 else 2)
+                draw.line([(x0 + 36, 360), (x0 + 434, 360)], fill=(64, 78, 102), width=2)
+                for row in range(4):
+                    ry = 430 + row * 78
+                    draw.rectangle([x0 + 36, ry, x0 + 340 + (row % 2) * 60, ry + 26], fill=(38, 49, 68))
+            label = f"COMPARATIVE DIAGRAM {slot:02d}"
+
+        # Explicit reconstruction label (honest provenance)
+        draw.rectangle([72, 64, 720, 116], fill=(10, 14, 20), outline=accent, width=2)
+        draw.text((92, 82), "PROCEDURAL ILLUSTRATION - SCHEMATIC RECONSTRUCTION", fill=accent)
+        draw.text((72, 956), f"{label}  |  {chapter_title[:56]}  |  {topic[:48]}", fill=muted)
+
+        im.save(out_path, format="PNG")
+        generated.append({
+            "asset_id": f"{chapter_id}_proc_{slot:02d}",
+            "chapter_id": chapter_id,
+            "title": f"Procedural {variant.replace('_', ' ')}: {chapter_title}",
+            "path": str(out_path),
+            "rel_path": f"assets/{chapter_id}/{out_path.name}",
+            "source_provider": "procedural_illustration",
+            "source_url": f"procedural://{chapter_id}/{variant}/{slot:02d}",
+            "source_page_url": "",
+            "license_status": "ORIGINAL_GENERATED",
+            "license_verification": "ORIGINAL_SYNTHETIC_PLATE",
+            "attribution": "UniverseInMinute Studio procedural schematic illustration",
+            "is_reconstruction": True,
+            "relevance_score": 0.75,
+            "retrieved_at_utc": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+            "sha256": _sha256_file(out_path),
+            "width": w,
+            "height": h,
+            "bytes": out_path.stat().st_size,
+        })
+    return generated
+
+
+def _de_repeat_chapter_shots(ch_shots: list[dict[str, Any]], ch_assets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Eliminate unjustified adjacent duplicate asset assignments when >= 2 unique assets exist."""
+    if len(ch_assets) < 2 or len(ch_shots) < 2:
+        return ch_shots
+    pool = [a["rel_path"] for a in ch_assets]
+    sha_by_rel = {a["rel_path"]: a["sha256"] for a in ch_assets}
+    prev_key = None
+    rr = 0
+    for sh in ch_shots:
+        cur = str(sh.get("asset_file") or sh.get("asset_id") or "")
+        if not cur or cur == prev_key:
+            for offset in range(len(pool)):
+                cand = pool[(rr + offset) % len(pool)]
+                if cand != prev_key:
+                    sh["asset_file"] = cand
+                    sh["asset_id"] = sha_by_rel.get(cand, cand)
+                    rr = (rr + offset + 1) % len(pool)
+                    prev_key = cand
+                    break
+        else:
+            if cur in sha_by_rel:
+                sh["asset_id"] = sha_by_rel[cur]
+            prev_key = cur
+    return ch_shots
+
+
 def acquire_chapter_assets(
     *,
     topic: str,
     chapters: list[dict[str, Any]],
     assets_dir: Path,
     cache_dir: Path | None = None,
-    min_per_chapter: int = 2,
-    max_per_chapter: int = 3,
+    min_per_chapter: int = 3,
+    max_per_chapter: int = 5,
     allow_nasa: bool = False,
+    allow_procedural_fallback: bool = True,
+    category: str = "engineering",
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Autonomously fetch, verify, deduplicate, and chapter-isolate archival images."""
     assets_dir = Path(assets_dir)
@@ -476,7 +613,18 @@ def acquire_chapter_assets(
         ch_dir = assets_dir / cid
         ch_dir.mkdir(parents=True, exist_ok=True)
         base_t = re.sub(r":.*$", "", topic).strip()
-        queries = list(ch.get("asset_queries") or []) + [base_t, f"{base_t} diagram", f"{base_t} museum", f"{base_t} reconstruction"]
+        ch_t = re.sub(r"[^a-zA-Z0-9 ]+", " ", str(ch.get("title") or "")).strip()
+        queries = list(ch.get("asset_queries") or []) + [
+            q for q in (
+                ch_t,
+                base_t,
+                f"{base_t} diagram",
+                f"{base_t} museum",
+                f"{base_t} reconstruction",
+                f"{base_t} archive",
+                f"{base_t} blueprint",
+            ) if q
+        ]
         collected: list[dict[str, Any]] = []
 
         for q in queries:
@@ -547,6 +695,9 @@ def acquire_chapter_assets(
                     continue
                 if meta["sha256"] in seen_hashes:
                     continue
+                # Semantic title deduplication within the same chapter
+                if any(_title_token_jaccard(item.title, ex["title"]) >= 0.85 for ex in collected):
+                    continue
                 seen_hashes.add(meta["sha256"])
 
                 final_path = ch_dir / f"{cid}_plate_{len(collected) + 1:02d}{ext}"
@@ -572,6 +723,18 @@ def acquire_chapter_assets(
                     "bytes": meta["bytes"],
                 })
 
+        if allow_procedural_fallback and len(collected) < min_per_chapter:
+            needed = min_per_chapter - len(collected)
+            proc_plates = generate_procedural_chapter_plates(
+                topic=topic,
+                chapter_id=cid,
+                chapter_title=str(ch.get("title") or cid),
+                category=category,
+                ch_dir=ch_dir,
+                needed_count=needed,
+                existing_count=len(collected),
+            )
+            collected.extend(proc_plates)
         by_chapter[cid] = collected
 
     report = {
@@ -597,6 +760,7 @@ def build_autonomous_episode(
     synthesize_tts: bool = True,
     max_tts_revisions: int = 1,
     allow_network_assets: bool = True,
+    allow_model_fallback: bool = False,
 ) -> dict[str, Any]:
     """End-to-end Phase 3.9 autonomous planning job producing one canonical manifest."""
     category = get_category_profile(category).category
@@ -627,45 +791,103 @@ def build_autonomous_episode(
             assets_dir=out_dir / "assets",
             cache_dir=out_dir / "assets_cache",
             allow_nasa=is_nasa_allowed_for_category(category),
+            category=category,
         )
     else:
         assets_by_ch, asset_report = {c["chapter_id"]: [] for c in chapters}, {"total_assets": 0, "skipped": True}
 
-    # TTS synthesis with bounded duration feedback loop
+    # TTS synthesis with stable hash caching, resumable checkpoint & bounded duration loop
     tts_history: list[dict[str, Any]] = []
+    tts_checkpoint_path = out_dir / "tts_checkpoint.json"
+    tts_cache_dir = out_dir / "audio_cache"
     if synthesize_tts:
         if not (api_key or "").strip():
             raise ValueError("GEMINI_API_KEY is required when synthesize_tts=True")
         tts_cfg = TTSConfig(
             voice_name=voice_name,
             style="Calm, authoritative documentary narration, measured natural pace",
-            fallback_model=GEMINI_TTS_FALLBACK_MODEL,
-            allow_free_tier_fallback=True,
-            max_retries=4,
+            fallback_model=GEMINI_TTS_FALLBACK_MODEL if allow_model_fallback else None,
+            allow_free_tier_fallback=allow_model_fallback,
+            max_retries=3,
             retry_base_delay_sec=3.0,
         )
+        checkpoint_chapters: dict[str, Any] = {}
+        if tts_checkpoint_path.exists():
+            try:
+                checkpoint_chapters = (json.loads(tts_checkpoint_path.read_text(encoding="utf-8"))).get("chapters") or {}
+            except Exception:
+                checkpoint_chapters = {}
+
+        def _write_checkpoint(status: str, resume_from: str | None = None, cooldown_sec: float | None = None) -> None:
+            tts_checkpoint_path.write_text(
+                json.dumps({
+                    "status": status,
+                    "voice": voice_name,
+                    "model": tts_cfg.primary_model,
+                    "resume_from_chapter": resume_from,
+                    "cooldown_sec": cooldown_sec,
+                    "chapters": checkpoint_chapters,
+                }, indent=2),
+                encoding="utf-8",
+            )
+
         for rev in range(max_tts_revisions + 1):
             total_actual = 0.0
             for ch_idx, ch in enumerate(chapters):
-                if ch_idx > 0 or rev > 0:
-                    # Respect free-tier 3 RPM Gemini TTS rate limit across chapters
-                    time.sleep(21.0)
                 cid = ch["chapter_id"]
                 wav_path = audio_dir / f"{cid}.wav"
-                synthesize_with_gemini_tts(
-                    ch["narration"],
-                    wav_path,
-                    api_key=api_key,
-                    config=tts_cfg,
-                )
-                dur = _probe_audio_duration(wav_path)
+                try:
+                    receipt = synthesize_with_gemini_tts(
+                        ch["narration"],
+                        wav_path,
+                        api_key=api_key,
+                        config=tts_cfg,
+                        cache_dir=tts_cache_dir,
+                    )
+                except Exception as exc:
+                    q_status = getattr(exc, "quota_status", "error")
+                    ra_sec = getattr(exc, "retry_after_sec", None)
+                    checkpoint_chapters[cid] = {
+                        "chapter_id": cid,
+                        "model": tts_cfg.primary_model,
+                        "voice": voice_name,
+                        "status": "failed",
+                        "quota_status": q_status,
+                        "fallback_status": "blocked_no_silent_fallback" if not allow_model_fallback else "attempted",
+                        "error": str(exc)[:240],
+                    }
+                    _write_checkpoint(
+                        f"paused_{q_status}",
+                        resume_from=cid,
+                        cooldown_sec=ra_sec,
+                    )
+                    raise
+                if not receipt.get("cache_hit") and (ch_idx < len(chapters) - 1):
+                    # Respect free-tier 3 RPM spacing only after a live API synthesis
+                    time.sleep(21.0)
+                dur = float(receipt.get("duration_sec") or _probe_audio_duration(wav_path))
                 ch["audio_rel_path"] = f"audio/{cid}.wav"
-                ch["audio_sha256"] = _sha256_file(wav_path)
+                ch["audio_sha256"] = receipt.get("audio_sha256") or _sha256_file(wav_path)
                 ch["actual_duration_sec"] = round(dur, 3)
                 ch["word_count"] = len(ch["narration"].split())
                 ch["measured_wpm"] = round(ch["word_count"] / max(0.01, dur / 60.0), 1)
-                print("[TTS] %s: %.2fs (%.1f wpm, %d words)" % (cid, dur, ch["measured_wpm"], ch["word_count"]), flush=True)
+                ch["tts_receipt"] = {
+                    "model": receipt.get("model"),
+                    "voice": receipt.get("voice"),
+                    "duration_sec": round(dur, 3),
+                    "audio_sha256": ch["audio_sha256"],
+                    "attempts": receipt.get("attempts"),
+                    "quota_status": receipt.get("quota_status"),
+                    "fallback_status": receipt.get("fallback_status"),
+                    "cache_hit": receipt.get("cache_hit"),
+                }
+                checkpoint_chapters[cid] = ch["tts_receipt"] | {"chapter_id": cid, "status": "completed"}
+                _write_checkpoint("in_progress")
+                print("[TTS] %s: %.2fs (%.1f wpm, %d words, cache_hit=%s)" % (
+                    cid, dur, ch["measured_wpm"], ch["word_count"], receipt.get("cache_hit")
+                ), flush=True)
                 total_actual += dur
+            _write_checkpoint("completed")
 
             drift_pct = ((total_actual - target_duration_sec) / target_duration_sec) * 100.0
             tts_history.append({
@@ -766,7 +988,7 @@ def build_autonomous_episode(
                     ch_shots_dicts.append(sd)
             else:
                 ch_shots_dicts.append(d)
-        ch["shots"] = ch_shots_dicts
+        ch["shots"] = _de_repeat_chapter_shots(ch_shots_dicts, ch_assets)
         ch["assets"] = ch_assets
         all_shot_objs.extend(shot_objs)
 
