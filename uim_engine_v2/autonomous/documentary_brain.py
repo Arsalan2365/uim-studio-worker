@@ -1,0 +1,668 @@
+"""Phase 3.9 Autonomous Documentary Brain & Canonical Episode Planner.
+
+Turns a bare `(topic, category, target_duration_sec)` input into a complete,
+self-contained, verifiable production directory containing:
+- `evidence.json`: Live Wikipedia/archive evidence records (`EV-001`, ...).
+- `canonical_episode_plan.json`: SINGLE source of truth for all chapters,
+  shots, narration, evidence refs, assets, SHA-256s, licenses, moods, and budgets.
+- `assets/chapter_<id>/`: Autonomously acquired Wikimedia/NASA assets with
+  content-addressed cache, SHA-256 dedup, dimension check, and strict chapter isolation.
+- `audio/chapter_<id>.wav`: Gemini Charon TTS narration with bounded duration feedback.
+- `router_snapshot.json`: Honest model lifecycle and circuit-breaker state.
+
+Render workers NEVER call Gemini or download assets — they read only this
+canonical manifest and verify SHA-256 hashes before rendering.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+from typing import Any
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from PIL import Image
+
+from ..acquisition.connectors.nasa_noaa import search_nasa_images
+from ..acquisition.connectors.wikimedia import search_wikimedia_commons
+from ..editing.gemini_tts import TTSConfig, synthesize_with_gemini_tts
+from ..planning.topic_engine import get_category_profile
+from ..routing.resilient_router import ResilientModelRouter
+from dataclasses import asdict
+from ..visual_intelligence.editorial_engine import (
+    AssetReuseLedger,
+    build_chapter_shot_manifest,
+    check_chapter_asset_isolation,
+)
+
+USER_AGENT = (
+    "Mozilla/5.0 (compatible; Google-Agent; "
+    "+https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
+)
+
+ALLOWED_AUTO_LICENSES = frozenset({"cc0", "public_domain", "government_pd", "cc_by", "cc_by_sa"})
+MEASURED_DEFAULT_WPM = 115.0  # Measured across Phase 3.8.4 Gemini Charon TTS chapters
+MIN_IMAGE_DIM = 400
+MAX_DOWNLOAD_BYTES = 18 * 1024 * 1024
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _probe_audio_duration(path: Path) -> float:
+    out = subprocess.check_output(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+        ],
+        text=True,
+    ).strip()
+    return float(out)
+
+
+def _http_get_bytes(url: str, timeout: int = 25, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            buf = resp.read(65536)
+            if not buf:
+                break
+            total += len(buf)
+            if total > max_bytes:
+                raise ValueError(f"download_exceeds_cap:{total}>{max_bytes}")
+            chunks.append(buf)
+        return b"".join(chunks)
+
+
+def _http_get_json(url: str, timeout: int = 20) -> dict[str, Any]:
+    raw = _http_get_bytes(url, timeout=timeout, max_bytes=4 * 1024 * 1024)
+    return json.loads(raw.decode("utf-8"))
+
+
+def compute_chapter_structure(target_duration_sec: float) -> list[dict[str, Any]]:
+    """Compute balanced chapter count, moods, and word budgets from target duration."""
+    dur = max(30.0, float(target_duration_sec))
+    if dur <= 65.0:
+        n_ch = 2
+    elif dur <= 180.0:
+        n_ch = 3
+    elif dur <= 420.0:
+        n_ch = 5
+    elif dur <= 900.0:
+        n_ch = 6
+    else:
+        n_ch = max(6, min(12, int(round(dur / 300.0))))
+
+    mood_cycle = ["mystery", "discovery", "engineering", "tension", "legacy", "investigation"]
+    act_labels = [
+        ("origins", "Origins & Context"),
+        ("breakthrough", "The Breakthrough"),
+        ("mechanism", "How It Works"),
+        ("impact", "Turning Point & Impact"),
+        ("legacy", "Enduring Legacy"),
+        ("frontier", "Open Questions"),
+    ]
+    per_ch_sec = dur / n_ch
+    per_ch_words = max(25, int(round((per_ch_sec / 60.0) * MEASURED_DEFAULT_WPM)))
+
+    chapters: list[dict[str, Any]] = []
+    for i in range(n_ch):
+        act_key, act_title = act_labels[i % len(act_labels)]
+        chapters.append({
+            "chapter_id": f"c{i + 1:02d}",
+            "index": i + 1,
+            "act_key": act_key,
+            "default_title": act_title,
+            "mood": mood_cycle[i % len(mood_cycle)],
+            "target_duration_sec": round(per_ch_sec, 2),
+            "target_words": per_ch_words,
+        })
+    return chapters
+
+
+def fetch_wikipedia_evidence(topic: str, *, max_articles: int = 5, timeout: int = 20) -> list[dict[str, Any]]:
+    """Retrieve live Wikipedia primary summary evidence records (`EV-001`, ...)."""
+    today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    evidence: list[dict[str, Any]] = []
+    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
+
+    try:
+        search_url = (
+            "https://en.wikipedia.org/w/api.php?"
+            + urllib.parse.urlencode({
+                "action": "query",
+                "format": "json",
+                "list": "search",
+                "srlimit": str(max(1, min(8, max_articles))),
+                "srsearch": clean_topic,
+            })
+        )
+        data = _http_get_json(search_url, timeout=timeout)
+        hits = (data.get("query") or {}).get("search") or []
+    except Exception as exc:
+        return [{
+            "id": "EV-000",
+            "title": topic,
+            "url": "",
+            "excerpt": f"Live Wikipedia search unavailable: {exc}",
+            "retrieval_date": today,
+            "claim_status": "unknown",
+            "source_provider": "wikipedia_api",
+        }]
+
+    for idx, hit in enumerate(hits[:max_articles], start=1):
+        title = str(hit.get("title", "")).strip()
+        if not title:
+            continue
+        excerpt = re.sub(r"<[^>]+>", "", str(hit.get("snippet", ""))).strip()
+        page_url = f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
+
+        # Try fetching richer lead extract via summary endpoint
+        try:
+            sum_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title.replace(' ', '_'))}"
+            sum_data = _http_get_json(sum_url, timeout=timeout)
+            full_ext = str(sum_data.get("extract", "")).strip()
+            if len(full_ext) > len(excerpt):
+                excerpt = full_ext
+            content_urls = (sum_data.get("content_urls") or {}).get("desktop") or {}
+            if content_urls.get("page"):
+                page_url = str(content_urls["page"])
+        except Exception:
+            pass
+
+        evidence.append({
+            "id": f"EV-{idx:03d}",
+            "title": title,
+            "url": page_url,
+            "excerpt": excerpt[:1200],
+            "retrieval_date": today,
+            "claim_status": "fact",
+            "source_provider": "wikipedia_rest_api",
+        })
+
+    return evidence
+
+
+def _trim_or_pad_words(text: str, target_words: int, *, min_ratio: float = 0.85, max_ratio: float = 1.15) -> str:
+    """Keep chapter narration cleanly within word budget on sentence boundaries."""
+    cleaned = " ".join((text or "").split())
+    words = cleaned.split()
+    max_w = int(round(target_words * max_ratio))
+    if len(words) <= max_w:
+        return cleaned
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+    out: list[str] = []
+    wc = 0
+    for s in sentences:
+        sw = len(s.split())
+        if wc + sw <= max_w or wc == 0:
+            out.append(s)
+            wc += sw
+        else:
+            break
+    return " ".join(out)
+
+
+def _deterministic_evidence_script(
+    topic: str,
+    chapter_specs: list[dict[str, Any]],
+    evidence: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Honest fallback script built strictly from retrieved evidence excerpts when Gemini is unavailable."""
+    chapters_out: list[dict[str, Any]] = []
+    all_ev_ids = [e["id"] for e in evidence if e.get("id")]
+    for idx, ch in enumerate(chapter_specs):
+        ev = evidence[idx % max(1, len(evidence))] if evidence else {"id": "EV-000", "title": topic, "excerpt": ""}
+        excerpt = str(ev.get("excerpt", "")).strip()
+        base_title = str(ev.get("title", ch["default_title"])).strip()
+        narration = (
+            f"In this chapter, we examine {base_title} and its role in the story of {topic}. "
+            f"{excerpt} "
+            f"Understanding this development helps explain why {topic} reshaped the world around it and why primary records remain essential to separating verified history from myth."
+        )
+        narration = _trim_or_pad_words(narration, ch["target_words"])
+        chapters_out.append({
+            "chapter_id": ch["chapter_id"],
+            "title": base_title[:56] if len(base_title) <= 56 else " ".join(base_title.split()[:6]),
+            "eyebrow": ch["default_title"].upper(),
+            "subtitle": f"Primary archive overview · {base_title}",
+            "mood": ch["mood"],
+            "target_duration_sec": ch["target_duration_sec"],
+            "target_words": ch["target_words"],
+            "narration": narration,
+            "evidence_refs": [ev["id"]] if ev.get("id") else all_ev_ids[:1],
+            "asset_queries": [f"{base_title} archive photo", f"{topic} diagram"],
+            "script_source": "evidence_grounded_fallback",
+        })
+    return chapters_out
+
+
+def generate_chapters_script(
+    *,
+    topic: str,
+    category: str,
+    chapter_specs: list[dict[str, Any]],
+    evidence: list[dict[str, Any]],
+    router: ResilientModelRouter,
+    api_key: str | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Generate chapter scripts via free-tier Gemini router, with honest fallback on HTTP 503."""
+    ev_block = "\n".join(
+        f"[{e['id']}] {e['title']} ({e['url']}): {e['excerpt'][:420]}"
+        for e in evidence[:6]
+    )
+    ch_block = "\n".join(
+        f"- {c['chapter_id']}: {c['default_title']} (mood={c['mood']}, target_words={c['target_words']}, target_sec={c['target_duration_sec']})"
+        for c in chapter_specs
+    )
+    prompt = (
+        f"Write a documentary script JSON for topic: \"{topic}\" (category: {category}).\n"
+        f"Use ONLY facts grounded in the evidence below. Do NOT invent dates or quotes.\n\n"
+        f"EVIDENCE:\n{ev_block}\n\n"
+        f"CHAPTERS & WORD BUDGETS:\n{ch_block}\n\n"
+        "Return STRICT JSON ONLY with schema:\n"
+        '{"chapters": [{"chapter_id": "c01", "title": "Short Punchy Title", "eyebrow": "SHORT LABEL", '
+        '"subtitle": "Short context line", "narration": "Exact narration matching target_words", '
+        '"evidence_refs": ["EV-001"], "asset_queries": ["specific archival image query 1", "specific archival image query 2"]}]}\n'
+    )
+    outcome = router.generate_text(
+        role="workhorse",
+        prompt=prompt,
+        system_instruction="You are a precise documentary scriptwriter. Output valid JSON only. No markdown fences.",
+        max_output_tokens=3072,
+        temperature=0.35,
+        api_key=api_key,
+    )
+    if outcome.ok and outcome.text:
+        raw = outcome.text.strip()
+        m = re.search(r"\{.*\}", raw, flags=re.S)
+        if m:
+            try:
+                parsed = json.loads(m.group(0))
+                gen_chs = parsed.get("chapters") or []
+                if len(gen_chs) == len(chapter_specs):
+                    merged: list[dict[str, Any]] = []
+                    for spec, gc in zip(chapter_specs, gen_chs):
+                        narr = _trim_or_pad_words(str(gc.get("narration", "")), spec["target_words"])
+                        if len(narr.split()) < 15:
+                            raise ValueError("generated_narration_too_short")
+                        merged.append({
+                            "chapter_id": spec["chapter_id"],
+                            "title": str(gc.get("title") or spec["default_title"]).strip(),
+                            "eyebrow": str(gc.get("eyebrow") or spec["default_title"]).upper().strip(),
+                            "subtitle": str(gc.get("subtitle") or topic).strip(),
+                            "mood": spec["mood"],
+                            "target_duration_sec": spec["target_duration_sec"],
+                            "target_words": spec["target_words"],
+                            "narration": narr,
+                            "evidence_refs": list(gc.get("evidence_refs") or ([evidence[0]["id"]] if evidence else [])),
+                            "asset_queries": list(gc.get("asset_queries") or [f"{topic} {spec['default_title']}"]),
+                            "script_source": f"gemini:{outcome.model_id}",
+                        })
+                    return merged, {
+                        "script_mode": "gemini_free_tier",
+                        "model_id": outcome.model_id,
+                        "ok": True,
+                        "attempts": outcome.attempts,
+                    }
+            except Exception as exc:
+                outcome.error = f"json_parse_failed:{exc}"
+
+    # Honest fallback grounded strictly in live Wikipedia evidence
+    fallback = _deterministic_evidence_script(topic, chapter_specs, evidence)
+    return fallback, {
+        "script_mode": "evidence_grounded_fallback",
+        "model_id": outcome.model_id,
+        "ok": False,
+        "error": outcome.error,
+        "attempts": outcome.attempts,
+    }
+
+
+def _download_and_verify_image(url: str, dest: Path, *, timeout: int = 25) -> tuple[bool, dict[str, Any]]:
+    """Download image, verify readable format & dimensions, and compute SHA-256."""
+    try:
+        raw = _http_get_bytes(url, timeout=timeout)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw)
+        with Image.open(dest) as im:
+            im.verify()
+        with Image.open(dest) as im:
+            w, h = im.size
+            fmt = (im.format or "").upper()
+        if w < MIN_IMAGE_DIM or h < MIN_IMAGE_DIM:
+            dest.unlink(missing_ok=True)
+            return False, {"reason": f"image_too_small:{w}x{h}"}
+        if fmt not in ("JPEG", "PNG", "WEBP"):
+            dest.unlink(missing_ok=True)
+            return False, {"reason": f"unsupported_format:{fmt}"}
+        return True, {
+            "width": w,
+            "height": h,
+            "format": fmt,
+            "bytes": len(raw),
+            "sha256": _sha256_file(dest),
+        }
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        return False, {"reason": str(exc)[:180]}
+
+
+def acquire_chapter_assets(
+    *,
+    topic: str,
+    chapters: list[dict[str, Any]],
+    assets_dir: Path,
+    cache_dir: Path | None = None,
+    min_per_chapter: int = 2,
+    max_per_chapter: int = 3,
+    allow_nasa: bool = True,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+    """Autonomously fetch, verify, deduplicate, and chapter-isolate archival images."""
+    assets_dir = Path(assets_dir)
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = Path(cache_dir) if cache_dir else (assets_dir / "_cache")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    seen_hashes: set[str] = set()
+    by_chapter: dict[str, list[dict[str, Any]]] = {}
+    audit_failures: list[dict[str, Any]] = []
+    uncertain_licenses: list[dict[str, Any]] = []
+
+    for ch in chapters:
+        cid = ch["chapter_id"]
+        ch_dir = assets_dir / cid
+        ch_dir.mkdir(parents=True, exist_ok=True)
+        queries = list(ch.get("asset_queries") or []) + [f"{topic} {ch.get('title', '')}", topic]
+        collected: list[dict[str, Any]] = []
+
+        for q in queries:
+            if len(collected) >= max_per_chapter:
+                break
+            candidates = []
+            wm_items, wm_fail = search_wikimedia_commons(q, limit=5, timeout=20)
+            audit_failures.extend(wm_fail)
+            candidates.extend(wm_items)
+
+            if allow_nasa and len(candidates) < 3:
+                ns_items, ns_fail = search_nasa_images(q, limit=3, timeout=20)
+                audit_failures.extend(ns_fail)
+                candidates.extend(ns_items)
+
+            for item in candidates:
+                if len(collected) >= max_per_chapter:
+                    break
+                mime = (item.mime_type or "").lower()
+                if mime not in ("image/jpeg", "image/png", "image/webp", ""):
+                    continue
+                if item.license_status not in ALLOWED_AUTO_LICENSES:
+                    uncertain_licenses.append({
+                        "chapter_id": cid,
+                        "title": item.title,
+                        "source_url": item.source_url,
+                        "license_status": item.license_status,
+                        "verification_status": "HOLD_UNCERTAIN_LICENSE",
+                    })
+                    continue
+
+                ext = ".png" if "png" in mime or item.source_url.lower().endswith(".png") else ".jpg"
+                url_hash = hashlib.sha256(item.source_url.encode("utf-8")).hexdigest()[:16]
+                cached_path = cache_dir / f"{url_hash}{ext}"
+
+                if cached_path.exists():
+                    try:
+                        with Image.open(cached_path) as im:
+                            w, h = im.size
+                            fmt = (im.format or "").upper()
+                        meta = {
+                            "width": w, "height": h, "format": fmt,
+                            "bytes": cached_path.stat().st_size,
+                            "sha256": _sha256_file(cached_path),
+                        }
+                        ok = True
+                    except Exception:
+                        ok, meta = _download_and_verify_image(item.source_url, cached_path)
+                else:
+                    ok, meta = _download_and_verify_image(item.source_url, cached_path)
+
+                if not ok:
+                    audit_failures.append({"chapter_id": cid, "source_url": item.source_url, "reason": meta.get("reason")})
+                    continue
+                if meta["sha256"] in seen_hashes:
+                    continue
+                seen_hashes.add(meta["sha256"])
+
+                final_path = ch_dir / f"{cid}_plate_{len(collected) + 1:02d}{ext}"
+                final_path.write_bytes(cached_path.read_bytes())
+
+                collected.append({
+                    "asset_id": f"{cid}_p{len(collected) + 1:02d}",
+                    "chapter_id": cid,
+                    "title": item.title,
+                    "path": str(final_path),
+                    "rel_path": f"assets/{cid}/{final_path.name}",
+                    "source_provider": item.source_provider,
+                    "source_url": item.source_url,
+                    "source_page_url": item.source_page_url,
+                    "license_status": item.license_status,
+                    "license_verification": "PARTIAL_AUTOMATED" if item.source_verification_status == "partial" else "HOLD_UNCERTAIN",
+                    "attribution": item.attribution_text,
+                    "sha256": meta["sha256"],
+                    "width": meta["width"],
+                    "height": meta["height"],
+                    "bytes": meta["bytes"],
+                })
+
+        by_chapter[cid] = collected
+
+    report = {
+        "total_assets": sum(len(v) for v in by_chapter.values()),
+        "per_chapter_counts": {k: len(v) for k, v in by_chapter.items()},
+        "chapters_below_min": [k for k, v in by_chapter.items() if len(v) < min_per_chapter],
+        "uncertain_licenses_skipped": len(uncertain_licenses),
+        "download_or_api_failures": len(audit_failures),
+        "uncertain_samples": uncertain_licenses[:8],
+        "failure_samples": audit_failures[:8],
+    }
+    return by_chapter, report
+
+
+def build_autonomous_episode(
+    *,
+    topic: str,
+    category: str,
+    target_duration_sec: float,
+    out_dir: Path,
+    api_key: str | None = None,
+    voice_name: str = "Charon",
+    synthesize_tts: bool = True,
+    max_tts_revisions: int = 1,
+    allow_network_assets: bool = True,
+) -> dict[str, Any]:
+    """End-to-end Phase 3.9 autonomous planning job producing one canonical manifest."""
+    category = get_category_profile(category).category
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir = out_dir / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+
+    router = ResilientModelRouter(state_path=out_dir / "router_state.json", allow_network_calls=True)
+    chapter_specs = compute_chapter_structure(target_duration_sec)
+    evidence = fetch_wikipedia_evidence(topic, max_articles=max(4, len(chapter_specs)))
+    (out_dir / "evidence.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+
+    chapters, script_meta = generate_chapters_script(
+        topic=topic,
+        category=category,
+        chapter_specs=chapter_specs,
+        evidence=evidence,
+        router=router,
+        api_key=api_key,
+    )
+
+    if allow_network_assets:
+        assets_by_ch, asset_report = acquire_chapter_assets(
+            topic=topic,
+            chapters=chapters,
+            assets_dir=out_dir / "assets",
+            cache_dir=out_dir / "assets_cache",
+        )
+    else:
+        assets_by_ch, asset_report = {c["chapter_id"]: [] for c in chapters}, {"total_assets": 0, "skipped": True}
+
+    # TTS synthesis with bounded duration feedback loop
+    tts_history: list[dict[str, Any]] = []
+    if synthesize_tts:
+        if not (api_key or "").strip():
+            raise ValueError("GEMINI_API_KEY is required when synthesize_tts=True")
+        tts_cfg = TTSConfig(
+            voice_name=voice_name,
+            style="Calm, authoritative documentary narration, measured natural pace",
+            allow_free_tier_fallback=True,
+        )
+        for rev in range(max_tts_revisions + 1):
+            total_actual = 0.0
+            for ch in chapters:
+                cid = ch["chapter_id"]
+                wav_path = audio_dir / f"{cid}.wav"
+                synthesize_with_gemini_tts(
+                    ch["narration"],
+                    wav_path,
+                    api_key=api_key,
+                    config=tts_cfg,
+                )
+                dur = _probe_audio_duration(wav_path)
+                ch["audio_rel_path"] = f"audio/{cid}.wav"
+                ch["audio_sha256"] = _sha256_file(wav_path)
+                ch["actual_duration_sec"] = round(dur, 3)
+                ch["word_count"] = len(ch["narration"].split())
+                ch["measured_wpm"] = round(ch["word_count"] / max(0.01, dur / 60.0), 1)
+                total_actual += dur
+
+            drift_pct = ((total_actual - target_duration_sec) / target_duration_sec) * 100.0
+            tts_history.append({
+                "revision": rev,
+                "total_actual_sec": round(total_actual, 3),
+                "target_sec": round(target_duration_sec, 3),
+                "drift_pct": round(drift_pct, 2),
+                "within_10pct": abs(drift_pct) <= 10.0,
+            })
+            if abs(drift_pct) <= 10.0 or rev >= max_tts_revisions:
+                break
+
+            # Bounded word-count correction toward target duration (only on overshoot)
+            if total_actual > target_duration_sec * 1.10:
+                scale = target_duration_sec / total_actual
+                for ch in chapters:
+                    new_target = max(25, int(round(ch["word_count"] * scale * 0.98)))
+                    ch["narration"] = _trim_or_pad_words(ch["narration"], new_target, max_ratio=1.02)
+            else:
+                break
+    else:
+        for ch in chapters:
+            wc = len(ch["narration"].split())
+            ch["word_count"] = wc
+            ch["actual_duration_sec"] = round((wc / MEASURED_DEFAULT_WPM) * 60.0, 2)
+            ch["audio_rel_path"] = None
+            ch["audio_sha256"] = None
+
+    # Build deterministic shot list strictly isolated per chapter
+    ledger = AssetReuseLedger()
+    all_shot_objs = []
+    allowed_by_ch: dict[str, set[str]] = {}
+    for ch in chapters:
+        cid = ch["chapter_id"]
+        ch_assets = assets_by_ch.get(cid) or []
+        rel_files = [a["rel_path"] for a in ch_assets]
+        allowed_by_ch[cid] = set(rel_files)
+        prov_map = {
+            a["rel_path"]: {
+                "file": a["rel_path"],
+                "title": a["title"],
+                "source_provider": a["source_provider"],
+                "source_url": a["source_url"],
+                "source_page_url": a["source_page_url"],
+                "license": a["license_status"],
+                "attribution": a["attribution"],
+                "sha256": a["sha256"],
+            }
+            for a in ch_assets
+        }
+        ch_spec = {
+            "eyebrow": ch["eyebrow"],
+            "title": ch["title"],
+            "subtitle": ch["subtitle"],
+            "narration": ch["narration"],
+            "asset_file": rel_files[0] if rel_files else None,
+            "secondary_assets": rel_files[1:],
+        }
+        shot_objs = build_chapter_shot_manifest(
+            chapter_id=cid,
+            chapter_spec=ch_spec,
+            category=category,
+            duration_sec=float(ch["actual_duration_sec"]),
+            provenance_by_file=prov_map,
+            ledger=ledger,
+        )
+        ch_shots_dicts = []
+        for sh in shot_objs:
+            d = asdict(sh)
+            d["evidence_refs"] = list(ch.get("evidence_refs") or [])
+            d["mood"] = ch["mood"]
+            d["eyebrow"] = ch["eyebrow"]
+            d["title"] = ch["title"]
+            d["subtitle"] = ch["subtitle"]
+            ch_shots_dicts.append(d)
+        ch["shots"] = ch_shots_dicts
+        ch["assets"] = ch_assets
+        all_shot_objs.extend(shot_objs)
+
+    isolation = check_chapter_asset_isolation(
+        shots=all_shot_objs,
+        allowed_by_chapter=allowed_by_ch,
+    )
+
+    total_actual_sec = round(sum(float(c["actual_duration_sec"]) for c in chapters), 3)
+    drift_pct = round(((total_actual_sec - target_duration_sec) / target_duration_sec) * 100.0, 2)
+
+    canonical_plan: dict[str, Any] = {
+        "schema_version": "phase3.9.canonical.v1",
+        "generated_at_utc": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+        "topic": topic,
+        "category": category,
+        "target_duration_sec": round(float(target_duration_sec), 2),
+        "actual_narration_duration_sec": total_actual_sec,
+        "duration_drift_pct": drift_pct,
+        "within_preferred_5pct": abs(drift_pct) <= 5.0,
+        "within_max_10pct": abs(drift_pct) <= 10.0,
+        "voice_name": voice_name,
+        "script_generation": script_meta,
+        "evidence_count": len(evidence),
+        "asset_acquisition_report": asset_report,
+        "asset_isolation": isolation,
+        "tts_feedback_history": tts_history,
+        "chapters": chapters,
+        "total_shots": len(all_shot_objs),
+    }
+
+    (out_dir / "canonical_episode_plan.json").write_text(
+        json.dumps(canonical_plan, indent=2), encoding="utf-8"
+    )
+    (out_dir / "router_snapshot.json").write_text(
+        json.dumps(router.snapshot_registry(), indent=2), encoding="utf-8"
+    )
+    return canonical_plan

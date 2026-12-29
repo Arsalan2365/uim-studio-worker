@@ -286,6 +286,50 @@ def _paste_framed_card(
         _draw_pill_label(od, (x0 + 16, y1 - 44), label.upper(), accent, (240, 244, 248), font)
 
 
+
+def truncate_words(text: str, max_chars: int, *, ellipsis: str = "") -> str:
+    """Truncate text strictly on word boundaries so mid-word slicing never occurs."""
+    cleaned = " ".join(str(text or "").split())
+    if len(cleaned) <= max_chars:
+        return cleaned
+    limit = max(1, max_chars - len(ellipsis))
+    words = cleaned.split(" ")
+    out = ""
+    for w in words:
+        cand = f"{out} {w}".strip()
+        if len(cand) <= limit:
+            out = cand
+        else:
+            break
+    if not out:
+        # Single word longer than limit: return whole word rather than cutting mid-word
+        return cleaned
+    return f"{out}{ellipsis}" if ellipsis and len(out) < len(cleaned) else out
+
+
+def wrap_words(text: str, max_chars_per_line: int, max_lines: int = 2) -> list[str]:
+    """Wrap text on word boundaries up to max_lines."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return []
+    words = cleaned.split(" ")
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        if len(cand) <= max_chars_per_line:
+            cur = cand
+        else:
+            if cur:
+                lines.append(cur)
+                if len(lines) >= max_lines:
+                    return lines
+            cur = w
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    return lines
+
+
 def render_editorial_shot(
     *,
     treatment: str,
@@ -340,7 +384,7 @@ def render_editorial_shot(
         od.line([(rx - rad - 36, ry), (rx - rad + 12, ry)], fill=(*hook, 210), width=2)
         od.line([(rx + rad - 12, ry), (rx + rad + 36, ry)], fill=(*hook, 210), width=2)
         od.line([(rx + rad, ry - 48), (rx + rad + 110, ry - 92)], fill=(*hook, 220), width=2)
-        _draw_pill_label(od, (max(80, rx - rad - 330), max(110, ry - rad - 54)), f"DETAIL FOCUS · {eyebrow[:22]}", hook, subj, f_tiny)
+        _draw_pill_label(od, (max(80, rx - rad - 330), max(110, ry - rad - 54)), f"DETAIL FOCUS · {truncate_words(eyebrow, 26)}", hook, subj, f_tiny)
 
     elif treatment == "layered_parallax" and primary_plate is not None:
         bg_blur = _crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=1.18 + 0.04 * p, fx=0.5 - 0.05 * p, fy=0.5)
@@ -349,7 +393,7 @@ def render_editorial_shot(
         canvas = _apply_vignette_rgba(bg_blur, strength=0.45)
         shift_x = int((p - 0.5) * 44)
         card_box = (int(width * 0.14) + shift_x, 128, int(width * 0.86) + shift_x, height - 165)
-        _paste_framed_card(canvas, primary_plate, card_box, hook, title[:38], f_tiny, zoom=1.02 + 0.08 * p, fx=0.48 + 0.04 * p)
+        _paste_framed_card(canvas, primary_plate, card_box, hook, truncate_words(title, 42), f_tiny, zoom=1.02 + 0.08 * p, fx=0.48 + 0.04 * p)
 
     elif treatment == "document_examination" and primary_plate is not None:
         canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=14)
@@ -388,7 +432,7 @@ def render_editorial_shot(
             if p >= idx * 0.14:
                 _paste_framed_card(canvas, im, box, hook, lbl, f_tiny, zoom=1.02 + 0.08 * p, fx=0.47 + 0.06 * p)
         od = ImageDraw.Draw(canvas)
-        _draw_pill_label(od, (90, 82), f"EVIDENCE BOARD · {eyebrow[:34]}", hook, subj, f_small)
+        _draw_pill_label(od, (90, 82), f"EVIDENCE BOARD · {truncate_words(eyebrow, 38)}", hook, subj, f_small)
 
     elif treatment == "map_route_overlay":
         if primary_plate is not None:
@@ -404,8 +448,8 @@ def render_editorial_shot(
             od.line([(100, gy), (width - 100, gy)], fill=(*subj, 26), width=1)
 
         route_pts = [
-            (260, 700, (eyebrow or "ORIGIN")[:22]),
-            (940, 480, (title or "KEY SITE")[:22]),
+            (260, 700, truncate_words(eyebrow or "ORIGIN", 26)),
+            (940, 480, truncate_words(title or "KEY SITE", 26)),
             (1600, 280, "EVIDENCE ARCHIVE"),
         ]
         labels = spec.get("map_labels") or []
@@ -432,7 +476,7 @@ def render_editorial_shot(
             lit = prog_f >= i - 0.05
             od.ellipse([rx - 8, ry - 8, rx + 8, ry + 8], fill=(*(hook if lit else subj), 245 if lit else 135))
             _draw_pill_label(od, (rx - 60, ry + 18), rlbl, hook if lit else subj, subj, f_tiny, alpha=225 if lit else 155)
-        _draw_pill_label(od, (92, 108), f"TRAJECTORY · {eyebrow[:34]}", hook, subj, f_small)
+        _draw_pill_label(od, (92, 108), f"TRAJECTORY · {truncate_words(eyebrow, 38)}", hook, subj, f_small)
 
     elif treatment == "timeline_construction":
         if primary_plate is not None:
@@ -443,9 +487,9 @@ def render_editorial_shot(
         od = ImageDraw.Draw(canvas)
         _draw_hero_lockup(od, 110, 116 + oy, eyebrow, title, "", hook, subj, reveal_a, title_size=56, with_backing=True)
         milestones = spec.get("milestones") or [
-            {"label": "PHASE 01", "title": (eyebrow or "CONTEXT")[:18], "detail": "Primary evidence", "pos": 0.18},
-            {"label": "PHASE 02", "title": (title or "ANALYSIS")[:18], "detail": "Verified source", "pos": 0.50},
-            {"label": "PHASE 03", "title": "LEGACY", "detail": (subtitle or "Historical impact")[:20], "pos": 0.82},
+            {"label": "PHASE 01", "title": truncate_words(eyebrow or "CONTEXT", 24), "detail": "Primary evidence", "pos": 0.18},
+            {"label": "PHASE 02", "title": truncate_words(title or "ANALYSIS", 24), "detail": "Verified source", "pos": 0.50},
+            {"label": "PHASE 03", "title": "LEGACY", "detail": truncate_words(subtitle or "Historical impact", 26), "pos": 0.82},
         ]
         y_line = 520
         od.line([(120, y_line), (width - 120, y_line)], fill=(*subj, 95), width=4)
@@ -467,12 +511,12 @@ def render_editorial_shot(
         left_box = (84, 152, 1140, height - 165)
         _paste_framed_card(canvas, primary_plate, left_box, hook, "TECHNICAL PLATE", f_tiny, zoom=1.03 + 0.11 * p, fx=0.46 + 0.08 * p, fy=0.48 + 0.04 * p)
         od = ImageDraw.Draw(canvas)
-        _draw_pill_label(od, (84, 92), f"ANATOMY · {eyebrow[:32]}", hook, subj, f_small)
+        _draw_pill_label(od, (84, 92), f"ANATOMY · {truncate_words(eyebrow, 36)}", hook, subj, f_small)
         excerpt_short = str(spec.get("beat_excerpt", subtitle or title)).strip()
         cards = spec.get("cards") or [
-            {"heading": (eyebrow or "PRIMARY EXHIBIT")[:24], "body": (title or "Verified archival exhibit")[:44]},
-            {"heading": "EVIDENCE NOTE", "body": (subtitle or excerpt_short)[:44]},
-            {"heading": "SOURCE RECORD", "body": (badge or "Verified public archive")[:44]},
+            {"heading": truncate_words(eyebrow or "PRIMARY EXHIBIT", 28), "body": truncate_words(title or "Verified archival exhibit", 48)},
+            {"heading": "EVIDENCE NOTE", "body": truncate_words(subtitle or excerpt_short, 48)},
+            {"heading": "SOURCE RECORD", "body": truncate_words(badge or "Verified public archive", 48)},
         ]
         for i, card in enumerate(cards[:3]):
             if p < i * 0.16:
@@ -489,8 +533,8 @@ def render_editorial_shot(
         canvas = _apply_vignette_rgba(ImageEnhance.Brightness(base_rgb).enhance(0.84), strength=0.52)
         od = ImageDraw.Draw(canvas)
         callouts = spec.get("callouts") or [
-            {"x": 0.12, "y": 0.24, "label": "Evidence Note", "detail": eyebrow[:32]},
-            {"x": 0.62, "y": 0.56, "label": "Key Observation", "detail": title[:32]},
+            {"x": 0.12, "y": 0.24, "label": "Evidence Note", "detail": truncate_words(eyebrow, 36)},
+            {"x": 0.62, "y": 0.56, "label": "Key Observation", "detail": truncate_words(title, 36)},
         ]
         for idx, c in enumerate(callouts[:4]):
             if p < idx * 0.15:
@@ -518,7 +562,7 @@ def render_editorial_shot(
         canvas = _apply_vignette_rgba(comp, strength=0.45)
         od = ImageDraw.Draw(canvas)
         od.line([(wipe_x, 0), (wipe_x, height)], fill=(*hook, 240), width=4)
-        _draw_pill_label(od, (92, 116), f"TRANSITION · {title[:36]}", hook, subj, f_small)
+        _draw_pill_label(od, (92, 116), f"TRANSITION · {truncate_words(title, 40)}", hook, subj, f_small)
 
     else:
         # full_frame_archival default with smooth gradient scrim + backed hero lockup
@@ -529,7 +573,7 @@ def render_editorial_shot(
     text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     td = ImageDraw.Draw(text_layer)
     if badge:
-        _draw_pill_label(td, (44, 34), badge[:68], hook, subj, f_tiny, alpha=220)
+        _draw_pill_label(td, (44, 34), truncate_words(badge, 72), hook, subj, f_tiny, alpha=220)
     _draw_caption_bar(td, width, height, caption, subj)
     return Image.alpha_composite(canvas, text_layer).convert("RGB")
 

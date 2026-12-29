@@ -1,0 +1,141 @@
+name: "Phase 3.9 — Autonomous Parallel Documentary (5-Min)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Documentary topic"
+        required: true
+        default: "The Transistor: How a Tiny Crystal Built the Modern World"
+      category:
+        description: "Topic category"
+        required: true
+        default: "technology"
+      duration_sec:
+        description: "Target duration in seconds"
+        required: true
+        default: "300"
+
+jobs:
+  plan:
+    name: "1. Autonomous Plan (Centralized API)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    outputs:
+      chapter_ids: ${{ steps.extract.outputs.chapter_ids }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run unit tests (Phase 3.8.x + Phase 3.9)
+        run: |
+          python3 -m unittest \
+            uim_engine_v2/tests/test_phase383_editorial_engine.py \
+            uim_engine_v2/tests/test_phase384_reliability.py \
+            uim_engine_v2/tests/test_phase39_autonomous.py -v
+
+      - name: Generate canonical episode plan, evidence, assets & Charon TTS
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -m uim_engine_v2.autonomous.plan_cli \
+            --topic "${{ github.event.inputs.topic || 'The Transistor: How a Tiny Crystal Built the Modern World' }}" \
+            --category "${{ github.event.inputs.category || 'technology' }}" \
+            --duration "${{ github.event.inputs.duration_sec || '300' }}" \
+            --out-dir out_plan \
+            --voice Charon \
+            --max-tts-revisions 1
+
+      - name: Export chapter matrix IDs
+        id: extract
+        run: |
+          IDS=$(python3 -c 'import json; d=json.load(open("out_plan/canonical_episode_plan.json")); print(json.dumps([c["chapter_id"] for c in d["chapters"]]))')
+          echo "chapter_ids=${IDS}" >> "$GITHUB_OUTPUT"
+          echo "Chapter matrix: ${IDS}"
+
+      - name: Upload canonical plan bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase39-plan-bundle
+          path: out_plan/
+          retention-days: 3
+
+  render-chapter:
+    name: "2. Render Chapter ${{ matrix.chapter_id }} (CPU Only, Zero Gemini)"
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        chapter_id: ${{ fromJSON(needs.plan.outputs.chapter_ids) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download canonical plan bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: phase39-plan-bundle
+          path: out_plan/
+
+      - name: Render chapter locally (zero Gemini calls)
+        run: |
+          python3 -m uim_engine_v2.orchestration.render_chapter_worker \
+            --plan-dir out_plan \
+            --chapter-id "${{ matrix.chapter_id }}" \
+            --out-dir "out_ch_${{ matrix.chapter_id }}" \
+            --width 1920 --height 1080 --fps 24
+
+      - name: Upload chapter MP4 and QA receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase39-chapter-${{ matrix.chapter_id }}
+          path: out_ch_${{ matrix.chapter_id }}/
+          retention-days: 3
+
+  stitch-mix-qa:
+    name: "3. Stitch, Ambient Mix & Strict QA"
+    needs: [plan, render-chapter]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download canonical plan bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: phase39-plan-bundle
+          path: out_plan/
+
+      - name: Download all rendered chapters
+        uses: actions/download-artifact@v4
+        with:
+          pattern: phase39-chapter-*
+          path: out_chapters/
+          merge-multiple: true
+
+      - name: Stitch, mix procedural score, duck, loudnorm & run strict QA
+        run: |
+          python3 -m uim_engine_v2.orchestration.stitch_and_mix \
+            --plan-dir out_plan \
+            --chapters-dir out_chapters \
+            --out-dir out_final \
+            --strict-qa
+
+      - name: Upload final documentary, contact sheet & QA reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase39-final-documentary
+          path: |
+            out_final/
+            out_plan/canonical_episode_plan.json
+            out_plan/evidence.json
+            out_plan/router_snapshot.json
+          retention-days: 7
