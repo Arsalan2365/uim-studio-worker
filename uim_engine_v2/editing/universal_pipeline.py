@@ -292,9 +292,9 @@ def run_universal_episode(
     (output_dir / "duration_plan.json").write_text(json.dumps(dur_plan.to_dict(), indent=2), encoding="utf-8")
 
     # 2. Free-tier routing manifest
-    tx_choice = choose_transcription_backend(prefer_local=True)
-    tx_backend = tx_choice[0] if isinstance(tx_choice, tuple) else tx_choice.get('backend', str(tx_choice))
-    tx_reason = tx_choice[1] if isinstance(tx_choice, tuple) else tx_choice.get('reason', '')
+    tx_choice = choose_transcription_backend(audio_duration_sec=target_duration_sec, prefer_zero_quota=True)
+    tx_backend = getattr(tx_choice, "backend", str(tx_choice))
+    tx_reason = getattr(tx_choice, "reason", "")
     routing_manifest = {
         "phase": "3.8.1",
         "episode_id": episode_id,
