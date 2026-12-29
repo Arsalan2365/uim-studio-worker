@@ -1,7 +1,7 @@
 """Phase 3.13 — Unified Shadow-Mode Visual Intelligence Preflight Gates CLI.
 
-Runs Slideshow Risk Scorer and Shot Variation Linter together without blocking
-rendering or modifying input plan files.
+Runs Slideshow Risk Scorer, Shot Variation Linter, and Plan Completeness Audit
+together without blocking rendering or modifying input plan files.
 """
 
 from __future__ import annotations
@@ -13,14 +13,15 @@ import time
 from typing import Any
 
 from .shot_variation_linter import lint_shot_variation
-from .slideshow_risk import score_slideshow_risk
+from .slideshow_risk import assess_plan_completeness, score_slideshow_risk
 
 
 def evaluate_plan_preflight(plan: Any, *, genre: str | None = None) -> dict[str, Any]:
-    """Run both shadow-mode preflight gates and return machine-readable report."""
+    """Run shadow-mode preflight gates and return machine-readable report."""
     t0 = time.perf_counter()
     slideshow = score_slideshow_risk(plan, genre=genre)
     variation = lint_shot_variation(plan, genre=genre)
+    completeness = assess_plan_completeness(plan)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     combined_fp = list(dict.fromkeys(
@@ -36,6 +37,7 @@ def evaluate_plan_preflight(plan: Any, *, genre: str | None = None) -> dict[str,
         "elapsed_ms": round(elapsed_ms, 3),
         "slideshow_risk": slideshow,
         "shot_variation": variation,
+        "plan_completeness": completeness,
         "false_positive_indicators": combined_fp,
         "summary": {
             "slideshow_score": slideshow.get("average_score", 0.0),
@@ -44,6 +46,7 @@ def evaluate_plan_preflight(plan: Any, *, genre: str | None = None) -> dict[str,
             "variation_verdict": variation.get("verdict", "unknown"),
             "warning_count": len(variation.get("warnings", [])),
             "problem_shot_count": len(slideshow.get("problem_shots", [])),
+            "granularity": completeness.get("granularity", "empty"),
         },
     }
 

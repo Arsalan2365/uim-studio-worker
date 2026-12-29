@@ -9,12 +9,15 @@ import unittest
 
 from uim_engine_v2.visual_intelligence.preflight_gates import evaluate_plan_preflight
 from uim_engine_v2.visual_intelligence.shot_variation_linter import lint_shot_variation
-from uim_engine_v2.visual_intelligence.slideshow_risk import score_slideshow_risk
+from uim_engine_v2.visual_intelligence.slideshow_risk import (
+    assess_plan_completeness,
+    score_slideshow_risk,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _make_rich_plan(genre: str) -> dict:
+def _make_rich_plan(genre: str = "engineering") -> dict:
     return {
         "episode_id": f"test_{genre}",
         "category": genre,
@@ -79,6 +82,35 @@ def _make_rich_plan(genre: str) -> dict:
     }
 
 
+def _clone_rich_shots(count: int = 6) -> list[dict]:
+    base = _make_rich_plan("science")["chapters"][0]["shots"]
+    treatments = [
+        "hero_establishing",
+        "detail_closeup_crop",
+        "map_route_overlay",
+        "animated_diagram",
+        "document_examination",
+        "split_screen_compare",
+    ]
+    sizes = ["wide", "closeup", "medium_wide", "medium", "macro", "establishing"]
+    motions = ["slow_push", "pan_right", "tilt_up", "orbit", "drift_left", "crane_down"]
+    comps = ["rule_of_thirds", "centered_macro", "leading_lines", "split_comparison", "flat_lay", "diagonal"]
+    trans = ["fade_in", "cut", "dissolve", "match_cut", "wipe", "cut"]
+    out = []
+    for i in range(count):
+        s = copy.deepcopy(base[i % len(base)])
+        s["shot_id"] = f"f{i + 1:02d}"
+        s["treatment"] = treatments[i % len(treatments)]
+        s["shot_size"] = sizes[i % len(sizes)]
+        s["motion_profile"] = motions[i % len(motions)]
+        s["composition"] = comps[i % len(comps)]
+        s["transition"] = trans[i % len(trans)]
+        s.pop("intentional_static", None)
+        s.pop("static_reason", None)
+        out.append(s)
+    return out
+
+
 class TestPhase313VisualIntelligence(unittest.TestCase):
     def test_all_five_genres_score_clean_and_non_blocking(self) -> None:
         for genre in ("history", "science", "space", "mystery", "engineering"):
@@ -129,6 +161,130 @@ class TestPhase313VisualIntelligence(unittest.TestCase):
         self.assertEqual(report["shot_variation"]["warnings"], [])
         self.assertGreater(len(report["false_positive_indicators"]), 0)
 
+    def test_scoring_sensitivity_eight_controlled_fixtures(self) -> None:
+        # 1. Excellent visual variety
+        excellent = {"category": "science", "chapters": [{"chapter_id": "c01", "shots": _clone_rich_shots(6)}]}
+        r_exc = score_slideshow_risk(excellent)
+        self.assertEqual(r_exc["average_score"], 0.0)
+
+        # 2. Moderate repetition (one repeated consecutive pair, 3/6 same treatment)
+        mod_shots = _clone_rich_shots(6)
+        mod_shots[1]["treatment"] = mod_shots[0]["treatment"]
+        mod_shots[4]["treatment"] = mod_shots[0]["treatment"]
+        r_mod = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": mod_shots}]})
+        self.assertGreater(r_mod["dimensions"]["repetitive_visual_treatments"]["score"], 0.0)
+        self.assertGreater(r_mod["average_score"], r_exc["average_score"])
+
+        # 3. Heavy repetitive treatments (all 6 identical non-motif)
+        heavy_shots = _clone_rich_shots(6)
+        for s in heavy_shots:
+            s["treatment"] = "subject_spotlight"
+        r_heavy = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": heavy_shots}]})
+        self.assertGreater(
+            r_heavy["dimensions"]["repetitive_visual_treatments"]["score"],
+            r_mod["dimensions"]["repetitive_visual_treatments"]["score"],
+        )
+
+        # 4. Decorative filler shots
+        deco_shots = _clone_rich_shots(6)
+        for s in deco_shots:
+            s["description"] = "Abstract background geometric filler with ambient gradient."
+            s.pop("primary_asset", None)
+            s.pop("evidence_refs", None)
+        r_deco = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": deco_shots}]})
+        self.assertEqual(r_deco["dimensions"]["decorative_visuals"]["score"], 5.0)
+        self.assertGreater(r_deco["average_score"], r_exc["average_score"])
+
+        # 5. Missing narrative intent
+        intent_shots = _clone_rich_shots(6)
+        for s in intent_shots:
+            s.pop("narrative_purpose", None)
+            s.pop("eyebrow", None)
+            s.pop("title", None)
+            s["description"] = "Short shot."
+        r_intent = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": intent_shots}]})
+        self.assertEqual(r_intent["dimensions"]["weak_shot_intent"]["score"], 5.0)
+
+        # 6. Excessive text cards
+        text_shots = _clone_rich_shots(6)
+        for i, s in enumerate(text_shots):
+            s["treatment"] = "text_card" if i < 5 else "hero_establishing"
+        r_text = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": text_shots}]})
+        self.assertGreater(r_text["dimensions"]["excessive_typography_dependence"]["score"], 3.0)
+
+        # 7. Unsupported cinematic claims
+        claim_shots = _clone_rich_shots(6)
+        for s in claim_shots:
+            s["description"] = "Photorealistic ray-traced 3D flythrough across volumetric nebula clouds."
+            s["render_backend"] = "canvas_2d"
+        r_claim = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": claim_shots}]})
+        self.assertEqual(r_claim["dimensions"]["unsupported_cinematic_claims"]["score"], 5.0)
+
+        # 8. Missing meaningful motion (explicit static without justification)
+        motion_shots = _clone_rich_shots(6)
+        for s in motion_shots:
+            s["treatment"] = "hero_establishing"
+            s["motion_profile"] = "static"
+            s["description"] = "Plain bronze plate facing camera straight ahead."
+        r_motion = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": motion_shots}]})
+        self.assertGreater(r_motion["dimensions"]["insufficient_meaningful_motion"]["score"], 4.0)
+        self.assertIn("explicit_static=6", r_motion["dimensions"]["insufficient_meaningful_motion"]["explanation"])
+
+    def test_inherited_chapter_narration_deduplicates_generic_phrase_warnings(self) -> None:
+        plan = {
+            "category": "space",
+            "chapters": [
+                {
+                    "chapter_id": "c01",
+                    "title": "Test",
+                    "renderer": "space_plate",
+                    "target_duration_sec": 60,
+                    "asset_file": "assets/a.jpg",
+                    "editorial_treatments": [
+                        "subject_spotlight",
+                        "detail_closeup_crop",
+                        "document_examination",
+                        "split_screen_compare",
+                        "annotated_evidence",
+                    ],
+                    "narration": "A single breathtaking discovery reshaped our understanding.",
+                }
+            ],
+        }
+        res = lint_shot_variation(plan)
+        gp_warnings = [w for w in res["warnings"] if w["rule"] == "generic_phrase"]
+        self.assertEqual(len(gp_warnings), 1, "One chapter phrase must emit exactly 1 warning, not 5")
+        self.assertEqual(gp_warnings[0]["scope"], "chapter_narration")
+        self.assertEqual(len(gp_warnings[0]["shot_ids"]), 5)
+        self.assertEqual(len(res["generic_phrase_hits"]), 1)
+
+    def test_genuine_repeated_phrases_in_distinct_shots_preserved(self) -> None:
+        shots = _clone_rich_shots(4)
+        shots[0]["description"] = "A breathtaking launch tower silhouetted against dusk sky."
+        shots[2]["description"] = "A breathtaking view of the solar array unfolding."
+        plan = {"category": "space", "chapters": [{"chapter_id": "c01", "shots": shots}]}
+        res = lint_shot_variation(plan)
+        gp_warnings = [w for w in res["warnings"] if w["rule"] == "generic_phrase"]
+        self.assertEqual(len(gp_warnings), 2)
+        self.assertEqual({w["shot_ids"][0] for w in gp_warnings}, {"f01", "f03"})
+
+    def test_plan_completeness_distinguishes_granularity(self) -> None:
+        shot_level = assess_plan_completeness(_make_rich_plan("engineering"))
+        self.assertEqual(shot_level["granularity"], "shot_level")
+        self.assertEqual(shot_level["explicit_shot_count"], 4)
+
+        ch_only = assess_plan_completeness({
+            "target_duration_sec": 90,
+            "chapters": [
+                {"chapter_id": "c01", "target_duration_sec": 45, "narration": "One."},
+                {"chapter_id": "c02", "target_duration_sec": 45, "narration": "Two."},
+            ],
+        })
+        self.assertEqual(ch_only["granularity"], "chapter_only")
+        self.assertEqual(ch_only["chapter_fallback_count"], 2)
+        self.assertEqual(ch_only["avg_sec_per_unit"], 45.0)
+        self.assertEqual(ch_only["motion_metadata_missing_count"], 2)
+
     def test_detects_weak_generic_descriptions_and_repetitive_compositions(self) -> None:
         plan = {
             "category": "space",
@@ -170,6 +326,7 @@ class TestPhase313VisualIntelligence(unittest.TestCase):
             self.assertEqual(rep["mode"], "shadow")
             self.assertFalse(rep["blocking"])
             self.assertEqual(rep["shot_count"], 0)
+            self.assertEqual(rep["plan_completeness"]["granularity"], "empty")
 
     def test_deterministic_scoring(self) -> None:
         plan = _make_rich_plan("engineering")
@@ -191,6 +348,10 @@ class TestPhase313VisualIntelligence(unittest.TestCase):
             self.assertFalse(rep["blocking"])
             self.assertGreater(rep["shot_count"], 0)
             self.assertIn(rep["slideshow_risk"]["verdict"], ("strong", "acceptable", "revise", "high_risk"))
+            self.assertIn(
+                rep["plan_completeness"]["granularity"],
+                ("shot_level", "chapter_with_treatments", "chapter_only", "scene_list", "mixed"),
+            )
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 """Phase 3.13 — Pre-Render Shot Variation & Generic-Phrase Linter (Shadow Mode).
 
 Clean-room native implementation inspecting shot-size runs, camera movement
-repeats, composition repeats, generic filler phrases (word-boundary safe),
-duplicate visual metaphors, repetitive treatments, and transition monotony.
+repeats, composition repeats, generic filler phrases (word-boundary safe and
+deduplicated per chapter-level inherited narration), duplicate visual metaphors,
+repetitive treatments, and transition monotony.
 
 Explicitly respects recurring narrative motifs, callbacks, and intentional
 static/repeated beats so legitimate cinematic choices are not falsely penalized.
@@ -155,8 +156,9 @@ def lint_shot_variation(plan: Any, *, genre: str | None = None) -> dict[str, Any
             })
             score_acc += (share - 0.45) * 4.0
 
-    # 3. Generic filler phrases (word-boundary safe)
+    # 3. Generic filler phrases (word-boundary safe; deduplicated per inherited chapter narration)
     generic_hits: list[dict[str, Any]] = []
+    chapter_inherited_hits: dict[str, dict[str, Any]] = {}
     for s in shots:
         text = s["description"]
         if not text:
@@ -165,19 +167,66 @@ def lint_shot_variation(plan: Any, *, genre: str | None = None) -> dict[str, Any
         for phrase, pat in _GENERIC_PATTERNS:
             if pat.search(text):
                 matched.append(phrase)
-        if matched:
+        if not matched:
+            continue
+
+        if s.get("inherited_narration"):
+            cid = s["chapter_id"]
+            bucket = chapter_inherited_hits.setdefault(cid, {
+                "chapter_id": cid,
+                "phrases": [],
+                "shot_ids": [],
+            })
+            for ph in matched:
+                if ph not in bucket["phrases"]:
+                    bucket["phrases"].append(ph)
+            if s["shot_id"] not in bucket["shot_ids"]:
+                bucket["shot_ids"].append(s["shot_id"])
+        else:
             generic_hits.append({
                 "shot_id": s["shot_id"],
+                "scope": "shot",
                 "phrases": matched,
                 "suggestion": "Replace vague praise/filler with concrete physical subjects, lighting, or action.",
             })
             warnings.append({
                 "rule": "generic_phrase",
+                "scope": "shot",
                 "value": ", ".join(matched),
                 "shot_ids": [s["shot_id"]],
                 "reason": f"Generic phrase(s) detected: {', '.join(matched)}.",
                 "suggestion": "Describe concrete visual entities, framing, or evidence-grounded action instead.",
             })
+
+    for cid, bucket in chapter_inherited_hits.items():
+        phrases = bucket["phrases"]
+        affected_ids = bucket["shot_ids"]
+        generic_hits.append({
+            "shot_id": affected_ids[0],
+            "chapter_id": cid,
+            "scope": "chapter_narration",
+            "affected_shot_ids": affected_ids,
+            "phrases": phrases,
+            "suggestion": "Review phrase once in chapter narration; deduplicated across synthesized treatment slots.",
+        })
+        warnings.append({
+            "rule": "generic_phrase",
+            "scope": "chapter_narration",
+            "chapter_id": cid,
+            "value": ", ".join(phrases),
+            "shot_ids": affected_ids,
+            "reason": (
+                f"Generic phrase(s) in chapter '{cid}' narration: {', '.join(phrases)} "
+                f"(deduplicated across {len(affected_ids)} synthesized treatment slot(s))."
+            ),
+            "suggestion": "Describe concrete visual entities, framing, or evidence-grounded action instead.",
+        })
+        if len(affected_ids) > 1:
+            exemptions.append(
+                f"Deduplicated inherited chapter narration hit(s) ({', '.join(phrases)}) "
+                f"across {len(affected_ids)} synthesized slots in chapter '{cid}'."
+            )
+
     if generic_hits:
         score_acc += min(2.2, len(generic_hits) * 0.55)
 

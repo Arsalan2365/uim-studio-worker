@@ -82,6 +82,9 @@ def _verdict_from_score(avg: float) -> str:
 def normalize_plan_shots(plan: Any) -> tuple[str, list[dict[str, Any]], list[str]]:
     """Extract normalized shot records from UIM canonical plans, episodes, or scene lists.
 
+    Tracks whether each record came from an explicit shot, a synthesized chapter
+    editorial treatment slot, a chapter-level fallback, or a legacy scene list,
+    and whether its narration text was inherited from the parent chapter.
     Handles malformed inputs gracefully without raising.
     """
     notes: list[str] = []
@@ -118,7 +121,16 @@ def normalize_plan_shots(plan: Any) -> tuple[str, list[dict[str, Any]], list[str
                     if not isinstance(sh, dict):
                         notes.append(f"Skipped non-object shot at {cid}[{si}].")
                         continue
-                    shots.append(_normalize_single_shot(sh, cid, f"{cid}_s{si + 1:02d}", ch))
+                    shots.append(
+                        _normalize_single_shot(
+                            sh,
+                            cid,
+                            f"{cid}_s{si + 1:02d}",
+                            ch,
+                            source_kind="explicit_shot",
+                            inherited_narration=False,
+                        )
+                    )
             else:
                 # Episode-level chapter plan without shot subdivision yet
                 treatments = ch.get("editorial_treatments") or []
@@ -136,16 +148,43 @@ def normalize_plan_shots(plan: Any) -> tuple[str, list[dict[str, Any]], list[str
                             "primary_asset": ch.get("asset_file"),
                             "renderer": ch.get("renderer"),
                         }
-                        shots.append(_normalize_single_shot(synth, cid, synth["shot_id"], ch))
+                        shots.append(
+                            _normalize_single_shot(
+                                synth,
+                                cid,
+                                synth["shot_id"],
+                                ch,
+                                source_kind="synthesized_treatment",
+                                inherited_narration=bool(ch.get("narration")),
+                            )
+                        )
                 else:
-                    shots.append(_normalize_single_shot(ch, cid, cid, ch))
+                    shots.append(
+                        _normalize_single_shot(
+                            ch,
+                            cid,
+                            cid,
+                            ch,
+                            source_kind="chapter_fallback",
+                            inherited_narration=False,
+                        )
+                    )
     elif isinstance(scenes, list) and scenes:
         for si, sc in enumerate(scenes):
             if not isinstance(sc, dict):
                 notes.append(f"Skipped non-object scene at index {si}.")
                 continue
             sid = str(sc.get("scene_id") or f"s{si + 1:02d}")
-            shots.append(_normalize_single_shot(sc, sid, sid, sc))
+            shots.append(
+                _normalize_single_shot(
+                    sc,
+                    sid,
+                    sid,
+                    sc,
+                    source_kind="scene",
+                    inherited_narration=False,
+                )
+            )
     else:
         notes.append("Plan contains no 'chapters' or 'scenes' list.")
 
@@ -157,6 +196,9 @@ def _normalize_single_shot(
     chapter_id: str,
     fallback_id: str,
     parent: dict[str, Any],
+    *,
+    source_kind: str = "explicit_shot",
+    inherited_narration: bool = False,
 ) -> dict[str, Any]:
     cam = raw.get("camera") if isinstance(raw.get("camera"), dict) else {}
     cont = raw.get("continuity") if isinstance(raw.get("continuity"), dict) else {}
@@ -262,6 +304,9 @@ def _normalize_single_shot(
     return {
         "shot_id": str(raw.get("shot_id") or raw.get("scene_id") or fallback_id),
         "chapter_id": chapter_id,
+        "source_kind": source_kind,
+        "inherited_narration": inherited_narration,
+        "motion_missing": motion == "",
         "treatment": treatment,
         "motion": motion,
         "shot_size": shot_size,
@@ -280,6 +325,105 @@ def _normalize_single_shot(
         "has_evidence": bool(evidence_refs or raw.get("badge") or raw.get("source_badge") or parent.get("source_badge")),
         "render_backend": render_backend,
         "has_visual_action": isinstance(raw.get("visual_action"), dict),
+    }
+
+
+def assess_plan_completeness(plan: Any) -> dict[str, Any]:
+    """Audit structural plan granularity separately from slideshow risk scoring.
+
+    Distinguishes explicit shot-level plans, chapter-level plans with editorial
+    treatments, sparse chapter-only plans, and legacy scene lists without
+    mutating the input plan or influencing slideshow risk scores.
+    """
+    _, shots, notes = normalize_plan_shots(plan)
+    if not isinstance(plan, dict) or not shots:
+        return {
+            "granularity": "empty",
+            "chapter_count": 0,
+            "explicit_shot_count": 0,
+            "synthesized_treatment_count": 0,
+            "chapter_fallback_count": 0,
+            "scene_count": 0,
+            "normalized_unit_count": 0,
+            "total_duration_sec": 0.0,
+            "avg_sec_per_unit": 0.0,
+            "motion_metadata_present_count": 0,
+            "motion_metadata_missing_count": 0,
+            "notes": notes or ["Plan contains no chapters or scenes."],
+        }
+
+    kind_counts = Counter(s["source_kind"] for s in shots)
+    explicit_count = kind_counts.get("explicit_shot", 0)
+    synth_count = kind_counts.get("synthesized_treatment", 0)
+    fallback_count = kind_counts.get("chapter_fallback", 0)
+    scene_count = kind_counts.get("scene", 0)
+
+    chapters = plan.get("chapters") if isinstance(plan.get("chapters"), list) else []
+    chapter_count = sum(1 for c in chapters if isinstance(c, dict))
+
+    if explicit_count > 0 and synth_count == 0 and fallback_count == 0:
+        granularity = "shot_level"
+    elif scene_count > 0 and chapter_count == 0:
+        granularity = "scene_list"
+    elif synth_count > 0 and explicit_count == 0 and fallback_count == 0:
+        granularity = "chapter_with_treatments"
+    elif fallback_count > 0 and explicit_count == 0 and synth_count == 0:
+        granularity = "chapter_only"
+    else:
+        granularity = "mixed"
+
+    sum_unit_dur = sum(float(s["duration_sec"] or 0.0) for s in shots)
+    top_dur = float(plan.get("target_duration_sec") or 0.0)
+    total_dur = sum_unit_dur if sum_unit_dur > 0.0 else top_dur
+    avg_sec = (total_dur / len(shots)) if (total_dur > 0.0 and shots) else 0.0
+
+    motion_missing = sum(1 for s in shots if s["motion_missing"])
+    motion_present = len(shots) - motion_missing
+
+    audit_notes: list[str] = list(notes)
+    if granularity == "chapter_only":
+        audit_notes.append(
+            f"Chapter-only plan ({chapter_count} chapter(s), 0 explicit shots, 0 editorial_treatments): "
+            f"normalizer emits 1 record per chapter (avg {avg_sec:.1f}s/unit)."
+        )
+    elif granularity == "chapter_with_treatments":
+        audit_notes.append(
+            f"Chapter-level plan with editorial_treatments ({chapter_count} chapter(s) -> "
+            f"{synth_count} synthesized slots, 0 explicit shots, avg {avg_sec:.1f}s/slot)."
+        )
+    elif granularity == "scene_list":
+        audit_notes.append(
+            f"Legacy scene-list schema ({scene_count} scene(s), 0 chapters, avg {avg_sec:.1f}s/scene)."
+        )
+    elif granularity == "mixed":
+        audit_notes.append(
+            f"Mixed granularity: explicit_shots={explicit_count}, "
+            f"synthesized_treatments={synth_count}, chapter_fallbacks={fallback_count}."
+        )
+
+    if motion_missing == len(shots):
+        audit_notes.append(
+            "No motion_profile/camera.movement metadata present in any unit; "
+            "motion dimension reflects missing metadata rather than confirmed static holds."
+        )
+    elif motion_missing > 0:
+        audit_notes.append(
+            f"Motion metadata omitted on {motion_missing}/{len(shots)} unit(s)."
+        )
+
+    return {
+        "granularity": granularity,
+        "chapter_count": chapter_count,
+        "explicit_shot_count": explicit_count,
+        "synthesized_treatment_count": synth_count,
+        "chapter_fallback_count": fallback_count,
+        "scene_count": scene_count,
+        "normalized_unit_count": len(shots),
+        "total_duration_sec": round(total_dur, 2),
+        "avg_sec_per_unit": round(avg_sec, 2),
+        "motion_metadata_present_count": motion_present,
+        "motion_metadata_missing_count": motion_missing,
+        "notes": audit_notes,
     }
 
 
@@ -371,6 +515,8 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
 
     # 3. Insufficient meaningful motion (exempts intentional_static)
     missing_motion = 0.0
+    motion_meta_missing = 0
+    explicit_static_count = 0
     intentional_static_count = 0
     for s in shots:
         if s["intentional_static"]:
@@ -381,6 +527,10 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
             continue
         if s["motion"] in ("", "none", "static", "locked_off", "hold"):
             missing_motion += 1.0
+            if s["motion"] == "":
+                motion_meta_missing += 1
+            else:
+                explicit_static_count += 1
             flag(
                 s["shot_id"],
                 "insufficient_meaningful_motion",
@@ -451,7 +601,11 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
         },
         "insufficient_meaningful_motion": {
             "score": round(dim3_score, 2),
-            "explanation": f"Unjustified static/missing-motion shots={int(missing_motion)}/{n}; intentional static exempted={intentional_static_count}.",
+            "explanation": (
+                f"Unjustified static/missing-motion shots={int(missing_motion)}/{n} "
+                f"(missing_metadata={motion_meta_missing}, explicit_static={explicit_static_count}); "
+                f"intentional static exempted={intentional_static_count}."
+            ),
         },
         "weak_shot_intent": {
             "score": round(dim4_score, 2),
