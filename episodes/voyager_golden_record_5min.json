@@ -1,0 +1,134 @@
+{
+  "episode_id": "voyager_golden_record_5min",
+  "title": "Voyager Golden Record: Humanity's Message Beyond the Solar System",
+  "category": "space_astronomy",
+  "target_duration_sec": 300,
+  "sources": [
+    "NASA JPL Image PIA21740 — Mounting the Golden Record on Voyager",
+    "NASA JPL Image PIA21741 — Preparing the Voyager Golden Record",
+    "NASA KSC Image PIA21746 — Voyager 1 Titan IIIE Launch (Sept 5, 1977)",
+    "NASA JPL Image PIA22915 — Voyager Spacecraft Instruments Diagram",
+    "NASA JPL Image PIA00022 — Jupiter Great Red Spot Mosaic",
+    "NASA JPL Image PIA01374 — Saturn Ring System Close-Up",
+    "NASA JPL Image PIA00452 — Solar System Portrait: Pale Blue Dot"
+  ],
+  "chapters": [
+    {
+      "chapter_id": "c01_golden_record_artifact",
+      "title": "A Time Capsule Bolted to Steel",
+      "eyebrow": "SEPTEMBER 1977 · CLEANROOM",
+      "subtitle": "Gold-plated copper, etched instructions, and 55 human languages.",
+      "renderer": "historical_environment",
+      "target_duration_sec": 60,
+      "asset_file": "voyager_golden_record.jpg",
+      "secondary_assets": ["voyager_golden_record_prep.jpg", "voyager_spacecraft.jpg"],
+      "editorial_treatments": ["subject_spotlight", "detail_closeup_crop", "document_examination", "split_screen_compare", "annotated_evidence"],
+      "callouts": [
+        {"x": 0.14, "y": 0.22, "label": "Gold-Plated Copper", "detail": "Engineered to endure a billion years"},
+        {"x": 0.56, "y": 0.58, "label": "Flight Assembly", "detail": "Mounted beneath aluminum dust shield"}
+      ],
+      "captions": [
+        "In the summer of 1977, engineers bolted a twelve-inch copper disc to Voyager.",
+        "Carl Sagan's committee selected greetings, music, and sounds of Earth.",
+        "Protected beneath a gold shell, it was designed to outlive our civilization."
+      ],
+      "narration": "In the summer of nineteen seventy-seven, inside a spotless NASA cleanroom, two technicians bolted a twelve-inch gold-plated copper disc to the side of a deep-space probe. Unlike the cameras and radio transmitters above it, this piece of hardware had no scientific instrument attached. It was a message in a bottle thrown into the cosmic ocean. Led by astronomer Carl Sagan, a small committee spent just weeks deciding what humanity should say if another intelligent species ever intercepted the spacecraft. They packed greetings in fifty-five languages, ninety minutes of music from Bach to Chuck Berry, whale songs, thunder, and the heartbeat of a person falling in love. Encased in an aluminum shield etched with playing instructions and a map of fourteen pulsars pointing back to our Sun, the Golden Record was engineered to remain readable for more than a billion years. Long after every archive on Earth turns to dust, that single disc will still be drifting between the stars."
+    },
+    {
+      "chapter_id": "c02_spacecraft_anatomy",
+      "title": "Built to Outrun the Sun",
+      "eyebrow": "ENGINEERING · DEEP SPACE PROBE",
+      "subtitle": "How a 1970s machine still whispers across fifteen billion miles.",
+      "renderer": "scientific_diagram",
+      "target_duration_sec": 60,
+      "asset_file": "voyager_spacecraft.jpg",
+      "secondary_assets": ["voyager_launch_1977.jpg", "voyager_golden_record_prep.jpg"],
+      "editorial_treatments": ["diagram_assembly", "annotated_evidence", "detail_closeup_crop", "layered_parallax", "document_examination"],
+      "cards": [
+        {"heading": "High-Gain Dish", "body": "3.7 m antenna beams 23-watt radio whispers."},
+        {"heading": "RTG Power Source", "body": "Plutonium-238 decay powers systems decades."},
+        {"heading": "Magnetometer Boom", "body": "13 m truss isolates fields from spacecraft."}
+      ],
+      "captions": [
+        "Voyager carries less memory than a modern key fob yet crossed the heliopause.",
+        "Three plutonium generators supply steady heat far beyond solar panels.",
+        "Its twenty-three-watt transmitter takes over twenty-two hours to reach Earth."
+      ],
+      "narration": "To carry that message out of the Solar System, engineers at the Jet Propulsion Laboratory had to build a machine tougher than anything ever launched. Voyager one weighs just seven hundred and twenty kilograms and carries far less onboard memory than a modern car key fob. Because sunlight beyond Saturn is too faint for solar panels, three radioisotope thermoelectric generators turn the heat of decaying plutonium into electricity. A massive thirteen-meter boom extends the magnetometer far away from the spacecraft's own electrical interference. Dominating the frame is a three-point-seven-meter high-gain dish antenna. Even today, its radio transmitter broadcasts at roughly twenty-three watts, about the strength of a refrigerator light bulb. By the time that faint signal crosses fifteen billion miles of empty space, more than twenty-two hours have passed, and NASA must catch it with giant seventy-meter dishes of the Deep Space Network. Every command sent from California becomes an exercise in patience across light-hours of silence."
+    },
+    {
+      "chapter_id": "c03_1977_launch_and_route",
+      "title": "The Rare Grand Tour Alignment",
+      "eyebrow": "1977 · CAPE CANAVERAL",
+      "subtitle": "A geometric alignment that occurs only once every 176 years.",
+      "renderer": "geographic_theater",
+      "target_duration_sec": 60,
+      "asset_file": "voyager_launch_1977.jpg",
+      "secondary_assets": ["voyager_jupiter.jpg", "voyager_saturn.jpg"],
+      "editorial_treatments": ["map_route_overlay", "timeline_construction", "full_frame_archival", "contextual_wipe", "multi_image_evidence"],
+      "map_labels": [
+        {"x": 0.14, "y": 0.72, "text": "1977 · Earth"},
+        {"x": 0.34, "y": 0.54, "text": "1979 · Jupiter"},
+        {"x": 0.55, "y": 0.42, "text": "1980 · Saturn"},
+        {"x": 0.74, "y": 0.32, "text": "2012 · Heliopause"},
+        {"x": 0.87, "y": 0.22, "text": "Interstellar"}
+      ],
+      "milestones": [
+        {"label": "1977", "title": "Titan IIIE", "detail": "Sept 5 launch", "pos": 0.14},
+        {"label": "1979", "title": "Jupiter", "detail": "Gravity sling", "pos": 0.38},
+        {"label": "1980", "title": "Saturn", "detail": "Titan flyby", "pos": 0.62},
+        {"label": "2012", "title": "Boundary", "detail": "Left heliosphere", "pos": 0.86}
+      ],
+      "captions": [
+        "On September 5, 1977, Titan IIIE lifted Voyager 1 out of Florida.",
+        "Jupiter, Saturn, Uranus, and Neptune aligned once every 176 years.",
+        "Each planetary flyby stole a whisper of orbital speed to fling Voyager outward."
+      ],
+      "narration": "On September fifth, nineteen seventy-seven, a Titan three-E rocket roared off Pad forty-one at Cape Canaveral, carrying Voyager one toward a rare cosmic window. Roughly once every hundred and seventy-six years, Jupiter, Saturn, Uranus, and Neptune align along a sweeping curved corridor. Mission planners realized a spacecraft could use gravity assists to slingshot from one giant planet to the next without burning enormous reserves of fuel. Every time Voyager whipped past a gas giant, it bent its trajectory and borrowed a tiny fraction of that world's orbital momentum. Within eighteen months it swept past Jupiter's turbulent belts. Twenty months later it reached the rings of Saturn. At each encounter, the spacecraft gained tens of thousands of kilometers per hour of extra speed. The Grand Tour turned a modest four-year planetary mission into humanity's first escape velocity sprint into interstellar space."
+    },
+    {
+      "chapter_id": "c04_giant_worlds_evidence",
+      "title": "Storms Larger Than Earth",
+      "eyebrow": "1979–1980 · PLANETARY FLYBYS",
+      "subtitle": "Unprecedented close-ups that rewrote planetary science overnight.",
+      "renderer": "architectural_cutaway",
+      "target_duration_sec": 60,
+      "asset_file": "voyager_jupiter.jpg",
+      "secondary_assets": ["voyager_saturn.jpg", "voyager_spacecraft.jpg"],
+      "editorial_treatments": ["split_screen_compare", "detail_closeup_crop", "multi_image_evidence", "annotated_evidence", "contextual_wipe"],
+      "callouts": [
+        {"x": 0.10, "y": 0.24, "label": "Great Red Spot", "detail": "Anticyclone wider than Earth"},
+        {"x": 0.58, "y": 0.58, "label": "Saturn Rings", "detail": "Ice bands sculpted by moons"}
+      ],
+      "captions": [
+        "Voyager revealed Jupiter's churning Great Red Spot in razor-sharp mosaic.",
+        "At Saturn, crisp ring gaps exposed shepherding moons and braided ice.",
+        "The flyby around Titan bent Voyager 1 permanently above the ecliptic plane."
+      ],
+      "narration": "When Voyager one arrived at Jupiter in March nineteen seventy-nine, astronomers saw a planet transformed from blurry telescope bands into a boiling engine of weather. Mosaics of the Great Red Spot captured swirling eddies and counter-rotating storms wider than our entire home world. Its cameras also discovered active volcanoes erupting on the moon Io, proving that tidal squeezing from a giant planet could melt rock far from the Sun. In November nineteen eighty, Saturn unveiled an intricate cathedral of icy rings carved into thousands of delicate ringlets by unseen shepherding moons. To inspect the thick orange haze of Titan at close range, flight controllers deliberately swung Voyager one beneath Saturn's south pole. That daring trajectory gave scientists a priceless look at a methane-rich moon, but it also angled the spacecraft sharply upward, ending its planetary encounters forever and launching it on a one-way climb out of the Solar System."
+    },
+    {
+      "chapter_id": "c05_pale_blue_dot_legacy",
+      "title": "A Mote of Dust in a Sunbeam",
+      "eyebrow": "FEBRUARY 1990 · 6 BILLION KM",
+      "subtitle": "The last backward glance before entering the cosmic dark.",
+      "renderer": "kinetic_thesis",
+      "target_duration_sec": 60,
+      "asset_file": "voyager_pale_blue_dot.jpg",
+      "secondary_assets": ["voyager_golden_record.jpg", "voyager_golden_record_prep.jpg"],
+      "editorial_treatments": ["subject_spotlight", "layered_parallax", "timeline_construction", "multi_image_evidence", "full_frame_archival"],
+      "milestones": [
+        {"label": "1990", "title": "Blue Dot", "detail": "6B km portrait", "pos": 0.16},
+        {"label": "2012", "title": "Heliopause", "detail": "Voyager 1 exits", "pos": 0.44},
+        {"label": "2026", "title": "Light-Day", "detail": "Deep interstellar", "pos": 0.72},
+        {"label": "40,000 CE", "title": "Gliese 445", "detail": "1.6 ly pass", "pos": 0.90}
+      ],
+      "captions": [
+        "On February 14, 1990, Voyager turned its cameras home one final time.",
+        "Inside a scattered ray of sunlight, Earth appeared smaller than a single pixel.",
+        "Decades after crossing the heliopause, the Golden Record sails on in silence."
+      ],
+      "narration": "On Valentine's Day, nineteen ninety, six billion kilometers from home, mission engineers issued a controversial command. Before shutting down Voyager one's cameras forever to conserve power, they swung the lens backward toward the Sun for a final family portrait. Suspended inside a narrow band of scattered sunlight appeared a fragile speck barely larger than a single pixel: the Pale Blue Dot. Every empire, every invention, every human memory we have ever known existed inside that faint point of blue. In August twenty-twelve, Voyager one crossed the heliopause into true interstellar space, becoming the first human-made object to leave the protective bubble of the solar wind. Even after its plutonium batteries finally fall silent in the coming decade, momentum will carry that golden disc onward. Forty thousand years from now, it will silently pass within two light-years of a distant red dwarf star—proof that a small species once dared to listen and say hello."
+    }
+  ]
+}

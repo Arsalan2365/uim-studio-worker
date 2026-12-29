@@ -1,0 +1,79 @@
+name: Phase 3.8.3 Documentary Editorial Engine & 5-Min Voyager Validation (Isolated)
+
+on:
+  push:
+    branches:
+      - feat/phase383-documentary-visual-engine
+    paths:
+      - "uim_engine_v2/visual_intelligence/editorial_engine.py"
+      - "uim_engine_v2/editing/universal_renderers.py"
+      - "uim_engine_v2/editing/universal_pipeline.py"
+      - "episodes/voyager_golden_record_5min.json"
+      - "assets/voyager_verified/**"
+      - "uim_engine_v2/tests/test_phase383_editorial_engine.py"
+      - ".github/workflows/phase383_editorial_5min.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  phase383-voyager-editorial-5min:
+    if: github.ref == 'refs/heads/feat/phase383-documentary-visual-engine'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: ghcr.io/arsalan2365/uim-vintage:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase383-documentary-visual-engine
+
+      - name: Record runner resources
+        run: |
+          echo "CPUs: $(nproc)"
+          head -n 3 /proc/meminfo || true
+          df -h /tmp .
+
+      - name: Install Python deps
+        run: python3 -m pip install --break-system-packages --no-cache-dir pillow numpy
+
+      - name: Run full test suite (including Phase 3.8.3 editorial engine tests)
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+        run: python3 -m unittest discover -s uim_engine_v2/tests -p "test_*.py" -v
+
+      - name: Render 5-min (300s) Voyager Golden Record 1080p/24fps documentary
+        env:
+          PYTHONPATH: ".:uim_engine_v2"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/p383_voyager /tmp/p383_out
+          python3 -m uim_engine_v2.editing.universal_pipeline \
+            --topic "Voyager Golden Record: Humanity's Message Beyond the Solar System" \
+            --category "space_astronomy" \
+            --duration-sec 300 \
+            --episode-spec "episodes/voyager_golden_record_5min.json" \
+            --assets-dir "assets/voyager_verified" \
+            --output-dir "/tmp/p383_voyager"
+
+          cp /tmp/p383_voyager/voyager_golden_record_5min_master_1080p_24fps.mp4 /tmp/p383_out/
+          cp /tmp/p383_voyager/voyager_golden_record_5min_contact_sheet_4x3.jpg /tmp/p383_out/
+          cp /tmp/p383_voyager/shot_manifest.json /tmp/p383_out/
+          cp /tmp/p383_voyager/editorial_treatment_report.json /tmp/p383_out/
+          cp /tmp/p383_voyager/anti_slideshow_qa_report.json /tmp/p383_out/
+          cp /tmp/p383_voyager/final_package_manifest.json /tmp/p383_out/
+          cp /tmp/p383_voyager/narration_metadata.json /tmp/p383_out/
+          cp /tmp/p383_voyager/routing_manifest.json /tmp/p383_out/
+          cp assets/voyager_verified/asset_provenance.json /tmp/p383_out/
+          ffprobe -v error -show_format -show_streams -of json \
+            /tmp/p383_out/voyager_golden_record_5min_master_1080p_24fps.mp4 > /tmp/p383_out/ffprobe_report.json
+          (cd /tmp/p383_out && sha256sum * > sha256_manifest.txt)
+          ls -lh /tmp/p383_out
+
+      - name: Upload Phase 3.8.3 Voyager 5-Min Artifact Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase383-voyager-editorial-5min
+          path: /tmp/p383_out/*
+          retention-days: 14
+          if-no-files-found: error

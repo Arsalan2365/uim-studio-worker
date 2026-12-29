@@ -25,7 +25,13 @@ from typing import Any
 from PIL import Image
 
 from uim_engine_v2.editing.gemini_tts import synthesize_with_gemini_tts
-from uim_engine_v2.editing.universal_renderers import render_universal_frame
+from uim_engine_v2.editing.universal_renderers import render_editorial_shot, render_universal_frame
+from uim_engine_v2.visual_intelligence.editorial_engine import (
+    AssetReuseLedger,
+    EditorialShot,
+    build_chapter_shot_manifest,
+    evaluate_anti_slideshow_qa,
+)
 from uim_engine_v2.orchestration import (
     ChapterState,
     EpisodeState,
@@ -94,6 +100,19 @@ def _probe_av_streams(mp4_path: Path) -> dict[str, Any]:
     if v_st and a_st:
         drift = round(abs(float(v_st["duration"]) - float(a_st["duration"])), 4)
     return {"video": v_st, "audio": a_st, "av_drift_sec": drift}
+
+
+
+def _load_provenance_by_file(assets_dir: Path | None) -> dict[str, dict[str, Any]]:
+    prov_by_file: dict[str, dict[str, Any]] = {}
+    if assets_dir is not None:
+        prov_path = assets_dir / "asset_provenance.json"
+        if prov_path.is_file():
+            data = json.loads(prov_path.read_text(encoding="utf-8"))
+            for item in data.get("assets", []):
+                if item.get("file"):
+                    prov_by_file[str(item["file"])] = item
+    return prov_by_file
 
 
 def compute_duration_accuracy(target_sec: float, actual_sec: float, tolerance_pct: float = DURATION_TOLERANCE_PCT) -> dict[str, Any]:
@@ -229,18 +248,27 @@ def _render_chapter_mp4(
     width: int = 1920,
     height: int = 1080,
     fps: int = 24,
+    editorial_shots: list[EditorialShot] | None = None,
 ) -> Path:
     duration_sec = _probe_duration(wav_path)
     total_frames = max(1, int(round(duration_sec * fps)))
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
-    raw_plate: Image.Image | None = None
-    plate_name = chapter_spec.get("asset_file")
-    if assets_dir and plate_name:
-        cand = assets_dir / str(plate_name)
-        if cand.is_file():
-            raw_plate = Image.open(cand).convert("RGB")
+    plate_cache: dict[str, Image.Image] = {}
 
+    def _get_plate(fname: str | None) -> Image.Image | None:
+        if not fname or not assets_dir:
+            return None
+        key = str(fname)
+        if key not in plate_cache:
+            cand = assets_dir / key
+            if cand.is_file():
+                plate_cache[key] = Image.open(cand).convert("RGB")
+            else:
+                return None
+        return plate_cache[key]
+
+    raw_plate = _get_plate(chapter_spec.get("asset_file"))
     captions = [str(c).strip() for c in chapter_spec.get("captions", []) if str(c).strip()]
     proc = subprocess.Popen(
         [
@@ -256,18 +284,42 @@ def _render_chapter_mp4(
     assert proc.stdin is not None
     try:
         for idx in range(total_frames):
-            progress = idx / max(1, total_frames - 1)
-            cap = captions[min(len(captions) - 1, int(progress * len(captions)))] if captions else ""
-            frame = render_universal_frame(
-                renderer=chapter_state.renderer,
-                spec=chapter_spec,
-                color_system=color_system,
-                progress=progress,
-                width=width,
-                height=height,
-                raw_plate=raw_plate,
-                caption=cap,
-            )
+            t_sec = idx / float(fps)
+            global_p = idx / max(1, total_frames - 1)
+            cap = captions[min(len(captions) - 1, int(global_p * len(captions)))] if captions else ""
+            if editorial_shots:
+                active = editorial_shots[-1]
+                for sh in editorial_shots:
+                    if sh.start_sec <= t_sec < sh.end_sec:
+                        active = sh
+                        break
+                local_p = (t_sec - active.start_sec) / max(0.05, active.duration_sec)
+                p_img = _get_plate(active.primary_asset) or raw_plate
+                s_imgs = [im for im in (_get_plate(fn) for fn in active.secondary_assets) if im is not None]
+                frame = render_editorial_shot(
+                    treatment=active.treatment,
+                    motion_profile=active.motion_profile,
+                    spec=active.overlay_spec or chapter_spec,
+                    color_system=color_system,
+                    progress=max(0.0, min(1.0, local_p)),
+                    width=width,
+                    height=height,
+                    primary_plate=p_img,
+                    secondary_plates=s_imgs,
+                    focal_point=active.focal_point,
+                    caption=cap,
+                )
+            else:
+                frame = render_universal_frame(
+                    renderer=chapter_state.renderer,
+                    spec=chapter_spec,
+                    color_system=color_system,
+                    progress=global_p,
+                    width=width,
+                    height=height,
+                    raw_plate=raw_plate,
+                    caption=cap,
+                )
             proc.stdin.write(frame.tobytes())
     finally:
         proc.stdin.close()
@@ -370,6 +422,10 @@ def run_universal_episode(
     spec_chapters = episode_spec.get("chapters", [])
     spec_by_id = {str(c.get("chapter_id", f"c{i + 1:02d}")): c for i, c in enumerate(spec_chapters)}
     narration_records: list[dict[str, Any]] = []
+    prov_by_file = _load_provenance_by_file(assets_dir)
+    editorial_ledger = AssetReuseLedger()
+    all_editorial_shots: list[EditorialShot] = []
+    prev_asset_holder: list[str | None] = [None]
     fail_marker = work_dir / ".simulated_fail_done"
 
     def _chapter_worker(ch: ChapterState) -> dict[str, Any]:
@@ -399,6 +455,19 @@ def run_universal_episode(
             "provenance": tts_prov,
         })
 
+        ch_shots = build_chapter_shot_manifest(
+            chapter_id=ch.chapter_id,
+            chapter_spec=cspec,
+            category=category,
+            duration_sec=actual_wav_dur,
+            provenance_by_file=prov_by_file,
+            ledger=editorial_ledger,
+            previous_asset=prev_asset_holder[0],
+        )
+        all_editorial_shots.extend(ch_shots)
+        if ch_shots and ch_shots[-1].primary_asset:
+            prev_asset_holder[0] = ch_shots[-1].primary_asset
+
         _render_chapter_mp4(
             chapter_state=ch,
             chapter_spec=cspec,
@@ -409,6 +478,7 @@ def run_universal_episode(
             width=width,
             height=height,
             fps=fps,
+            editorial_shots=ch_shots,
         )
         av_ch = _probe_av_streams(mp4_path)
         if not av_ch["video"] or not av_ch["audio"]:
@@ -448,7 +518,7 @@ def run_universal_episode(
 
     # 5. Real measured asset provenance, duplicate check, duration accuracy, black/freeze/silence
     asset_audit = verify_chapter_assets_and_duplicates(spec_chapters, assets_dir)
-    contact_sheet = _build_contact_sheet(master_mp4, output_dir / f"{episode_id}_contact_sheet_3x2.jpg")
+    contact_sheet = _build_contact_sheet(master_mp4, output_dir / f"{episode_id}_contact_sheet_4x3.jpg", cols=4, rows=3)
     av = _probe_av_streams(master_mp4)
     actual_total_dur = float(av["video"]["duration"]) if av.get("video") else 0.0
     duration_accuracy = compute_duration_accuracy(target_duration_sec, actual_total_dur)
@@ -497,6 +567,59 @@ def run_universal_episode(
     pkg["silence_intervals_1p5s"] = silence_intervals
     pkg["contact_sheet"] = contact_sheet.name
     pkg["narration_records"] = narration_records
+    # 6. Phase 3.8.3 Editorial shot manifest, treatment report & 14-gate anti-slideshow QA
+    if not all_editorial_shots:
+        # Rebuild manifest on fully-resumed episodes so reporting is never empty
+        res_ledger = AssetReuseLedger()
+        prev_a: str | None = None
+        for ch in state.chapters:
+            cspec = spec_by_id.get(ch.chapter_id, {"title": ch.title, "eyebrow": category.upper()})
+            d_use = _probe_duration(Path(ch.wav_path)) if ch.wav_path and Path(ch.wav_path).is_file() else ch.target_duration_sec
+            chs = build_chapter_shot_manifest(
+                chapter_id=ch.chapter_id,
+                chapter_spec=cspec,
+                category=category,
+                duration_sec=d_use,
+                provenance_by_file=prov_by_file,
+                ledger=res_ledger,
+                previous_asset=prev_a,
+            )
+            all_editorial_shots.extend(chs)
+            if chs and chs[-1].primary_asset:
+                prev_a = chs[-1].primary_asset
+
+    treatment_counts: dict[str, int] = {}
+    motion_counts: dict[str, int] = {}
+    for sh in all_editorial_shots:
+        treatment_counts[sh.treatment] = treatment_counts.get(sh.treatment, 0) + 1
+        motion_counts[sh.motion_profile] = motion_counts.get(sh.motion_profile, 0) + 1
+
+    editorial_report = {
+        "phase": "3.8.3",
+        "episode_id": episode_id,
+        "total_shots": len(all_editorial_shots),
+        "unique_treatments_count": len(treatment_counts),
+        "treatment_distribution": treatment_counts,
+        "unique_motions_count": len(motion_counts),
+        "motion_distribution": motion_counts,
+    }
+    anti_slideshow_qa = evaluate_anti_slideshow_qa(
+        episode_id=episode_id,
+        shots=all_editorial_shots,
+        black_frames=black_frames,
+        freeze_segments_d1=freeze_d1,
+        av_drift_sec=av["av_drift_sec"],
+        contact_sheet_inspected=False,
+        semantic_review_passed=None,
+        is_live_production_render=True,
+    )
+    (output_dir / "shot_manifest.json").write_text(json.dumps([s.to_dict() for s in all_editorial_shots], indent=2), encoding="utf-8")
+    (output_dir / "editorial_treatment_report.json").write_text(json.dumps(editorial_report, indent=2), encoding="utf-8")
+    (output_dir / "anti_slideshow_qa_report.json").write_text(json.dumps(anti_slideshow_qa, indent=2), encoding="utf-8")
+    pkg["editorial_report"] = editorial_report
+    pkg["anti_slideshow_qa"] = anti_slideshow_qa
+    pkg["phase"] = "3.8.3"
+
     (output_dir / "final_package_manifest.json").write_text(json.dumps(pkg, indent=2), encoding="utf-8")
     (output_dir / "narration_metadata.json").write_text(json.dumps(narration_records, indent=2), encoding="utf-8")
     return pkg

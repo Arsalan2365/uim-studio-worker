@@ -1,13 +1,15 @@
-"""Topic-independent universal frame renderers (Phase 3.8.1).
+"""Topic-independent universal frame & editorial shot renderers (Phase 3.8.3).
 
-Zero Constantinople/siege/1453 hardcoding. All titles, eyebrows, dates,
-timeline milestones, map labels, callouts, legends, and summary cards come
-strictly from the episode specification and category color system.
-
-Phase 3.8.1 fix:
-  _build_atmospheric_stage() now renders the drifting diagonal light band on
-  a separate transparent RGBA overlay and combines it via Image.alpha_composite()
-  so ImageDraw never overwrites base alpha with an opaque stripe.
+Upgrades over Phase 3.8.1/3.8.2:
+  1. Replaces flat rectangular vignette bands with a smooth vertical linear
+     gradient scrim (zero horizontal seam!).
+  2. Adds crisp dark translucent backing & shadow behind hero titles and dark
+     pill backdrops behind timeline labels for readability over bright photos.
+  3. Implements render_editorial_shot() supporting all 12 distinct editorial
+     treatments (full_frame_archival, detail_closeup_crop, layered_parallax,
+     annotated_evidence, document_examination, map_route_overlay,
+     split_screen_compare, timeline_construction, diagram_assembly,
+     multi_image_evidence, subject_spotlight, contextual_wipe).
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 
 def _hex_rgb(val: str, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -48,13 +50,44 @@ def _load_font(size: int, serif: bool = False) -> ImageFont.FreeTypeFont | Image
     return ImageFont.load_default()
 
 
-def _apply_vignette_rgba(frame: Image.Image, strength: float = 0.38) -> Image.Image:
+def _apply_vignette_rgba(frame: Image.Image, strength: float = 0.48) -> Image.Image:
+    """Smooth vertical linear gradient scrim (zero horizontal seam)."""
     w, h = frame.size
-    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-    edge_a = int(max(0.0, min(1.0, strength)) * 180)
-    od.rectangle([0, 0, w, int(h * 0.16)], fill=(0, 0, 0, edge_a // 2))
-    od.rectangle([0, int(h * 0.78), w, h], fill=(0, 0, 0, edge_a))
+    max_a = int(max(0.0, min(1.0, strength)) * 210)
+    top_end = int(h * 0.28)
+    bot_start = int(h * 0.62)
+
+    col = Image.new("RGBA", (1, h), (0, 0, 0, 0))
+    px = col.load()
+    for y in range(h):
+        a = 0
+        if y < top_end:
+            t = 1.0 - (y / max(1, top_end))
+            a = int(max_a * 0.62 * (t * t))
+        elif y > bot_start:
+            t = (y - bot_start) / max(1, h - bot_start)
+            a = int(max_a * (t ** 1.45))
+        px[0, y] = (6, 8, 12, a)
+
+    scrim = col.resize((w, h), Image.Resampling.BILINEAR)
+    return Image.alpha_composite(frame.convert("RGBA"), scrim)
+
+
+def _apply_radial_spotlight(frame: Image.Image, fx: float, fy: float, strength: float = 0.68) -> Image.Image:
+    """Smooth radial vignette spotlight emphasizing the focal subject."""
+    w, h = frame.size
+    sw, sh = 160, 90
+    mask_small = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    px = mask_small.load()
+    cx, cy = fx * sw, fy * sh
+    max_d = math.hypot(sw * 0.58, sh * 0.58)
+    max_a = int(max(0.0, min(1.0, strength)) * 225)
+    for y in range(sh):
+        for x in range(sw):
+            d = math.hypot(x - cx, y - cy) / max_d
+            t = max(0.0, min(1.0, (d - 0.30) / 0.70))
+            px[x, y] = (5, 7, 12, int(max_a * (t ** 1.6)))
+    overlay = mask_small.resize((w, h), Image.Resampling.BILINEAR)
     return Image.alpha_composite(frame.convert("RGBA"), overlay)
 
 
@@ -66,21 +99,48 @@ def _crop_with_drift(
     fx: float = 0.5,
     fy: float = 0.5,
 ) -> Image.Image:
+    """Aspect-preserving cover crop with smooth zoom and focal pan."""
     iw, ih = img.size
+    target_ar = out_w / max(1, out_h)
+    src_ar = iw / max(1, ih)
+    if src_ar > target_ar:
+        base_h = ih
+        base_w = int(ih * target_ar)
+    else:
+        base_w = iw
+        base_h = int(iw / target_ar)
     z = max(1.0, zoom)
-    cw = max(1, int(iw / z))
-    ch = max(1, int(ih / z))
+    cw = max(1, int(base_w / z))
+    ch = max(1, int(base_h / z))
     cx = int(max(0, min(iw - cw, iw * fx - cw * 0.5)))
     cy = int(max(0, min(ih - ch, ih * fy - ch * 0.5)))
     return img.crop((cx, cy, cx + cw, cy + ch)).resize((out_w, out_h), Image.Resampling.LANCZOS)
 
 
+def _motion_params(motion_profile: str, p: float, focal: tuple[float, float]) -> tuple[float, float, float]:
+    fx0, fy0 = focal
+    if motion_profile == "pull_out":
+        return 1.18 - 0.14 * p, fx0, fy0
+    if motion_profile == "pan_left":
+        return 1.14, min(0.75, fx0 + 0.08 - 0.16 * p), fy0
+    if motion_profile == "pan_right":
+        return 1.14, max(0.25, fx0 - 0.08 + 0.16 * p), fy0
+    if motion_profile == "tilt_up":
+        return 1.14, fx0, min(0.72, fy0 + 0.07 - 0.14 * p)
+    if motion_profile == "diagonal_track":
+        return 1.12 + 0.08 * p, fx0 - 0.05 + 0.10 * p, fy0 + 0.04 - 0.08 * p
+    if motion_profile == "focus_rack":
+        return 1.24 + 0.14 * math.sin(p * math.pi * 0.5), fx0, fy0
+    if motion_profile == "parallax_drift":
+        return 1.10 + 0.06 * p, fx0 + 0.04 * math.sin(p * math.pi), fy0 - 0.02 * p
+    return 1.03 + 0.10 * p, fx0 + 0.02 * math.sin(p * math.pi), fy0
+
+
 def _draw_caption_bar(draw: ImageDraw.ImageDraw, w: int, h: int, caption: str, subj: tuple[int, int, int]) -> None:
     if not caption:
         return
-    f_cap = _load_font(28, serif=False)
-    # Truncate gracefully if very long line exceeds 1720 px
-    max_w = int(w * 0.88)
+    f_cap = _load_font(27, serif=False)
+    max_w = int(w * 0.86)
     text = caption.strip()
     while text and (draw.textbbox((0, 0), text, font=f_cap)[2] > max_w):
         parts = text.split(" ")
@@ -95,8 +155,8 @@ def _draw_caption_bar(draw: ImageDraw.ImageDraw, w: int, h: int, caption: str, s
     y0 = h - 76 - th // 2
     x1 = (w + tw) // 2 + pad_x
     y1 = y0 + th + pad_y * 2
-    draw.rounded_rectangle([x0, y0, x1, y1], radius=8, fill=(10, 12, 16, 215))
-    draw.text((x0 + pad_x, y0 + pad_y - 2), text, fill=(*subj, 245), font=f_cap)
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=10, fill=(8, 10, 14, 224))
+    draw.text((x0 + pad_x, y0 + pad_y - 2), text, fill=(*subj, 250), font=f_cap)
 
 
 def _draw_pill_label(
@@ -106,6 +166,7 @@ def _draw_pill_label(
     accent_rgb: tuple[int, int, int],
     text_rgb: tuple[int, int, int],
     font: Any,
+    alpha: int = 230,
 ) -> None:
     x, y = xy
     bbox = draw.textbbox((0, 0), text, font=font)
@@ -115,11 +176,50 @@ def _draw_pill_label(
     draw.rounded_rectangle(
         [x - pad_x, y - pad_y, x + tw + pad_x, y + th + pad_y + 2],
         radius=6,
-        fill=(10, 12, 16, 210),
-        outline=(*accent_rgb, 180),
+        fill=(8, 10, 15, min(232, alpha)),
+        outline=(*accent_rgb, min(210, alpha)),
         width=1,
     )
-    draw.text((x, y - 1), text, fill=(*text_rgb, 248), font=font)
+    draw.text((x, y - 1), text, fill=(*text_rgb, min(252, alpha + 18)), font=font)
+
+
+def _draw_hero_lockup(
+    draw: ImageDraw.ImageDraw,
+    x: int,
+    y: int,
+    eyebrow: str,
+    title: str,
+    subtitle: str,
+    hook: tuple[int, int, int],
+    subj: tuple[int, int, int],
+    reveal_a: int,
+    title_size: int = 62,
+    with_backing: bool = True,
+) -> None:
+    f_eyebrow = _load_font(22, serif=False)
+    f_title = _load_font(title_size, serif=True)
+    f_sub = _load_font(25, serif=False)
+
+    max_right = x + 620
+    if title:
+        max_right = max(max_right, x + draw.textbbox((0, 0), title, font=f_title)[2])
+    if subtitle:
+        max_right = max(max_right, x + draw.textbbox((0, 0), subtitle, font=f_sub)[2])
+    box_h = 152 if subtitle else 112
+    if with_backing:
+        draw.rounded_rectangle(
+            [x - 24, y - 18, min(1820, max_right + 28), y + box_h],
+            radius=12,
+            fill=(7, 9, 14, int(reveal_a * 0.72)),
+        )
+    draw.line([(x, y + 32), (x + 116, y + 32)], fill=(*hook, reveal_a), width=4)
+    if eyebrow:
+        draw.text((x, y), eyebrow, fill=(*hook, reveal_a), font=f_eyebrow)
+    if title:
+        draw.text((x + 2, y + 46), title, fill=(0, 0, 0, int(reveal_a * 0.65)), font=f_title)
+        draw.text((x, y + 44), title, fill=(*subj, reveal_a), font=f_title)
+    if subtitle:
+        draw.text((x, y + 44 + title_size + 14), subtitle, fill=(*subj, int(reveal_a * 0.90)), font=f_sub)
 
 
 def _build_atmospheric_stage(
@@ -130,11 +230,7 @@ def _build_atmospheric_stage(
     progress: float,
     band_alpha: int = 18,
 ) -> Image.Image:
-    """Subtle non-static atmospheric background using proper RGBA alpha_composite.
-
-    Never draws translucent polygons directly onto the base canvas with ImageDraw,
-    which overwrites alpha channels and produces harsh opaque stripes.
-    """
+    """Subtle non-static atmospheric background using proper RGBA alpha_composite."""
     base = Image.new("RGBA", (w, h), (*mood, 255))
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
@@ -149,7 +245,6 @@ def _build_atmospheric_stage(
     ]
     od.polygon(poly, fill=(*hook, alpha))
 
-    # Secondary even softer parallel glow band
     poly2 = [
         (int(w * 0.77) + shift, 0),
         (int(w * 0.83) + shift, 0),
@@ -159,6 +254,283 @@ def _build_atmospheric_stage(
     od.polygon(poly2, fill=(*hook, max(1, alpha // 2)))
 
     return Image.alpha_composite(base, overlay)
+
+
+def _fit_panel(img: Image.Image, pw: int, ph: int, zoom: float = 1.0, fx: float = 0.5, fy: float = 0.5) -> Image.Image:
+    return _crop_with_drift(img.convert("RGB"), pw, ph, zoom=zoom, fx=fx, fy=fy)
+
+
+def _paste_framed_card(
+    canvas: Image.Image,
+    plate: Image.Image,
+    box: tuple[int, int, int, int],
+    accent: tuple[int, int, int],
+    label: str = "",
+    font: Any = None,
+) -> None:
+    x0, y0, x1, y1 = box
+    pw, ph = max(20, x1 - x0), max(20, y1 - y0)
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    sd.rounded_rectangle([x0 + 8, y0 + 10, x1 + 8, y1 + 10], radius=10, fill=(0, 0, 0, 145))
+    canvas.alpha_composite(shadow)
+
+    fitted = _fit_panel(plate, pw, ph, zoom=1.02)
+    canvas.paste(fitted, (x0, y0))
+    od = ImageDraw.Draw(canvas)
+    od.rectangle([x0, y0, x1, y1], outline=(*accent, 210), width=2)
+    if label and font is not None:
+        _draw_pill_label(od, (x0 + 16, y1 - 44), label.upper(), accent, (240, 244, 248), font)
+
+
+def render_editorial_shot(
+    *,
+    treatment: str,
+    motion_profile: str,
+    spec: dict[str, Any],
+    color_system: dict[str, str],
+    progress: float,
+    width: int = 1920,
+    height: int = 1080,
+    primary_plate: Image.Image | None = None,
+    secondary_plates: list[Image.Image] | None = None,
+    focal_point: tuple[float, float] = (0.5, 0.5),
+    caption: str = "",
+) -> Image.Image:
+    """Render one frame using any of the 12 distinct documentary editorial treatments."""
+    p = max(0.0, min(1.0, progress))
+    mood = _hex_rgb(color_system.get("mood_60", "#0C1018"), (12, 16, 24))
+    subj = _hex_rgb(color_system.get("subject_30", "#E8EDF2"), (232, 237, 242))
+    hook = _hex_rgb(color_system.get("hook_10", "#38BDF8"), (56, 189, 248))
+    sec = [im.convert("RGB") for im in (secondary_plates or []) if im is not None]
+
+    f_small = _load_font(22, serif=False)
+    f_tiny = _load_font(18, serif=False)
+    f_med = _load_font(28, serif=False)
+
+    eyebrow = str(spec.get("eyebrow", "")).upper()
+    title = str(spec.get("title", "")).upper()
+    subtitle = str(spec.get("subtitle", ""))
+    badge = str(spec.get("source_badge", "")).upper()
+
+    reveal_a = int(min(1.0, p / 0.16 + 0.42) * 255)
+    oy = int((1.0 - min(1.0, p / 0.22)) * 18)
+
+    # Smooth base stage
+    zoom, fx, fy = _motion_params(motion_profile, p, focal_point)
+    if primary_plate is not None:
+        base_rgb = _crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=zoom, fx=fx, fy=fy)
+        base_rgb = ImageEnhance.Contrast(base_rgb).enhance(1.06)
+        canvas = _apply_vignette_rgba(base_rgb, strength=0.50)
+    else:
+        canvas = _build_atmospheric_stage(width, height, mood, hook, p)
+
+    # Treatment-specific distinct visual composition
+    if treatment == "detail_closeup_crop" and primary_plate is not None:
+        macro_zoom = 1.38 + 0.22 * p
+        base_rgb = _crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=macro_zoom, fx=fx, fy=fy)
+        canvas = _apply_radial_spotlight(ImageEnhance.Contrast(base_rgb).enhance(1.10), 0.5, 0.48, strength=0.58)
+        od = ImageDraw.Draw(canvas)
+        rx, ry = int(width * 0.50), int(height * 0.47)
+        rad = int(115 - 18 * math.sin(p * math.pi))
+        od.ellipse([rx - rad, ry - rad, rx + rad, ry + rad], outline=(*hook, 210), width=2)
+        od.line([(rx - rad - 36, ry), (rx - rad + 12, ry)], fill=(*hook, 210), width=2)
+        od.line([(rx + rad - 12, ry), (rx + rad + 36, ry)], fill=(*hook, 210), width=2)
+        od.line([(rx + rad, ry - 48), (rx + rad + 110, ry - 92)], fill=(*hook, 220), width=2)
+        _draw_pill_label(od, (max(80, rx - rad - 330), max(110, ry - rad - 54)), f"DETAIL FOCUS · {eyebrow[:22]}", hook, subj, f_tiny)
+
+    elif treatment == "layered_parallax" and primary_plate is not None:
+        bg_blur = _crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=1.18 + 0.04 * p, fx=0.5 - 0.05 * p, fy=0.5)
+        bg_blur = bg_blur.filter(ImageFilter.GaussianBlur(radius=18))
+        bg_blur = ImageEnhance.Brightness(bg_blur).enhance(0.45)
+        canvas = _apply_vignette_rgba(bg_blur, strength=0.45)
+        shift_x = int((p - 0.5) * 44)
+        card_box = (int(width * 0.14) + shift_x, 128, int(width * 0.86) + shift_x, height - 165)
+        _paste_framed_card(canvas, primary_plate, card_box, hook, title[:38], f_tiny)
+
+    elif treatment == "document_examination" and primary_plate is not None:
+        canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=14)
+        doc_box = (int(width * 0.24), 108, int(width * 0.76), height - 150)
+        _paste_framed_card(canvas, primary_plate, doc_box, hook, "ARCHIVAL RECORD", f_tiny)
+        # Moving amber/cyan optical scan bar across the document plate
+        scan_y = int(doc_box[1] + 20 + (doc_box[3] - doc_box[1] - 40) * p)
+        scan_ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(scan_ov)
+        sd.rectangle([doc_box[0] + 2, scan_y - 24, doc_box[2] - 2, scan_y + 24], fill=(*hook, 42))
+        sd.line([(doc_box[0] + 2, scan_y), (doc_box[2] - 2, scan_y)], fill=(*hook, 225), width=3)
+        canvas = Image.alpha_composite(canvas, scan_ov)
+
+    elif treatment == "split_screen_compare" and primary_plate is not None and sec:
+        canvas = Image.new("RGBA", (width, height), (*mood, 255))
+        half_w = width // 2
+        left_im = _fit_panel(primary_plate, half_w - 6, height, zoom=1.06 + 0.06 * p, fx=0.5, fy=0.48)
+        right_im = _fit_panel(sec[0], half_w - 6, height, zoom=1.10 - 0.05 * p, fx=0.5, fy=0.50)
+        canvas.paste(left_im, (0, 0))
+        canvas.paste(right_im, (half_w + 6, 0))
+        canvas = _apply_vignette_rgba(canvas, strength=0.42)
+        od = ImageDraw.Draw(canvas)
+        div_y = int(height * min(1.0, p * 1.4))
+        od.line([(half_w, 0), (half_w, div_y)], fill=(*hook, 240), width=4)
+        _draw_pill_label(od, (60, 112), "SOURCE A · PRIMARY", hook, subj, f_small)
+        _draw_pill_label(od, (half_w + 48, 112), "SOURCE B · COMPARE", hook, subj, f_small)
+
+    elif treatment == "multi_image_evidence" and primary_plate is not None and len(sec) >= 2:
+        canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=15)
+        panels = [
+            (primary_plate, (90, 165, 650, 815), "EXHIBIT 01"),
+            (sec[0], (680, 130, 1240, 840), "EXHIBIT 02"),
+            (sec[1], (1270, 165, 1830, 815), "EXHIBIT 03"),
+        ]
+        for idx, (im, box, lbl) in enumerate(panels):
+            if p >= idx * 0.14:
+                _paste_framed_card(canvas, im, box, hook, lbl, f_tiny)
+        od = ImageDraw.Draw(canvas)
+        _draw_pill_label(od, (90, 82), f"EVIDENCE BOARD · {eyebrow[:34]}", hook, subj, f_small)
+
+    elif treatment == "map_route_overlay":
+        if primary_plate is not None:
+            dim = ImageEnhance.Brightness(_crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=1.06 + 0.05 * p)).enhance(0.42)
+            canvas = _apply_vignette_rgba(dim, strength=0.52)
+        else:
+            canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=16)
+        od = ImageDraw.Draw(canvas)
+        # Subtle latitude/longitude grid overlay
+        for gx in range(180, width, 240):
+            od.line([(gx, 120), (gx, height - 150)], fill=(*subj, 26), width=1)
+        for gy in range(180, height - 120, 180):
+            od.line([(100, gy), (width - 100, gy)], fill=(*subj, 26), width=1)
+
+        route_pts = [
+            (220, 720, "1977 · EARTH"),
+            (610, 560, "1979 · JUPITER"),
+            (980, 440, "1980 · SATURN"),
+            (1360, 340, "2012 · HELIOPAUSE"),
+            (1680, 250, "INTERSTELLAR"),
+        ]
+        labels = spec.get("map_labels") or []
+        if len(labels) >= 2:
+            route_pts = [
+                (int(float(l.get("x", 0.2 + i * 0.15)) * width), int(float(l.get("y", 0.7 - i * 0.1)) * height), str(l.get("text", "")).upper())
+                for i, l in enumerate(labels[:5])
+            ]
+        # Draw full faint route and animated bright progress arc
+        for i in range(len(route_pts) - 1):
+            od.line([(route_pts[i][0], route_pts[i][1]), (route_pts[i + 1][0], route_pts[i + 1][1])], fill=(*subj, 95), width=3)
+        prog_f = p * (len(route_pts) - 1)
+        full_segs = int(prog_f)
+        for i in range(min(full_segs, len(route_pts) - 1)):
+            od.line([(route_pts[i][0], route_pts[i][1]), (route_pts[i + 1][0], route_pts[i + 1][1])], fill=(*hook, 240), width=5)
+        if full_segs < len(route_pts) - 1:
+            t = prog_f - full_segs
+            x0, y0, _ = route_pts[full_segs]
+            x1, y1, _ = route_pts[full_segs + 1]
+            px_m, py_m = int(x0 + (x1 - x0) * t), int(y0 + (y1 - y0) * t)
+            od.line([(x0, y0), (px_m, py_m)], fill=(*hook, 245), width=5)
+            od.ellipse([px_m - 12, py_m - 12, px_m + 12, py_m + 12], fill=(*hook, 255), outline=(255, 255, 255, 255), width=2)
+        for i, (rx, ry, rlbl) in enumerate(route_pts):
+            lit = prog_f >= i - 0.05
+            od.ellipse([rx - 8, ry - 8, rx + 8, ry + 8], fill=(*(hook if lit else subj), 245 if lit else 135))
+            _draw_pill_label(od, (rx - 60, ry + 18), rlbl, hook if lit else subj, subj, f_tiny, alpha=225 if lit else 155)
+        _draw_pill_label(od, (92, 108), f"TRAJECTORY · {eyebrow[:34]}", hook, subj, f_small)
+
+    elif treatment == "timeline_construction":
+        if primary_plate is not None:
+            dim = ImageEnhance.Brightness(_crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=1.08 + 0.04 * p)).enhance(0.40)
+            canvas = _apply_vignette_rgba(dim, strength=0.52)
+        else:
+            canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=18)
+        od = ImageDraw.Draw(canvas)
+        _draw_hero_lockup(od, 110, 116 + oy, eyebrow, title, "", hook, subj, reveal_a, title_size=56, with_backing=True)
+        milestones = spec.get("milestones") or [
+            {"label": "1977", "title": "Launch", "detail": "Titan IIIE", "pos": 0.14},
+            {"label": "1979", "title": "Jupiter", "detail": "Gravity assist", "pos": 0.38},
+            {"label": "1980", "title": "Saturn", "detail": "Ring flyby", "pos": 0.62},
+            {"label": "2012", "title": "Heliopause", "detail": "Interstellar", "pos": 0.86},
+        ]
+        y_line = 520
+        od.line([(120, y_line), (width - 120, y_line)], fill=(*subj, 95), width=4)
+        active_x = int(120 + (width - 240) * p)
+        od.line([(120, y_line), (active_x, y_line)], fill=(*hook, 245), width=6)
+        for idx, m in enumerate(milestones[:4]):
+            frac = float(m.get("pos", (idx + 0.5) / max(1, len(milestones))))
+            mx = int(120 + (width - 240) * frac)
+            lit = p >= frac * 0.82
+            col = hook if lit else subj
+            od.ellipse([mx - 12, y_line - 12, mx + 12, y_line + 12], fill=(*col, 250 if lit else 145))
+            _draw_pill_label(od, (mx - 42, y_line - 64), str(m.get("label", "")), col, subj, f_small, alpha=230 if lit else 155)
+            _draw_pill_label(od, (mx - 86, y_line + 26), str(m.get("title", "")), col, subj, f_small, alpha=225 if lit else 145)
+            if m.get("detail"):
+                _draw_pill_label(od, (mx - 86, y_line + 72), str(m.get("detail", "")), hook if lit else subj, subj, f_tiny, alpha=205 if lit else 125)
+
+    elif treatment == "diagram_assembly" and primary_plate is not None:
+        canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=14)
+        left_box = (84, 152, 1140, height - 165)
+        _paste_framed_card(canvas, primary_plate, left_box, hook, "TECHNICAL PLATE", f_tiny)
+        od = ImageDraw.Draw(canvas)
+        _draw_pill_label(od, (84, 92), f"ANATOMY · {eyebrow[:32]}", hook, subj, f_small)
+        cards = spec.get("cards") or [
+            {"heading": "Primary Structure", "body": "Verified agency hardware plate."},
+            {"heading": "Mission Function", "body": "Long-duration deep-space operation."},
+            {"heading": "Signal Continuity", "body": "Low-wattage radio link across AU."},
+        ]
+        for i, card in enumerate(cards[:3]):
+            if p < i * 0.16:
+                continue
+            sx = int((1.0 - min(1.0, (p - i * 0.16) / 0.18)) * 50)
+            x0, y0 = 1190 + sx, 170 + i * 224
+            od.rounded_rectangle([x0, y0, 1835 + sx, y0 + 186], radius=12, fill=(11, 15, 22, 232), outline=(*hook, 195), width=2)
+            od.line([(1140, y0 + 93), (x0, y0 + 93)], fill=(*hook, 190), width=2)
+            od.text((x0 + 28, y0 + 30), str(card.get("heading", "")).upper(), fill=(*hook, 250), font=f_med)
+            od.text((x0 + 28, y0 + 82), str(card.get("body", "")), fill=(*subj, 235), font=f_small)
+
+    elif treatment == "annotated_evidence" and primary_plate is not None:
+        base_rgb = _crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=1.08 + 0.05 * p, fx=fx, fy=fy)
+        canvas = _apply_vignette_rgba(ImageEnhance.Brightness(base_rgb).enhance(0.84), strength=0.52)
+        od = ImageDraw.Draw(canvas)
+        callouts = spec.get("callouts") or [
+            {"x": 0.12, "y": 0.24, "label": "Evidence Note", "detail": eyebrow[:32]},
+            {"x": 0.62, "y": 0.56, "label": "Key Observation", "detail": title[:32]},
+        ]
+        for idx, c in enumerate(callouts[:4]):
+            if p < idx * 0.15:
+                continue
+            cx = int(float(c.get("x", 0.12 + idx * 0.2)) * width)
+            cy = int(float(c.get("y", 0.25 + (idx % 2) * 0.25)) * height)
+            cx = max(60, min(width - 390, cx))
+            cy = max(110, min(height - 230, cy))
+            od.rounded_rectangle([cx, cy, cx + 340, cy + 92], radius=8, fill=(8, 11, 17, 230), outline=(*hook, 225), width=2)
+            od.text((cx + 18, cy + 16), str(c.get("label", "")).upper(), fill=(*hook, 252), font=f_small)
+            od.text((cx + 18, cy + 50), str(c.get("detail", "")), fill=(*subj, 238), font=f_tiny)
+
+    elif treatment == "subject_spotlight" and primary_plate is not None:
+        base_rgb = _crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=zoom, fx=fx, fy=fy)
+        canvas = _apply_radial_spotlight(ImageEnhance.Contrast(base_rgb).enhance(1.08), fx, fy, strength=0.72)
+        od = ImageDraw.Draw(canvas)
+        _draw_hero_lockup(od, 92, 146 + oy, eyebrow, title, subtitle, hook, subj, reveal_a, title_size=64, with_backing=True)
+
+    elif treatment == "contextual_wipe" and primary_plate is not None and sec:
+        prev_im = _fit_panel(sec[0], width, height, zoom=1.08)
+        curr_im = _fit_panel(primary_plate, width, height, zoom=1.04 + 0.06 * p, fx=fx, fy=fy)
+        wipe_x = int(width * min(1.0, max(0.05, p * 1.15)))
+        comp = prev_im.copy()
+        comp.paste(curr_im.crop((0, 0, wipe_x, height)), (0, 0))
+        canvas = _apply_vignette_rgba(comp, strength=0.45)
+        od = ImageDraw.Draw(canvas)
+        od.line([(wipe_x, 0), (wipe_x, height)], fill=(*hook, 240), width=4)
+        _draw_pill_label(od, (92, 116), f"TRANSITION · {title[:36]}", hook, subj, f_small)
+
+    else:
+        # full_frame_archival default with smooth gradient scrim + backed hero lockup
+        od = ImageDraw.Draw(canvas)
+        _draw_hero_lockup(od, 92, 146 + oy, eyebrow, title, subtitle, hook, subj, reveal_a, title_size=66, with_backing=True)
+
+    # Final attribution badge + caption layer strictly outside camera transform
+    text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    td = ImageDraw.Draw(text_layer)
+    if badge:
+        _draw_pill_label(td, (44, 34), badge[:68], hook, subj, f_tiny, alpha=220)
+    _draw_caption_bar(td, width, height, caption, subj)
+    return Image.alpha_composite(canvas, text_layer).convert("RGB")
 
 
 def render_universal_frame(
@@ -172,113 +544,24 @@ def render_universal_frame(
     raw_plate: Image.Image | None = None,
     caption: str = "",
 ) -> Image.Image:
-    """Render any topic-independent documentary frame from structured spec."""
-    p = max(0.0, min(1.0, progress))
-    mood = _hex_rgb(color_system.get("mood_60", "#0D0D0D"), (13, 13, 13))
-    subj = _hex_rgb(color_system.get("subject_30", "#E2E2E2"), (226, 226, 226))
-    hook = _hex_rgb(color_system.get("hook_10", "#38BDF8"), (56, 189, 248))
-
-    # 1–2. Raw un-annotated plate + continuous slow camera drift (or composited atmospheric stage)
-    if raw_plate is not None:
-        zoom = 1.0 + 0.07 * p
-        fx = 0.48 + 0.04 * math.sin(p * math.pi)
-        fy = 0.50 - 0.02 * p
-        base = _crop_with_drift(raw_plate.convert("RGB"), width, height, zoom=zoom, fx=fx, fy=fy)
-        base = ImageEnhance.Contrast(base).enhance(1.06)
-        canvas = _apply_vignette_rgba(base, strength=0.40)
-    else:
-        canvas = _build_atmospheric_stage(width, height, mood, hook, p)
-
-    # 4. Typography & topic-driven overlays composited cleanly onto an RGBA overlay layer
-    text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    od = ImageDraw.Draw(text_layer)
-
-    f_eyebrow = _load_font(26, serif=False)
-    f_title = _load_font(78, serif=True)
-    f_sub = _load_font(30, serif=False)
-    f_small = _load_font(22, serif=False)
-    f_tiny = _load_font(18, serif=False)
-
-    eyebrow = str(spec.get("eyebrow", "")).upper()
-    title = str(spec.get("title", "")).upper()
-    subtitle = str(spec.get("subtitle", ""))
-    badge = str(spec.get("source_badge", "")).upper()
-
-    if badge:
-        _draw_pill_label(od, (44, 34), badge, hook, subj, f_tiny)
-
-    reveal_a = int(min(1.0, p / 0.18 + 0.35) * 255)
-    oy = int((1.0 - min(1.0, p / 0.25)) * 16)
-
-    if renderer in ("historical_environment", "cosmic_diagram", "scientific_diagram"):
-        od.line([(92, 198 + oy), (220, 198 + oy)], fill=(*hook, reveal_a), width=4)
-        if eyebrow:
-            od.text((92, 152 + oy), eyebrow, fill=(*hook, reveal_a), font=f_eyebrow)
-        if title:
-            od.text((92, 214 + oy), title, fill=(*subj, reveal_a), font=f_title)
-        if subtitle:
-            od.text((92, 314 + oy), subtitle, fill=(*subj, int(reveal_a * 0.85)), font=f_sub)
-
-    elif renderer in ("kinetic_thesis", "data_timeline"):
-        if eyebrow:
-            od.text((120, 150 + oy), eyebrow, fill=(*hook, reveal_a), font=f_eyebrow)
-        if title:
-            od.text((120, 200 + oy), title, fill=(*subj, reveal_a), font=_load_font(64, serif=True))
-        milestones = spec.get("milestones", [])
-        if milestones:
-            y_line = 470
-            od.line([(120, y_line), (width - 120, y_line)], fill=(*subj, 70), width=3)
-            active_x = int(120 + (width - 240) * p)
-            od.line([(120, y_line), (active_x, y_line)], fill=(*hook, 240), width=5)
-            for idx, m in enumerate(milestones[:4]):
-                frac = float(m.get("pos", (idx + 0.5) / max(1, len(milestones))))
-                mx = int(120 + (width - 240) * frac)
-                lit = p >= frac * 0.85
-                col = hook if lit else subj
-                od.ellipse([mx - 10, y_line - 10, mx + 10, y_line + 10], fill=(*col, 240 if lit else 120))
-                od.text((mx - 70, y_line - 44), str(m.get("label", "")), fill=(*col, 240 if lit else 130), font=f_small)
-                od.text((mx - 70, y_line + 24), str(m.get("title", "")), fill=(*subj, 245 if lit else 120), font=f_small)
-                if m.get("detail"):
-                    od.text((mx - 70, y_line + 56), str(m.get("detail", "")), fill=(*subj, 190 if lit else 95), font=f_tiny)
-
-    elif renderer == "geographic_theater":
-        if eyebrow:
-            _draw_pill_label(od, (92, 120), eyebrow, hook, subj, f_small)
-        for lbl in spec.get("map_labels", [])[:6]:
-            lx = int(float(lbl.get("x", 0.5)) * width)
-            ly = int(float(lbl.get("y", 0.5)) * height)
-            _draw_pill_label(od, (lx, ly), str(lbl.get("text", "")), hook, subj, f_small)
-
-    elif renderer == "architectural_cutaway":
-        for idx, c in enumerate(spec.get("callouts", [])[:4]):
-            show_at = 0.08 + idx * 0.18
-            if p < show_at:
-                continue
-            cx = int(float(c.get("x", 0.2 + idx * 0.2)) * width)
-            cy = int(float(c.get("y", 0.35 + (idx % 2) * 0.2)) * height)
-            cw = 310
-            ch = 84
-            od.rounded_rectangle([cx, cy, cx + cw, cy + ch], radius=8, fill=(10, 12, 16, 220), outline=(*hook, 220), width=2)
-            od.text((cx + 16, cy + 14), str(c.get("label", "")).upper(), fill=(*hook, 250), font=f_small)
-            od.text((cx + 16, cy + 44), str(c.get("detail", "")), fill=(*subj, 235), font=f_tiny)
-
-    else:
-        if eyebrow:
-            od.text((120, 168 + oy), eyebrow, fill=(*hook, reveal_a), font=f_eyebrow)
-        if title:
-            od.text((120, 220 + oy), title, fill=(*subj, reveal_a), font=_load_font(64, serif=True))
-        cards = spec.get("cards", [])[:3]
-        if cards:
-            gap = 36
-            card_w = (width - 240 - gap * (len(cards) - 1)) // len(cards)
-            for i, card in enumerate(cards):
-                x0 = 120 + i * (card_w + gap)
-                y0 = 430
-                od.rounded_rectangle([x0, y0, x0 + card_w, y0 + 210], radius=12, fill=(18, 22, 28, 225), outline=(*hook, 175), width=2)
-                od.text((x0 + 24, y0 + 28), str(card.get("heading", "")).upper(), fill=(*hook, 245), font=f_small)
-                od.text((x0 + 24, y0 + 76), str(card.get("body", "")), fill=(*subj, 230), font=f_tiny)
-
-    # 5. Caption bar strictly outside camera transforms
-    _draw_caption_bar(od, width, height, caption, subj)
-    composited = Image.alpha_composite(canvas, text_layer)
-    return composited.convert("RGB")
+    """Backward-compatible wrapper mapping legacy renderer names to editorial treatments."""
+    mapping = {
+        "historical_environment": "full_frame_archival",
+        "cosmic_diagram": "subject_spotlight",
+        "scientific_diagram": "diagram_assembly",
+        "kinetic_thesis": "timeline_construction",
+        "data_timeline": "timeline_construction",
+        "geographic_theater": "map_route_overlay",
+        "architectural_cutaway": "annotated_evidence",
+    }
+    return render_editorial_shot(
+        treatment=mapping.get(renderer, "full_frame_archival"),
+        motion_profile="push_in",
+        spec=spec,
+        color_system=color_system,
+        progress=progress,
+        width=width,
+        height=height,
+        primary_plate=raw_plate,
+        caption=caption,
+    )
