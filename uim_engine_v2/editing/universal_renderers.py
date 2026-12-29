@@ -509,6 +509,12 @@ def render_semantic_action_frame(
         else:
             canvas = make_studio_canvas(width, height, base_rgb=mood, accent_rgb=hook)
 
+    # Suppress duplicate top-left title overlays when semantic plate already embeds its own title
+    has_embedded_title = bool(spec.get("has_embedded_title"))
+    if has_embedded_title and action_type in {"contextual_parallax_examine", "archival_examine_reconstruct"}:
+        eyebrow = ""
+        title = ""
+
     # Restrained kinetic typography strictly inside safe area
     if eyebrow and action_type != "data_counter_scale":
         text_boxes.append(

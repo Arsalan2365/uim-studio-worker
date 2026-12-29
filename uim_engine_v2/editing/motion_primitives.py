@@ -54,6 +54,54 @@ def _load_font(size: int, bold: bool = False, serif: bool = False, mono: bool = 
     return ImageFont.load_default()
 
 
+
+
+def wrap_words_to_width(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.ImageFont,
+    max_width: int,
+    max_lines: int = 2,
+) -> list[str]:
+    """Word-aware line wrapping measured against actual rendered pixel width (never cuts mid-word)."""
+    words = (text or "").split()
+    if not words:
+        return []
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        bb = draw.textbbox((0, 0), cand, font=font)
+        cw = bb[2] - bb[0]
+        if cw <= max_width or not cur:
+            cur = cand
+        else:
+            lines.append(cur)
+            if len(lines) >= max_lines:
+                break
+            cur = w
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    return lines
+
+
+
+
+def _apply_gentle_camera_drift(img: Image.Image, progress: float, max_zoom: float = 1.07, pan_x: float = 0.0) -> Image.Image:
+    """Subtle, continuous cinema camera push-in and horizontal drift across the active subject."""
+    w, h = img.size
+    p = clamp01(progress)
+    z = 1.0 + (max_zoom - 1.0) * p
+    cw = max(1, int(round(w / z)))
+    ch = max(1, int(round(h / z)))
+    max_ox = max(0, w - cw)
+    max_oy = max(0, h - ch)
+    ox = int(round(max_ox * (0.5 + pan_x * (p - 0.5))))
+    ox = max(0, min(max_ox, ox))
+    oy = int(round(max_oy * 0.5))
+    return img.crop((ox, oy, ox + cw, oy + ch)).resize((w, h), Image.Resampling.BILINEAR)
+
+
 def clamp01(t: float) -> float:
     return max(0.0, min(1.0, float(t)))
 
@@ -210,7 +258,7 @@ def apply_masked_reveal(
 ) -> Image.Image:
     """Reveal `overlay` over `base` using a smooth directional or circular mask."""
     w, h = base.size
-    p = ease_in_out_cubic(progress)
+    p = clamp01((progress - 0.02) / 0.94)  # continuous progression across full shot
     mask = Image.new("L", (w, h), 0)
     md = ImageDraw.Draw(mask)
     if direction == "left_to_right":
@@ -247,7 +295,7 @@ def compose_layered_parallax(
     direction: str = "right",
 ) -> Image.Image:
     """Compose true multi-plane parallax with distinct depth velocities."""
-    p = ease_in_out_cubic(progress)
+    p = clamp01((progress - 0.02) / 0.94)  # continuous progression across full shot
     sign = 1.0 if direction == "right" else -1.0
 
     def _shift_layer(img: Image.Image, scale: float, max_dx: float, max_dy: float) -> Image.Image:
@@ -313,7 +361,7 @@ def draw_before_after_wipe(
 ) -> Image.Image:
     """Synchronized horizontal split-screen wipe with crisp divider and labels."""
     w, h = before_img.size
-    p = ease_in_out_cubic(progress)
+    p = clamp01((progress - 0.02) / 0.94)  # continuous progression across full shot
     div_x = int(w * (0.12 + 0.76 * p))
     out = before_img.convert("RGBA").copy()
     aft = after_img.convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
@@ -374,7 +422,7 @@ def draw_mechanical_cutaway(
 
     reveal_p = ease_out_cubic(min(1.0, progress / 0.35))
     # Continuous smooth drive angle across shot
-    drive_turns = 1.15 * ease_in_out_cubic(progress)
+    drive_turns = 1.35 * clamp01(progress)  # continuous mechanical motion throughout shot
     ref_teeth = int(components[0].get("teeth", 24)) if components else 24
 
     gear_centers: list[tuple[float, float, float, str]] = []
@@ -442,9 +490,10 @@ def draw_mechanical_cutaway(
             d.text((bx + 6, by - 26), label, fill=(242, 244, 248, lbl_alpha), font=f_lbl)
             role = str(components[idx].get("role") or "")
             if role:
-                d.text((bx + 6, by + 6), role[:26], fill=(168, 178, 194, lbl_alpha), font=f_sub)
+                for li, line in enumerate(wrap_words_to_width(d, role, f_sub, 200, max_lines=2)):
+                    d.text((bx + 6, by + 6 + li * 16), line, fill=(168, 178, 194, lbl_alpha), font=f_sub)
 
-    return canvas
+    return _apply_gentle_camera_drift(canvas, progress, max_zoom=1.05, pan_x=0.20)
 
 
 def draw_map_route_frame(
@@ -506,7 +555,7 @@ def draw_map_route_frame(
         d.line(pts, fill=(210, 218, 228, 70), width=3)
 
     # Active animated trail
-    p = ease_in_out_cubic(progress)
+    p = clamp01((progress - 0.02) / 0.94)  # continuous progression across full shot
     drawn, head, heading = sample_polyline_path(pts, p)
     if len(drawn) >= 2:
         d.line(drawn, fill=(*accent_rgb, 245), width=5, joint="curve")
@@ -551,7 +600,7 @@ def draw_map_route_frame(
     if route_label:
         d.text((pad_l + 16, pad_t + 14), route_label.upper(), fill=(*accent_rgb, 235), font=f_mono)
 
-    return canvas
+    return _apply_gentle_camera_drift(canvas, progress, max_zoom=1.08, pan_x=-0.35)
 
 
 def draw_diagram_assembly(
@@ -594,6 +643,11 @@ def draw_diagram_assembly(
                     (tx - 12 * math.cos(ang - 0.45), ty - 12 * math.sin(ang - 0.45)),
                     (tx - 12 * math.cos(ang + 0.45), ty - 12 * math.sin(ang + 0.45)),
                 ], fill=(*teal_rgb, 240))
+                # Meaningful causal signal pulse traveling source -> target
+                flow_t = (progress * 2.2 - idx * 0.35) % 1.0
+                fx = p0[0] + (p1[0] - p0[0]) * flow_t
+                fy = p0[1] + (p1[1] - p0[1]) * flow_t
+                d.ellipse([fx - 5, fy - 5, fx + 5, fy + 5], fill=(*accent_rgb, 235))
 
     # Nodes drawn with scale settle
     for i, nd in enumerate(nodes):
@@ -602,17 +656,23 @@ def draw_diagram_assembly(
         np_val = spring_settle(clamp01((progress - i * 0.10) / 0.26))
         if np_val <= 0.02:
             continue
-        bw = int(190 * min(1.05, np_val))
-        bh = int(84 * min(1.05, np_val))
+        bw = int(250 * min(1.05, np_val))
+        bh = int(106 * min(1.05, np_val))
         x0, y0, x1, y1 = int(nx - bw / 2), int(ny - bh / 2), int(nx + bw / 2), int(ny + bh / 2)
         d.rounded_rectangle([x0, y0, x1, y1], radius=10, fill=(22, 28, 38, 242), outline=(*accent_rgb, 225), width=2)
         if np_val > 0.5:
-            lbl = str(nd.get("label") or nid)[:18]
-            sub = str(nd.get("detail") or "")[:22]
-            d.text((x0 + 14, y0 + 16), lbl, fill=(242, 244, 248, 250), font=f_lbl)
-            if sub:
-                d.text((x0 + 14, y0 + 48), sub, fill=(165, 178, 195, 220), font=f_sub)
-    return canvas
+            lbl_lines = wrap_words_to_width(d, str(nd.get("label") or nid), f_lbl, max(80, bw - 28), max_lines=2)
+            ly = y0 + 14
+            for line in lbl_lines:
+                d.text((x0 + 14, ly), line, fill=(242, 244, 248, 250), font=f_lbl)
+                ly += 24
+            sub_raw = str(nd.get("detail") or "")
+            if sub_raw:
+                sub_lines = wrap_words_to_width(d, sub_raw, f_sub, max(80, bw - 28), max_lines=2)
+                for sl in sub_lines:
+                    d.text((x0 + 14, ly + 4), sl, fill=(165, 178, 195, 220), font=f_sub)
+                    ly += 17
+    return _apply_gentle_camera_drift(canvas, progress, max_zoom=1.06, pan_x=0.25)
 
 
 def draw_timeline_construction(
@@ -633,21 +693,29 @@ def draw_timeline_construction(
     f_date = _load_font(22, bold=True, mono=True)
     f_ev = _load_font(18)
     n = max(1, len(events))
+    # Moving chronological playhead sweeping across the timeline axis for the full shot
+    ph_x = x0 + int((x1 - x0) * clamp01(progress))
+    d.line([(ph_x, y_axis - 18), (ph_x, y_axis + 18)], fill=(255, 255, 255, 225), width=3)
+    d.ellipse([ph_x - 6, y_axis - 6, ph_x + 6, y_axis + 6], fill=(255, 255, 255, 245))
+
+    max_col_w = max(170, min(280, int((x1 - x0) / max(1.6, n * 0.65))))
     for i, ev in enumerate(events):
         ex = x0 + int((x1 - x0) * (i / max(1, n - 1)))
-        ep = clamp01((progress - i * 0.14) / 0.24)
+        ep = clamp01((progress - i * 0.12) / 0.22)
         if ep <= 0.02:
             continue
         a = int(250 * ep)
         up = -1 if i % 2 == 0 else 1
-        d.line([(ex, y_axis), (ex, y_axis + up * 48)], fill=(*accent_rgb, a), width=2)
+        d.line([(ex, y_axis), (ex, y_axis + up * 52)], fill=(*accent_rgb, a), width=2)
         d.ellipse([ex - 8, y_axis - 8, ex + 8, y_axis + 8], fill=(*accent_rgb, a), outline=(12, 15, 21, a), width=2)
-        dt_lbl = str(ev.get("date") or "")[:14]
-        ev_lbl = str(ev.get("label") or ev.get("event") or "")[:30]
-        ty = y_axis + up * 96 - (18 if up < 0 else 0)
-        d.text((max(40, ex - 60), ty - 24), dt_lbl, fill=(*accent_rgb, a), font=f_date)
-        d.text((max(40, ex - 60), ty + 4), ev_lbl, fill=(238, 240, 244, a), font=f_ev)
-    return canvas
+        dt_lbl = str(ev.get("date") or "")
+        ev_raw = str(ev.get("label") or ev.get("event") or "")
+        tx = max(int(width * 0.06), min(int(width * 0.94) - max_col_w, ex - max_col_w // 2))
+        ty = y_axis + (up * 118 if up < 0 else 66)
+        d.text((tx, ty), dt_lbl, fill=(*accent_rgb, a), font=f_date)
+        for li, line in enumerate(wrap_words_to_width(d, ev_raw, f_ev, max_col_w, max_lines=2)):
+            d.text((tx, ty + 28 + li * 22), line, fill=(238, 240, 244, a), font=f_ev)
+    return _apply_gentle_camera_drift(canvas, progress, max_zoom=1.06, pan_x=0.35)
 
 
 def draw_scale_transition(
@@ -686,7 +754,8 @@ def draw_scale_transition(
         col = accent_rgb if i == len(scale_items) - 1 else secondary_rgb
 
         label = str(it.get("label") or f"Item {i + 1}")
-        d.text((int(width * 0.07), y + bh // 2 - 12), label[:20], fill=(235, 238, 242, 245), font=f_lbl)
+        for li, ll in enumerate(wrap_words_to_width(d, label, f_lbl, int(width * 0.15), max_lines=2)):
+            d.text((int(width * 0.07), y + bh // 2 - 14 + li * 22), ll, fill=(235, 238, 242, 245), font=f_lbl)
         d.rounded_rectangle([left_x, y, left_x + bar_max_w, y + bh], radius=6, fill=(24, 30, 40, 180))
         if bw > 2:
             d.rounded_rectangle([left_x, y, left_x + bw, y + bh], radius=6, fill=(*col, 245))
@@ -694,4 +763,4 @@ def draw_scale_transition(
         val_txt = f"{shown_val:,.1f} {u_txt}".strip() if (abs(val - round(val)) > 1e-6) else f"{shown_val:,.0f} {u_txt}".strip()
         d.text((left_x + bw + 16, y + bh // 2 - 14), val_txt, fill=(*col, 250), font=f_val)
 
-    return canvas
+    return _apply_gentle_camera_drift(canvas, progress, max_zoom=1.05, pan_x=0.20)

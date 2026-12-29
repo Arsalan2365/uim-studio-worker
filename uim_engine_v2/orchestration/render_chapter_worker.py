@@ -131,6 +131,12 @@ def render_single_chapter(
         n_frames = max(1, int(round(shot_dur * fps)))
         prim_key = sh.get("primary_asset")
         prim_img = loaded_images.get(prim_key) if prim_key else None
+        prim_meta = next((a for a in (chapter.get("assets") or []) if a.get("rel_path") == prim_key), {})
+        has_embedded_title = bool(
+            prim_meta.get("is_semantic_visual")
+            or prim_meta.get("source_provider") == "evidence_grounded_semantic_plate"
+            or "semantic" in str(prim_key or "").lower()
+        )
         sec_imgs = [loaded_images[k] for k in (sh.get("secondary_assets") or []) if k in loaded_images]
 
         spec = {
@@ -148,6 +154,7 @@ def render_single_chapter(
             "stamp_label": sh.get("stamp_label"),
             "focus_phrase": sh.get("focus_phrase"),
             "focus_index": sh.get("focus_index", 0),
+            "has_embedded_title": has_embedded_title,
         }
         treatment = str(sh.get("treatment", "full_frame_archival"))
         motion_profile = str(sh.get("motion_profile") or sh.get("motion") or "gentle_push")
