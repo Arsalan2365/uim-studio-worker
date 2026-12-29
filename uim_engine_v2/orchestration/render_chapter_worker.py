@@ -202,6 +202,106 @@ def render_single_chapter(
     return qa
 
 
+def dispatch_executable_shot_frame(
+    *,
+    shot: dict[str, Any],
+    color_system: Any,
+    progress: float,
+    width: int,
+    height: int,
+    primary_plate: Image.Image | None = None,
+    secondary_plates: list[Image.Image] | None = None,
+    badge_override: str | None = None,
+    seed: int = 17,
+) -> tuple[Image.Image, str, str]:
+    """Phase 3.15 dispatcher routing a `uim.executable_scene_plan.v1` shot to existing renderers.
+
+    Dispatches cleanly to:
+      - Phase 3.11 `cinematic/renderer_3d.py` for 3D & physical simulation shots
+      - Existing `render_editorial_shot` for archival, map, editorial 2D & typography shots
+    Preserves all existing renderers untouched and reports exact backend used.
+    """
+    from ..cinematic.renderer_3d import (
+        render_engineering_gear_3d,
+        render_hybrid_cinematic_scene,
+        render_science_wave_field_3d,
+        render_space_planet_3d,
+    )
+
+    compat = shot.get("renderer_compat") or {}
+    p311 = compat.get("phase311") or {}
+    p312 = compat.get("phase312") or {}
+    technique = str(shot.get("visual_technique") or "editorial_2d")
+    prov = shot.get("provenance") or {}
+    scene_id_3d = str(p312.get("threejs_scene_id") or p311.get("style_category") or "").lower()
+    requested_backend = str(p312.get("render_backend") or shot.get("render_backend") or "")
+    disclosure = str(prov.get("disclosure_tag") or "")
+
+    if technique in ("scene_3d", "physical_simulation"):
+        note = ""
+        if requested_backend == "threejs":
+            note = (
+                f"threejs_scene_id='{scene_id_3d}' dispatched to CPU Phase 3.11 renderer "
+                "(headless WebGL POC remains isolated; zero rebuilt renderers)."
+            )
+        if technique == "physical_simulation":
+            img = render_science_wave_field_3d(width=width, height=height, progress=progress, seed=seed)
+            return img.convert("RGB"), "phase311_science_wave_field_3d", note
+        if scene_id_3d == "engineering" or "gear" in str(shot.get("description") or "").lower():
+            img = render_engineering_gear_3d(width=width, height=height, progress=progress, seed=seed)
+            return img.convert("RGB"), "phase311_engineering_gear_3d", note
+        if scene_id_3d == "space" or "orbit" in str(shot.get("description") or "").lower():
+            img = render_space_planet_3d(width=width, height=height, progress=progress, seed=seed)
+            return img.convert("RGB"), "phase311_space_planet_3d", note
+        if scene_id_3d == "science":
+            img = render_science_wave_field_3d(width=width, height=height, progress=progress, seed=seed)
+            return img.convert("RGB"), "phase311_science_wave_field_3d", note
+        if primary_plate is not None:
+            img = render_hybrid_cinematic_scene(
+                primary_plate,
+                category_label=str(p311.get("style_category") or "HISTORY").upper(),
+                disclosure=disclosure or "CINEMATIC RECONSTRUCTION",
+                grade_id=str(p311.get("color_grade_id") or "history_warm_museum"),
+                width=width,
+                height=height,
+                seed=seed,
+            )
+            return img.convert("RGB"), "phase311_hybrid_cinematic", note
+
+    # Archival, map, editorial_2d, and typography route directly to existing editorial renderer
+    badge = badge_override or (
+        "VERIFIED ARCHIVE"
+        if prov.get("source_type") == "archival_real"
+        else ("PROCEDURAL VISUALIZATION" if prov.get("is_ai_reconstruction") else "EDITORIAL")
+    )
+    spec = {
+        "eyebrow": str(shot.get("visual_technique") or "SCENE").replace("_", " ").upper(),
+        "title": str(shot.get("title") or shot.get("chapter_title") or ""),
+        "subtitle": "",
+        "caption": str(shot.get("description") or ""),
+        "badge": badge,
+        "beat_excerpt": str(shot.get("description") or ""),
+        "focal_x": 0.5,
+        "focal_y": 0.5,
+        "visual_action": shot.get("visual_action"),
+        "has_embedded_title": False,
+    }
+    img = render_editorial_shot(
+        treatment=str(shot.get("treatment") or "full_frame_archival"),
+        motion_profile=str(shot.get("motion_profile") or "gentle_push"),
+        spec=spec,
+        color_system=color_system,
+        progress=progress,
+        width=width,
+        height=height,
+        primary_plate=primary_plate,
+        secondary_plates=secondary_plates or [],
+        focal_point=(0.5, 0.5),
+        caption=str(shot.get("description") or ""),
+    )
+    return img.convert("RGB"), "editorial_renderer", ""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Phase 3.9 parallel CPU chapter render worker (zero Gemini calls).")
     ap.add_argument("--plan-dir", required=True)
