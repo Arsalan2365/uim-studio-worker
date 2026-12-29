@@ -35,13 +35,13 @@ from uim_engine_v2.orchestration import (
     load_episode_state,
     run_resumable_chapters,
     save_episode_state,
-    write_concat_list,
 )
+from uim_engine_v2.orchestration.longform_orchestrator import write_concat_list
 from uim_engine_v2.planning import plan_duration_allocation, plan_topic_documentary
 from uim_engine_v2.qa import evaluate_documentary_quality_gates
 from uim_engine_v2.routing.specialist_router import (
     FORBIDDEN_PAID_MODELS,
-    VERIFIED_FREE_MODELS,
+    MODEL_REGISTRY,
     choose_transcription_backend,
 )
 
@@ -292,12 +292,14 @@ def run_universal_episode(
     (output_dir / "duration_plan.json").write_text(json.dumps(dur_plan.to_dict(), indent=2), encoding="utf-8")
 
     # 2. Free-tier routing manifest
-    tx_backend, tx_reason = choose_transcription_backend(prefer_local=True)
+    tx_choice = choose_transcription_backend(prefer_local=True)
+    tx_backend = tx_choice[0] if isinstance(tx_choice, tuple) else tx_choice.get('backend', str(tx_choice))
+    tx_reason = tx_choice[1] if isinstance(tx_choice, tuple) else tx_choice.get('reason', '')
     routing_manifest = {
         "phase": "3.8.1",
         "episode_id": episode_id,
         "free_only_enforced": True,
-        "verified_free_model_count": len(VERIFIED_FREE_MODELS),
+        "verified_free_model_count": len(MODEL_REGISTRY),
         "forbidden_paid_model_count": len(FORBIDDEN_PAID_MODELS),
         "transcription_backend": tx_backend,
         "transcription_reason": tx_reason,
