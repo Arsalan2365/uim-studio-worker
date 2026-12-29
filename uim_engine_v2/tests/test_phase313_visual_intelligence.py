@@ -320,6 +320,36 @@ class TestPhase313VisualIntelligence(unittest.TestCase):
         self.assertIn("generic_phrase", rules)
         self.assertIn("transition_monotony", rules)
 
+    def test_severity_guard_prevents_mean_masking(self) -> None:
+        # Clean plan stays 'strong' without guard firing
+        clean = {"category": "science", "chapters": [{"chapter_id": "c01", "shots": _clone_rich_shots(6)}]}
+        rc = score_slideshow_risk(clean)
+        self.assertEqual(rc["verdict"], "strong")
+        self.assertFalse(rc["severity_guard_triggered"])
+
+        # All 6 decorative filler shots: avg is only 0.83, but max dim is 5.0 -> must NOT be 'strong'
+        deco_shots = _clone_rich_shots(6)
+        for s in deco_shots:
+            s["description"] = "Abstract background geometric filler with ambient gradient."
+            s.pop("primary_asset", None)
+            s.pop("evidence_refs", None)
+        rd = score_slideshow_risk({"category": "science", "chapters": [{"chapter_id": "c01", "shots": deco_shots}]})
+        self.assertEqual(rd["average_score"], 0.83)
+        self.assertEqual(rd["raw_average_verdict"], "strong")
+        self.assertTrue(rd["severity_guard_triggered"])
+        self.assertEqual(rd["max_dimension_name"], "decorative_visuals")
+        self.assertEqual(rd["max_dimension_score"], 5.0)
+        self.assertEqual(rd["verdict"], "high_risk")
+        self.assertEqual(len(rd["dimensions"]), 6)
+
+        # Moderate single-dimension risk (4/6 text cards in space -> dim5 ~2.78) floors at 'acceptable'
+        mod_text = _clone_rich_shots(6)
+        for i in (0, 2, 4, 5):
+            mod_text[i]["treatment"] = "text_card"
+        rm = score_slideshow_risk({"category": "space", "chapters": [{"chapter_id": "c01", "shots": mod_text}]})
+        self.assertGreaterEqual(rm["max_dimension_score"], 2.5)
+        self.assertIn(rm["verdict"], ("acceptable", "revise", "high_risk"))
+
     def test_malformed_plans_do_not_crash(self) -> None:
         for bad in (None, {}, [], "not a dict", {"chapters": ["bad", {"shots": [123]}]}):
             rep = evaluate_plan_preflight(bad)

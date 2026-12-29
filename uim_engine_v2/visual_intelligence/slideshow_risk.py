@@ -69,6 +69,9 @@ def _clamp(val: float, lo: float = 0.0, hi: float = 5.0) -> float:
     return max(lo, min(hi, float(val)))
 
 
+_VERDICT_ORDER = ("strong", "acceptable", "revise", "high_risk")
+
+
 def _verdict_from_score(avg: float) -> str:
     if avg < 2.0:
         return "strong"
@@ -77,6 +80,55 @@ def _verdict_from_score(avg: float) -> str:
     if avg < 4.0:
         return "revise"
     return "high_risk"
+
+
+def _severity_aware_verdict(
+    avg: float,
+    dimensions: dict[str, dict[str, Any]],
+) -> tuple[str, str, bool, str, float, str]:
+    """Prevent arithmetic-mean masking when a single dimension fails severely.
+
+    Keeps the raw unweighted mean verdict visible alongside any floor imposed
+    by the highest-scoring risk dimension.
+    """
+    raw_verdict = _verdict_from_score(avg)
+    if not dimensions:
+        return raw_verdict, raw_verdict, False, "", 0.0, f"average={avg:.2f}"
+
+    max_dim_name, max_dim_obj = max(
+        dimensions.items(), key=lambda kv: float(kv[1].get("score", 0.0))
+    )
+    max_score = float(max_dim_obj.get("score", 0.0))
+
+    guard_verdict = "strong"
+    guard_threshold = None
+    if max_score >= 4.5:
+        guard_verdict = "high_risk"
+        guard_threshold = 4.5
+    elif max_score >= 3.5:
+        guard_verdict = "revise"
+        guard_threshold = 3.5
+    elif max_score >= 2.5:
+        guard_verdict = "acceptable"
+        guard_threshold = 2.5
+
+    if _VERDICT_ORDER.index(guard_verdict) > _VERDICT_ORDER.index(raw_verdict):
+        return (
+            guard_verdict,
+            raw_verdict,
+            True,
+            max_dim_name,
+            round(max_score, 2),
+            f"max_dimension_guard: {max_dim_name}={max_score:.2f} (>= {guard_threshold:.1f}) overrides average={avg:.2f} ({raw_verdict}).",
+        )
+    return (
+        raw_verdict,
+        raw_verdict,
+        False,
+        max_dim_name,
+        round(max_score, 2),
+        f"average={avg:.2f} (max_dimension: {max_dim_name}={max_score:.2f}).",
+    )
 
 
 def normalize_plan_shots(plan: Any) -> tuple[str, list[dict[str, Any]], list[str]]:
@@ -622,6 +674,9 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
     }
 
     avg_score = sum(d["score"] for d in dimensions.values()) / len(dimensions)
+    verdict, raw_avg_verdict, guard_triggered, max_dim_name, max_dim_score, verdict_reason = (
+        _severity_aware_verdict(avg_score, dimensions)
+    )
     per_scene = [
         {
             "shot_id": s["shot_id"],
@@ -656,7 +711,12 @@ def score_slideshow_risk(plan: Any, *, genre: str | None = None) -> dict[str, An
         "genre": eff_genre,
         "shot_count": n,
         "average_score": round(avg_score, 2),
-        "verdict": _verdict_from_score(avg_score),
+        "raw_average_verdict": raw_avg_verdict,
+        "max_dimension_name": max_dim_name,
+        "max_dimension_score": max_dim_score,
+        "severity_guard_triggered": guard_triggered,
+        "verdict": verdict,
+        "verdict_reason": verdict_reason,
         "dimensions": dimensions,
         "problem_shots": problem_shots,
         "per_scene": per_scene,
