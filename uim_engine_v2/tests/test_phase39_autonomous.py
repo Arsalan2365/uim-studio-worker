@@ -232,5 +232,14 @@ class TestPhase39Autonomous(unittest.TestCase):
         self.assertEqual(im.size, (320, 180))
         self.assertEqual(im.mode, "RGB")
 
+
+    def test_all_phase39_entrypoints_import_cleanly(self) -> None:
+        import uim_engine_v2.autonomous.plan_cli
+        import uim_engine_v2.orchestration.render_chapter_worker
+        import uim_engine_v2.orchestration.stitch_and_mix
+        self.assertTrue(callable(uim_engine_v2.orchestration.stitch_and_mix.stitch_mix_and_qa))
+        self.assertTrue(callable(uim_engine_v2.orchestration.render_chapter_worker.render_single_chapter))
+        self.assertTrue(callable(uim_engine_v2.autonomous.plan_cli.main))
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from ..audio.audio_pipeline import generate_ambient_bed_wav, mix_narration_and_music
-from ..qa.freeze_analyzer import analyze_video_freezes
+from ..qa.freeze_analyzer import measure_motion_and_freezes
 from ..qa.viewer_experience import evaluate_viewer_experience
 
 
@@ -166,7 +166,7 @@ def stitch_mix_and_qa(
     stitched_raw.unlink(missing_ok=True)
 
     master_info = _probe_streams(master_mp4)
-    freeze_report = analyze_video_freezes(master_mp4, fps=2.0)
+    freeze_report = measure_motion_and_freezes(master_mp4, sample_fps=2.0)
 
     # Flatten all shots from canonical plan for Viewer Experience QA
     all_shots = [s for ch in chapters for s in (ch.get("shots") or [])]
