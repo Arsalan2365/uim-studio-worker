@@ -1,13 +1,22 @@
 import * as THREE from "./vendor/three.module.min.js";
 
 /*
- * UniverseInMinute Studio — Phase 3.12 Direct Three.js Cinematic Prototype
+ * UniverseInMinute Studio — Phase 3.12.1 Direct Three.js Cinematic Prototype
  * 5 genuinely animated 3D scenes driven strictly by deterministic time tSec.
  * Zero requestAnimationFrame, zero Date.now(), zero external image assets.
+ *
+ * Phase 3.12.1 visual polish fixes:
+ *   1. SPACE: True 3D spherical FBM noise (no vertical stripes / UV seam),
+ *      realistic ocean roughness (no plastic glare), pulled-back framing.
+ *   2. HISTORY: Soft radial-alpha circular dust sprites + twilight sky horizon dome.
+ *   3. MYSTERY: Soft radial-alpha dust sprites + articulated brass banker lamp
+ *      with curved glass shade, brass collar, finial, and aligned volumetric beam.
+ *   4. ENGINEERING: Pulled-back framing & enlarged steel backplate so brass master,
+ *      titanium pinion, and bronze idler gears remain 100% unclipped 0–6s.
  */
 
 // ---------------------------------------------------------------------------
-// Deterministic PRNG (Mulberry32)
+// Deterministic PRNG & 2D/3D Smooth Value Noise
 // ---------------------------------------------------------------------------
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -53,6 +62,60 @@ function fbm(x, y, octaves = 4, seed = 1337) {
   return val;
 }
 
+function hash3(x, y, z, seed = 1337) {
+  let h =
+    Math.imul(x, 374761393) +
+    Math.imul(y, 668265263) +
+    Math.imul(z, 2147483647) +
+    Math.imul(seed, 1442695041);
+  h = (h ^ (h >>> 13)) >>> 0;
+  h = Math.imul(h, 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function smoothNoise3(x, y, z, seed = 1337) {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const zi = Math.floor(z);
+  const xf = x - xi;
+  const yf = y - yi;
+  const zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const w = zf * zf * (3 - 2 * zf);
+
+  const c000 = hash3(xi, yi, zi, seed);
+  const c100 = hash3(xi + 1, yi, zi, seed);
+  const c010 = hash3(xi, yi + 1, zi, seed);
+  const c110 = hash3(xi + 1, yi + 1, zi, seed);
+  const c001 = hash3(xi, yi, zi + 1, seed);
+  const c101 = hash3(xi + 1, yi, zi + 1, seed);
+  const c011 = hash3(xi, yi + 1, zi + 1, seed);
+  const c111 = hash3(xi + 1, yi + 1, zi + 1, seed);
+
+  const x00 = c000 + (c100 - c000) * u;
+  const x10 = c010 + (c110 - c010) * u;
+  const x01 = c001 + (c101 - c001) * u;
+  const x11 = c011 + (c111 - c011) * u;
+  const y0 = x00 + (x10 - x00) * v;
+  const y1 = x01 + (x11 - x01) * v;
+  return y0 + (y1 - y0) * w;
+}
+
+function fbm3(x, y, z, octaves = 5, seed = 1337) {
+  let val = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    val += amp * smoothNoise3(x * freq, y * freq, z * freq, seed + i * 131);
+    norm += amp;
+    freq *= 2.04;
+    amp *= 0.5;
+  }
+  return val / norm;
+}
+
 function makeCanvas(w, h) {
   const c = document.createElement("canvas");
   c.width = w;
@@ -66,6 +129,24 @@ function makeTex(canvas, isColor = true, repeatX = 1, repeatY = 1) {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Radial-alpha soft circular dust sprite (eliminates square pixel particles)
+function makeSoftParticleTexture(size = 64) {
+  const c = makeCanvas(size, size);
+  const ctx = c.getContext("2d");
+  const r = size / 2;
+  const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
+  grad.addColorStop(0.0, "rgba(255, 248, 232, 1.0)");
+  grad.addColorStop(0.28, "rgba(255, 232, 195, 0.72)");
+  grad.addColorStop(0.62, "rgba(255, 212, 155, 0.22)");
+  grad.addColorStop(1.0, "rgba(255, 200, 140, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -88,10 +169,9 @@ function makeStoneTextures(seed = 11, size = 256) {
     for (let x = 0; x < size; x++) {
       const idx = (y * size + x) * 4;
       const n = fbm(x / 32, y / 32, 4, seed);
-      const veins = Math.sin((y / 18) + n * 4.5) * 0.5 + 0.5;
+      const veins = Math.sin(y / 18 + n * 4.5) * 0.5 + 0.5;
       const crack = Math.abs(fbm(x / 20, y / 20, 3, seed + 55) - 0.5) < 0.015 ? -0.35 : 0;
       const v = Math.max(0, Math.min(1, 0.52 + 0.24 * n + 0.14 * veins + crack));
-      // Warm ancient travertine limestone
       ci.data[idx] = Math.round(158 + 72 * v);
       ci.data[idx + 1] = Math.round(138 + 64 * v);
       ci.data[idx + 2] = Math.round(108 + 52 * v);
@@ -99,7 +179,7 @@ function makeStoneTextures(seed = 11, size = 256) {
       const bv = Math.round(v * 255);
       bi.data[idx] = bi.data[idx + 1] = bi.data[idx + 2] = bv;
       bi.data[idx + 3] = 255;
-      const rv = Math.round((0.72 + (1 - v) * 0.24) * 255);
+      const rv = Math.round((0.74 + (1 - v) * 0.22) * 255);
       ri.data[idx] = ri.data[idx + 1] = ri.data[idx + 2] = rv;
       ri.data[idx + 3] = 255;
     }
@@ -168,8 +248,8 @@ function makeWoodTextures(seed = 42, size = 256) {
     for (let x = 0; x < size; x++) {
       const idx = (y * size + x) * 4;
       const n = fbm(x / 60, y / 10, 4, seed);
-      const ring = Math.sin((y / 6.5) + n * 7.0) * 0.5 + 0.5;
-      const v = 0.25 + 0.55 * ring + 0.20 * n;
+      const ring = Math.sin(y / 6.5 + n * 7.0) * 0.5 + 0.5;
+      const v = 0.25 + 0.55 * ring + 0.2 * n;
       ci.data[idx] = Math.round(52 + 48 * v);
       ci.data[idx + 1] = Math.round(31 + 28 * v);
       ci.data[idx + 2] = Math.round(19 + 15 * v);
@@ -192,6 +272,7 @@ function makeWoodTextures(seed = 42, size = 256) {
   };
 }
 
+// Seamless true 3D spherical planet generator (eliminates stripes & UV seams)
 function makePlanetTextures(w = 512, h = 256) {
   const col = makeCanvas(w, h);
   const bmp = makeCanvas(w, h);
@@ -206,57 +287,111 @@ function makePlanetTextures(w = 512, h = 256) {
   const ri = rc.createImageData(w, h);
   const di = dc.createImageData(w, h);
 
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+
   for (let y = 0; y < h; y++) {
     const lat = (y / h - 0.5) * Math.PI;
-    const pole = Math.abs(Math.sin(lat));
+    const cosLat = Math.cos(lat);
+    const sinLat = Math.sin(lat);
+    const absLat = Math.abs(sinLat);
+
     for (let x = 0; x < w; x++) {
       const idx = (y * w + x) * 4;
       const lon = (x / w) * Math.PI * 2;
-      // Seamless cylindrical projection via cos/sin mapping
-      const nx = Math.cos(lon) * 1.4 + 2.5;
-      const nz = Math.sin(lon) * 1.4 + 2.5;
-      const elev = fbm(nx + Math.sin(lat) * 0.6, nz + y / 45, 5, 101);
-      const moisture = fbm(nx * 1.5, nz * 1.5 + 4.1, 4, 202);
-      const cloud = fbm(nx * 2.1 + 1.3, nz * 2.1 + y / 34, 4, 303);
+      // Exact 3D unit sphere vector -> zero seams, zero vertical striping
+      const sx = cosLat * Math.cos(lon);
+      const sy = sinLat;
+      const sz = cosLat * Math.sin(lon);
+
+      const warp = (fbm3(sx * 1.9 + 1.1, sy * 1.9, sz * 1.9 + 2.3, 3, 51) - 0.5) * 0.48;
+      const elev = fbm3(sx * 2.15 + warp, sy * 2.15 - warp * 0.6, sz * 2.15 + warp, 5, 101);
+      const ridge = 1.0 - Math.abs(fbm3(sx * 4.5, sy * 4.5, sz * 4.5, 4, 151) * 2.0 - 1.0);
+      const moisture = fbm3(sx * 2.6 + 5.2, sy * 2.8 - 1.7, sz * 2.6 + 3.4, 4, 202);
+      const cloud = fbm3(sx * 3.1 - 2.2, sy * 4.4 + 0.9, sz * 3.1 + 1.5, 4, 303);
+
+      // Natural subtropical aridity band (~20-32 deg latitude) modulated by 3D noise
+      const subtropicalArid = Math.exp(-Math.pow((absLat - 0.36) / 0.19, 2));
+      const aridity = clamp01(subtropicalArid * 0.65 + (0.6 - moisture) * 0.85);
 
       let r, g, b, rough, bump;
-      if (pole > 0.87 + (elev - 0.5) * 0.14) {
+      const iceThreshold = 0.85 + (elev - 0.5) * 0.12 - (moisture - 0.5) * 0.08;
+
+      if (absLat > iceThreshold) {
         // Polar ice cap
-        r = 228; g = 236; b = 246;
-        rough = 195; bump = 160;
-      } else if (elev < 0.50) {
-        // Ocean depth gradient
-        const d = elev / 0.50;
-        r = Math.round(10 + 18 * d);
-        g = Math.round(32 + 58 * d);
-        b = Math.round(78 + 86 * d);
-        rough = 62; bump = 20;
+        const shade = 0.88 + 0.12 * elev;
+        r = Math.round(212 * shade);
+        g = Math.round(224 * shade);
+        b = Math.round(238 * shade);
+        rough = 218;
+        bump = 150;
+      } else if (elev < 0.495) {
+        // Ocean: deep abyssal blue -> turquoise coastal shelf
+        const t = clamp01(elev / 0.495);
+        const shallow = Math.pow(t, 4.0);
+        r = Math.round(lerp(8, 28, shallow));
+        g = Math.round(lerp(24, 92, shallow));
+        b = Math.round(lerp(62, 134, shallow));
+        // Higher roughness prevents harsh plastic mirror dot while keeping subtle sheen
+        rough = 166;
+        bump = 24;
       } else {
-        // Continents: coast, forest, desert, alpine peaks
-        const hgt = (elev - 0.50) / 0.50;
-        if (hgt > 0.66) {
-          r = 162; g = 156; b = 148; rough = 225;
-        } else if (moisture < 0.44) {
-          r = Math.round(166 + 34 * hgt);
-          g = Math.round(138 + 26 * hgt);
-          b = Math.round(92 + 16 * hgt);
-          rough = 215;
-        } else {
-          r = Math.round(46 + 44 * hgt);
-          g = Math.round(86 + 32 * hgt);
-          b = Math.round(42 + 18 * hgt);
-          rough = 205;
+        // Continent biome blending
+        const hgt = clamp01((elev - 0.495) / 0.505);
+        const mountain = clamp01((hgt + ridge * 0.28 - 0.52) * 2.4);
+
+        // Forest green -> olive savanna -> warm ochre desert
+        const vegR = lerp(38, 166, aridity);
+        const vegG = lerp(74, 140, aridity);
+        const vegB = lerp(40, 96, aridity);
+
+        // Micro-variation from 3D moisture & elevation
+        const varTone = 0.86 + 0.26 * (moisture - 0.5) + 0.18 * hgt;
+        r = vegR * varTone;
+        g = vegG * varTone;
+        b = vegB * varTone;
+
+        // Subtle alpine rock/snow blend
+        r = lerp(r, 152, mountain * 0.72);
+        g = lerp(g, 148, mountain * 0.72);
+        b = lerp(b, 144, mountain * 0.72);
+
+        if (hgt > 0.78 && absLat > 0.35) {
+          const snow = clamp01((hgt - 0.78) * 5.0);
+          r = lerp(r, 224, snow);
+          g = lerp(g, 230, snow);
+          b = lerp(b, 236, snow);
         }
-        bump = Math.round(90 + hgt * 165);
+
+        // Sandy coastal tint
+        if (hgt < 0.045) {
+          const beach = 1.0 - hgt / 0.045;
+          r = lerp(r, 152, beach * 0.55);
+          g = lerp(g, 140, beach * 0.55);
+          b = lerp(b, 108, beach * 0.55);
+        }
+
+        r = Math.max(0, Math.min(255, Math.round(r)));
+        g = Math.max(0, Math.min(255, Math.round(g)));
+        b = Math.max(0, Math.min(255, Math.round(b)));
+        rough = Math.round(lerp(208, 240, mountain));
+        bump = Math.round(85 + clamp01(hgt * 0.75 + ridge * 0.35) * 170);
       }
 
-      ci.data[idx] = r; ci.data[idx + 1] = g; ci.data[idx + 2] = b; ci.data[idx + 3] = 255;
-      bi.data[idx] = bi.data[idx + 1] = bi.data[idx + 2] = bump; bi.data[idx + 3] = 255;
-      ri.data[idx] = ri.data[idx + 1] = ri.data[idx + 2] = rough; ri.data[idx + 3] = 255;
+      ci.data[idx] = r;
+      ci.data[idx + 1] = g;
+      ci.data[idx + 2] = b;
+      ci.data[idx + 3] = 255;
+      bi.data[idx] = bi.data[idx + 1] = bi.data[idx + 2] = bump;
+      bi.data[idx + 3] = 255;
+      ri.data[idx] = ri.data[idx + 1] = ri.data[idx + 2] = rough;
+      ri.data[idx + 3] = 255;
 
-      const ca = Math.max(0, Math.min(1, (cloud - 0.48) * 3.1));
-      di.data[idx] = 238; di.data[idx + 1] = 244; di.data[idx + 2] = 255;
-      di.data[idx + 3] = Math.round(ca * 210);
+      const ca = clamp01((cloud - 0.49) * 3.0);
+      di.data[idx] = 236;
+      di.data[idx + 1] = 242;
+      di.data[idx + 2] = 252;
+      di.data[idx + 3] = Math.round(ca * 195);
     }
   }
   cc.putImageData(ci, 0, 0);
@@ -345,14 +480,53 @@ function createGearGeometry(teeth, moduleSize, thickness, holeRadius, spokeCount
 }
 
 // ---------------------------------------------------------------------------
-// SCENE 1: HISTORY — Ancient Travertine Temple Colonnade & Warm Dust
+// SCENE 1: HISTORY — Ancient Travertine Colonnade, Horizon Sky & Soft Dust
 // ---------------------------------------------------------------------------
-function buildHistoryScene(aspect) {
+function buildHistoryScene(aspect, softDustTex) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1b1510);
-  scene.fog = new THREE.FogExp2(0x281e15, 0.042);
+  scene.fog = new THREE.FogExp2(0x2d2117, 0.032);
 
-  const camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 120);
+  const camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 140);
+
+  // Atmospheric twilight horizon gradient sky dome behind the rear arch
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(72, 32, 20),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uHorizon: { value: new THREE.Color(0x8e5630) },
+        uMid: { value: new THREE.Color(0x2a242c) },
+        uZenith: { value: new THREE.Color(0x0d1220) },
+        uSunDir: { value: new THREE.Vector3(-0.72, 0.24, -0.65).normalize() },
+      },
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uHorizon;
+        uniform vec3 uMid;
+        uniform vec3 uZenith;
+        uniform vec3 uSunDir;
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, 0.0, 1.0);
+          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
+          col = mix(col, uZenith, smoothstep(0.20, 0.72, h));
+          float glow = pow(max(dot(normalize(vWorldDir), uSunDir), 0.0), 8.0);
+          col += vec3(0.45, 0.24, 0.08) * glow * smoothstep(0.65, 0.0, h);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    })
+  );
+  scene.add(skyDome);
 
   const stone = makeStoneTextures(11, 256);
   const stoneMat = new THREE.MeshStandardMaterial({
@@ -385,7 +559,7 @@ function buildHistoryScene(aspect) {
   }
   const baseY = 0.84;
 
-  // Fluted Doric columns + capitals on left & right rows
+  // Fluted Doric columns + capitals
   const colGeo = new THREE.CylinderGeometry(0.42, 0.52, 5.4, 20, 1);
   const capGeo = new THREE.BoxGeometry(1.18, 0.26, 1.18);
   const ringGeo = new THREE.TorusGeometry(0.48, 0.07, 10, 20);
@@ -394,7 +568,6 @@ function buildHistoryScene(aspect) {
     const z = 3.2 - row * 3.1;
     for (const side of [-1, 1]) {
       const x = side * 3.8;
-      // Leave one partially collapsed column for historical realism
       const isBroken = side === 1 && row === 1;
       const hScale = isBroken ? 0.58 : 1.0;
 
@@ -418,7 +591,6 @@ function buildHistoryScene(aspect) {
         cap.receiveShadow = true;
         scene.add(cap);
       } else {
-        // Fallen column drum on stylobate
         const drum = new THREE.Mesh(
           new THREE.CylinderGeometry(0.44, 0.45, 1.2, 18),
           stoneMat
@@ -433,7 +605,7 @@ function buildHistoryScene(aspect) {
     }
   }
 
-  // Architrave beams spanning the colonnade
+  // Architrave beams
   const leftBeam = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.72, 17.5), stoneMat);
   leftBeam.position.set(-3.8, baseY + 5.9, -4.5);
   leftBeam.castShadow = true;
@@ -446,7 +618,6 @@ function buildHistoryScene(aspect) {
   rightBeam.receiveShadow = true;
   scene.add(rightBeam);
 
-  // Rear sanctuary pediment backdrop
   const rearArch = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.85, 1.2), darkStoneMat);
   rearArch.position.set(0, baseY + 5.95, -12.3);
   rearArch.castShadow = true;
@@ -459,7 +630,6 @@ function buildHistoryScene(aspect) {
   altar.receiveShadow = true;
   scene.add(altar);
 
-  // Warm bronze brazier flame on altar
   const flameMat = new THREE.MeshStandardMaterial({
     color: 0xffaa44,
     emissive: 0xff6b1a,
@@ -478,9 +648,9 @@ function buildHistoryScene(aspect) {
   flame.position.set(0, baseY + 1.62, -8.5);
   scene.add(flame);
 
-  // Dust motes
+  // Soft circular radial-alpha dust motes
   const rand = mulberry32(701);
-  const dustCount = 520;
+  const dustCount = 420;
   const dustBase = new Float32Array(dustCount * 3);
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
@@ -496,17 +666,19 @@ function buildHistoryScene(aspect) {
   const dust = new THREE.Points(
     dustGeo,
     new THREE.PointsMaterial({
-      color: 0xffdfad,
-      size: 0.065,
+      color: 0xffdca8,
+      map: softDustTex,
+      size: 0.20,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.58,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
     })
   );
   scene.add(dust);
 
-  // Lighting: Warm golden raking sunlight + cool sky fill + altar glow
-  const hemi = new THREE.HemisphereLight(0x8aa2c8, 0x3b2a1c, 0.55);
+  const hemi = new THREE.HemisphereLight(0x8aa2c8, 0x3b2a1c, 0.58);
   scene.add(hemi);
 
   const sun = new THREE.DirectionalLight(0xffcb88, 3.2);
@@ -532,7 +704,6 @@ function buildHistoryScene(aspect) {
     update(t) {
       const u = t / 6.0;
       const ease = u * u * (3 - 2 * u);
-      // Smooth dolly forward + gentle arc through ancient colonnade
       camera.position.set(
         Math.sin(t * 0.28) * 1.4 - 0.8 + ease * 1.1,
         2.5 + ease * 0.55 + Math.sin(t * 0.45) * 0.08,
@@ -540,13 +711,11 @@ function buildHistoryScene(aspect) {
       );
       camera.lookAt(0.0 + Math.sin(t * 0.2) * 0.3, 2.75, -6.5);
 
-      // Animated brazier flame flicker & glow
       const flick = 1.0 + 0.14 * Math.sin(t * 9.3) + 0.08 * Math.sin(t * 17.1);
       flame.scale.set(1.0, flick * 1.15, 1.0);
       flame.rotation.y = t * 2.2;
       altarLight.intensity = 7.8 + 1.8 * Math.sin(t * 11.2);
 
-      // Animated rising dust motes
       const attr = dustGeo.attributes.position;
       for (let i = 0; i < dustCount; i++) {
         const bx = dustBase[i * 3];
@@ -562,7 +731,7 @@ function buildHistoryScene(aspect) {
 }
 
 // ---------------------------------------------------------------------------
-// SCENE 2: SPACE — 3D Planet, Rotating Clouds, Fresnel Atmosphere & Stars
+// SCENE 2: SPACE — Seamless 3D Planet, Clouds, Atmosphere & Pulled-Back Orbit
 // ---------------------------------------------------------------------------
 function buildSpaceScene(aspect) {
   const scene = new THREE.Scene();
@@ -575,31 +744,30 @@ function buildSpaceScene(aspect) {
   const planetMat = new THREE.MeshStandardMaterial({
     map: pTex.map,
     bumpMap: pTex.bumpMap,
-    bumpScale: 0.055,
+    bumpScale: 0.045,
     roughnessMap: pTex.roughnessMap,
-    roughness: 0.85,
-    metalness: 0.08,
+    roughness: 0.92,
+    metalness: 0.02,
   });
   const planet = new THREE.Mesh(planetGeo, planetMat);
   planet.rotation.z = 0.26;
   scene.add(planet);
 
-  // Separate rotating cloud deck
-  const cloudGeo = new THREE.SphereGeometry(2.245, 56, 40);
+  const cloudGeo = new THREE.SphereGeometry(2.248, 56, 40);
   const cloudMat = new THREE.MeshStandardMaterial({
     map: pTex.cloudMap,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.78,
     depthWrite: false,
-    roughness: 0.95,
+    roughness: 0.98,
     metalness: 0.0,
   });
   const clouds = new THREE.Mesh(cloudGeo, cloudMat);
   clouds.rotation.z = 0.26;
   scene.add(clouds);
 
-  // Custom GLSL Rayleigh Fresnel Atmosphere Rim
-  const atmoGeo = new THREE.SphereGeometry(2.42, 56, 40);
+  // Rayleigh Fresnel atmosphere rim glow
+  const atmoGeo = new THREE.SphereGeometry(2.38, 56, 40);
   const atmoMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -607,7 +775,7 @@ function buildSpaceScene(aspect) {
     side: THREE.BackSide,
     uniforms: {
       uSunDir: { value: new THREE.Vector3(1.0, 0.28, 0.45).normalize() },
-      uColor: { value: new THREE.Color(0x4ea8ff) },
+      uColor: { value: new THREE.Color(0x52adff) },
     },
     vertexShader: `
       varying vec3 vNormal;
@@ -627,14 +795,13 @@ function buildSpaceScene(aspect) {
       void main() {
         vec3 n = normalize(vNormal);
         vec3 v = normalize(vViewPos);
-        float rim = pow(clamp(0.72 - dot(-n, v), 0.0, 1.0), 3.4);
-        float sunSide = clamp(dot(-n, normalize(uSunDir)) * 0.65 + 0.55, 0.12, 1.0);
-        gl_FragColor = vec4(uColor * (1.25 * sunSide), rim * 0.95);
+        float rim = pow(clamp(0.76 - dot(-n, v), 0.0, 1.0), 3.2);
+        float sunSide = clamp(dot(-n, normalize(uSunDir)) * 0.65 + 0.58, 0.14, 1.0);
+        gl_FragColor = vec4(uColor * (1.35 * sunSide), rim * 0.95);
       }
     `,
   });
-  const atmosphere = new THREE.Mesh(atmoGeo, atmoMat);
-  scene.add(atmosphere);
+  scene.add(new THREE.Mesh(atmoGeo, atmoMat));
 
   // Starfield dome
   const rand = mulberry32(902);
@@ -663,7 +830,7 @@ function buildSpaceScene(aspect) {
     )
   );
 
-  // Orbiting subtle reconnaissance satellite
+  // Orbiting reconnaissance satellite
   const satGroup = new THREE.Group();
   const satBody = new THREE.Mesh(
     new THREE.BoxGeometry(0.14, 0.14, 0.22),
@@ -678,22 +845,22 @@ function buildSpaceScene(aspect) {
   satGroup.add(pLeft, pRight);
   scene.add(satGroup);
 
-  const sun = new THREE.DirectionalLight(0xfff4e0, 3.3);
+  const sun = new THREE.DirectionalLight(0xfff4e0, 3.0);
   sun.position.set(10, 3.2, 5.0);
   scene.add(sun);
 
-  const earthFill = new THREE.HemisphereLight(0x2d4e80, 0x050912, 0.32);
-  scene.add(earthFill);
+  scene.add(new THREE.HemisphereLight(0x2d4e80, 0x050912, 0.34));
 
   return {
     scene,
     camera,
     update(t) {
-      const ang = 0.28 + t * 0.18;
-      const dist = 7.4 - (t / 6.0) * 1.1;
+      const ang = 0.22 + t * 0.18;
+      // Pulled back so full sphere + atmosphere glow have generous top/bottom margin
+      const dist = 9.4 - (t / 6.0) * 1.0;
       camera.position.set(
         Math.sin(ang) * dist,
-        1.15 - (t / 6.0) * 0.45,
+        1.15 - (t / 6.0) * 0.38,
         Math.cos(ang) * dist
       );
       camera.lookAt(0, 0, 0);
@@ -713,12 +880,12 @@ function buildSpaceScene(aspect) {
 }
 
 // ---------------------------------------------------------------------------
-// SCENE 3: ENGINEERING — Interlocking PBR Gears, Shafts & Soft Cast Shadows
+// SCENE 3: ENGINEERING — Interlocking Gears with Unclipped Full Framing
 // ---------------------------------------------------------------------------
 function buildEngineeringScene(aspect) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0c1118);
-  scene.fog = new THREE.Fog(0x0c1118, 12, 30);
+  scene.fog = new THREE.Fog(0x0c1118, 14, 34);
 
   const camera = new THREE.PerspectiveCamera(36, aspect, 0.1, 80);
 
@@ -744,28 +911,26 @@ function buildEngineeringScene(aspect) {
     metalness: 0.55, roughness: 0.58,
   });
 
-  // Baseplate receiving crisp cast shadows
-  const baseplate = new THREE.Mesh(new THREE.BoxGeometry(16, 0.4, 12), baseMat);
-  baseplate.position.set(0, -2.0, 0);
+  const baseplate = new THREE.Mesh(new THREE.BoxGeometry(18, 0.4, 14), baseMat);
+  baseplate.position.set(0, -2.1, 0);
   baseplate.receiveShadow = true;
   scene.add(baseplate);
 
-  // Machined mounting backplate
-  const backplate = new THREE.Mesh(new THREE.BoxGeometry(9.2, 4.4, 0.35), baseMat);
-  backplate.position.set(0.2, 0.2, -0.78);
+  // Taller backplate so all 3 gears cast full crisp shadows onto steel
+  const backplate = new THREE.Mesh(new THREE.BoxGeometry(10.8, 5.6, 0.35), baseMat);
+  backplate.position.set(0.45, 0.55, -0.78);
   backplate.receiveShadow = true;
   backplate.castShadow = true;
   scene.add(backplate);
 
   const mod = 0.14;
-  // Exact pitch-circle geometry guarantees clean tooth-to-tooth meshing
-  const g1Data = createGearGeometry(24, mod, 0.36, 0.30, 5); // brass master
-  const g2Data = createGearGeometry(12, mod, 0.42, 0.22, 0); // titanium pinion
-  const g3Data = createGearGeometry(16, mod, 0.36, 0.24, 4); // bronze idler
+  const g1Data = createGearGeometry(24, mod, 0.36, 0.30, 5);
+  const g2Data = createGearGeometry(12, mod, 0.42, 0.22, 0);
+  const g3Data = createGearGeometry(16, mod, 0.36, 0.24, 4);
 
-  const r1 = g1Data.pitchRadius; // 1.68
-  const r2 = g2Data.pitchRadius; // 0.84
-  const r3 = g3Data.pitchRadius; // 1.12
+  const r1 = g1Data.pitchRadius;
+  const r2 = g2Data.pitchRadius;
+  const r3 = g3Data.pitchRadius;
 
   const g1 = new THREE.Mesh(g1Data.geometry, brassMat);
   const g1Pos = new THREE.Vector3(-1.15, 0.15, 0.0);
@@ -793,7 +958,6 @@ function buildEngineeringScene(aspect) {
   g3.receiveShadow = true;
   scene.add(g3);
 
-  // Steel drive shafts & collars
   const shaftMat = new THREE.MeshStandardMaterial({ color: 0xd0d6de, metalness: 0.95, roughness: 0.22 });
   for (const [pos, rad] of [[g1Pos, 0.28], [g2Pos, 0.20], [g3Pos, 0.22]]) {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 1.5, 24), shaftMat);
@@ -804,8 +968,7 @@ function buildEngineeringScene(aspect) {
     scene.add(shaft);
   }
 
-  // Lighting rig: cool industrial key + warm amber rim + overhead soft fill
-  scene.add(new THREE.HemisphereLight(0x88b0d8, 0x1a1410, 0.58));
+  scene.add(new THREE.HemisphereLight(0x88b0d8, 0x1a1410, 0.62));
 
   const key = new THREE.DirectionalLight(0xfff5e4, 3.1);
   key.position.set(5.5, 6.8, 6.2);
@@ -813,9 +976,9 @@ function buildEngineeringScene(aspect) {
   key.shadow.mapSize.set(1024, 1024);
   key.shadow.camera.near = 1;
   key.shadow.camera.far = 26;
-  key.shadow.camera.left = -6;
-  key.shadow.camera.right = 6;
-  key.shadow.camera.top = 5;
+  key.shadow.camera.left = -7;
+  key.shadow.camera.right = 7;
+  key.shadow.camera.top = 6;
   key.shadow.camera.bottom = -5;
   key.shadow.bias = -0.0005;
   scene.add(key);
@@ -832,7 +995,6 @@ function buildEngineeringScene(aspect) {
     scene,
     camera,
     update(t) {
-      // Exact locked gear ratios (ω2 = -ω1 * 24/12, ω3 = -ω2 * 12/16)
       const w1 = t * 0.62;
       g1.rotation.z = w1;
       g2.rotation.z = -w1 * (24 / 12) + Math.PI / 12;
@@ -840,12 +1002,13 @@ function buildEngineeringScene(aspect) {
 
       const u = t / 6.0;
       const ease = u * u * (3 - 2 * u);
+      // Pulled back comfortably so bronze idler & brass master stay 100% inside frame 0–6s
       camera.position.set(
-        -2.2 + ease * 3.8,
-        1.15 - ease * 0.45 + Math.sin(t * 0.6) * 0.14,
-        6.9 - ease * 1.4
+        -1.5 + ease * 3.1,
+        1.15 - ease * 0.25 + Math.sin(t * 0.6) * 0.10,
+        9.4 - ease * 0.9
       );
-      camera.lookAt(0.45, 0.25, 0.0);
+      camera.lookAt(0.52, 0.36, 0.0);
     },
   };
 }
@@ -860,12 +1023,10 @@ function buildScienceScene(aspect) {
 
   const camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 80);
 
-  // Dark optical laboratory grid plane underneath
   const grid = new THREE.GridHelper(22, 22, 0x1a5670, 0x0b2533);
   grid.position.y = -1.15;
   scene.add(grid);
 
-  // Dynamic 3D interference surface
   const segs = 80;
   const waveGeo = new THREE.PlaneGeometry(10.5, 10.5, segs, segs);
   waveGeo.rotateX(-Math.PI / 2);
@@ -886,10 +1047,8 @@ function buildScienceScene(aspect) {
     roughness: 0.22,
     side: THREE.DoubleSide,
   });
-  const waveMesh = new THREE.Mesh(waveGeo, waveMat);
-  scene.add(waveMesh);
+  scene.add(new THREE.Mesh(waveGeo, waveMat));
 
-  // Coherent emitter probes positioned above the two wave sources
   const srcA = new THREE.Vector3(-1.8, 0, -0.4);
   const srcB = new THREE.Vector3(1.8, 0, 0.4);
   const probeMat = new THREE.MeshStandardMaterial({
@@ -935,7 +1094,6 @@ function buildScienceScene(aspect) {
         const y = (yA + yB) * 0.42;
         posAttr.setY(i, y);
 
-        // Dark deep-navy troughs → glowing cyan constructive crests
         const norm = Math.max(0, Math.min(1, y * 1.15 + 0.48));
         colAttr.array[i * 3] = 0.04 + norm * norm * 0.34;
         colAttr.array[i * 3 + 1] = 0.16 + norm * 0.72;
@@ -957,12 +1115,12 @@ function buildScienceScene(aspect) {
 }
 
 // ---------------------------------------------------------------------------
-// SCENE 5: MYSTERY — Chiaroscuro Noir Archive Desk & Volumetric Lamp Cone
+// SCENE 5: MYSTERY — Chiaroscuro Desk, Articulated Banker Lamp & Soft Dust
 // ---------------------------------------------------------------------------
-function buildMysteryScene(aspect) {
+function buildMysteryScene(aspect, softDustTex) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x060608);
-  scene.fog = new THREE.FogExp2(0x080709, 0.075);
+  scene.fog = new THREE.FogExp2(0x080709, 0.072);
 
   const camera = new THREE.PerspectiveCamera(40, aspect, 0.1, 60);
 
@@ -971,16 +1129,13 @@ function buildMysteryScene(aspect) {
     map: wood.map, bumpMap: wood.bumpMap, bumpScale: 0.025,
     roughnessMap: wood.roughnessMap, roughness: 0.56, metalness: 0.08,
   });
-
   const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xc99c4a, metalness: 0.90, roughness: 0.30,
+    color: 0xc99c4a, metalness: 0.90, roughness: 0.28,
   });
-
   const wallMat = new THREE.MeshStandardMaterial({
     color: 0x1e1d20, roughness: 0.94, metalness: 0.05,
   });
 
-  // Floor & rear chamber wall
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), wallMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1.6;
@@ -992,14 +1147,12 @@ function buildMysteryScene(aspect) {
   backWall.receiveShadow = true;
   scene.add(backWall);
 
-  // Heavy wooden archive desk
   const deskTop = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.18, 2.5), woodMat);
   deskTop.position.set(0, 0.0, 0);
   deskTop.castShadow = true;
   deskTop.receiveShadow = true;
   scene.add(deskTop);
 
-  // Desk legs
   for (const sx of [-2.4, 2.4]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.6, 2.1), woodMat);
     leg.position.set(sx, -0.89, 0);
@@ -1045,39 +1198,86 @@ function buildMysteryScene(aspect) {
   magHandle.castShadow = true;
   scene.add(magHandle);
 
-  // Antique brass banker lamp
-  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.09, 20), brassMat);
-  lampBase.position.set(1.15, 0.135, -0.45);
+  // Properly articulated antique brass banker lamp assembly
+  const lampGroup = new THREE.Group();
+  lampGroup.position.set(1.18, 0.09, -0.42);
+  scene.add(lampGroup);
+
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.08, 24), brassMat);
+  lampBase.position.set(0, 0.04, 0);
   lampBase.castShadow = true;
-  scene.add(lampBase);
+  lampGroup.add(lampBase);
 
-  const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.05, 14), brassMat);
-  lampStem.position.set(1.15, 0.68, -0.45);
-  lampStem.castShadow = true;
-  scene.add(lampStem);
+  const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.14, 0.08, 18), brassMat);
+  baseCollar.position.set(0, 0.11, 0);
+  lampGroup.add(baseCollar);
 
+  // Curved gooseneck brass arm from stem base up to shade cap
+  const armCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.12, 0),
+    new THREE.Vector3(0, 0.92, 0),
+    new THREE.Vector3(-0.08, 1.24, 0.04),
+    new THREE.Vector3(-0.28, 1.28, 0.12),
+  ]);
+  const armMesh = new THREE.Mesh(new THREE.TubeGeometry(armCurve, 24, 0.036, 12, false), brassMat);
+  armMesh.castShadow = true;
+  lampGroup.add(armMesh);
+
+  // Shade pivot assembly cleanly mounted directly beneath the arm tip
+  const shadeMount = new THREE.Group();
+  shadeMount.position.set(-0.28, 1.24, 0.12);
+  shadeMount.rotation.z = -0.18; // faces slightly toward desk center (-x)
+  shadeMount.rotation.x = 0.10;
+  lampGroup.add(shadeMount);
+
+  const capCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.135, 0.10, 20), brassMat);
+  capCollar.position.set(0, 0.0, 0);
+  capCollar.castShadow = true;
+  shadeMount.add(capCollar);
+
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 12), brassMat);
+  finial.position.set(0, 0.075, 0);
+  shadeMount.add(finial);
+
+  // Smooth curved emerald glass bell shade (LatheGeometry)
+  const shadeProfile = [
+    new THREE.Vector2(0.115, -0.02),
+    new THREE.Vector2(0.24, -0.07),
+    new THREE.Vector2(0.36, -0.17),
+    new THREE.Vector2(0.45, -0.29),
+    new THREE.Vector2(0.47, -0.33),
+  ];
+  const shadeGeo = new THREE.LatheGeometry(shadeProfile, 28);
   const lampShade = new THREE.Mesh(
-    new THREE.ConeGeometry(0.46, 0.32, 20, 1, true),
+    shadeGeo,
     new THREE.MeshStandardMaterial({
-      color: 0x265c42, emissive: 0x1b4528, emissiveIntensity: 0.9,
-      roughness: 0.25, metalness: 0.15, side: THREE.DoubleSide,
+      color: 0x1f6443,
+      emissive: 0x194d30,
+      emissiveIntensity: 0.78,
+      roughness: 0.24,
+      metalness: 0.14,
+      side: THREE.DoubleSide,
     })
   );
-  lampShade.position.set(0.95, 1.18, -0.32);
-  lampShade.rotation.z = 0.26;
   lampShade.castShadow = true;
-  scene.add(lampShade);
+  shadeMount.add(lampShade);
 
-  // Custom GLSL soft volumetric lamp cone
-  const coneGeo = new THREE.ConeGeometry(1.75, 2.55, 32, 1, true);
+  // Warm filament bulb seated inside the bell cavity
+  const bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.085, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffe4b0 })
+  );
+  bulb.position.set(0, -0.18, 0);
+  shadeMount.add(bulb);
+
+  // Volumetric light cone aligned strictly to the shade's open lower rim
+  const coneGeo = new THREE.ConeGeometry(1.45, 2.25, 32, 1, true);
   const coneMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-    uniforms: {
-      uColor: { value: new THREE.Color(0xffc06a) },
-    },
+    uniforms: { uColor: { value: new THREE.Color(0xffc06a) } },
     vertexShader: `
       varying vec2 vUv;
       varying vec3 vNormal;
@@ -1096,27 +1296,26 @@ function buildMysteryScene(aspect) {
       varying vec3 vNormal;
       varying vec3 vView;
       void main() {
-        float edge = pow(abs(dot(normalize(vNormal), normalize(vView))), 1.5);
-        float vertical = smoothstep(0.0, 0.85, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
-        float alpha = edge * vertical * 0.26;
+        float edge = pow(abs(dot(normalize(vNormal), normalize(vView))), 1.55);
+        float vertical = smoothstep(0.0, 0.88, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
+        float alpha = edge * vertical * 0.24;
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
   });
   const beam = new THREE.Mesh(coneGeo, coneMat);
-  beam.position.set(0.42, 0.22, 0.06);
-  beam.rotation.z = -0.34;
-  scene.add(beam);
+  beam.position.set(0, -1.25, 0);
+  shadeMount.add(beam);
 
-  // Floating atmospheric dust inside the lamp beam
+  // Soft radial-alpha atmospheric dust motes
   const rand = mulberry32(440);
-  const mCount = 320;
+  const mCount = 260;
   const mBase = new Float32Array(mCount * 3);
   const mPos = new Float32Array(mCount * 3);
   for (let i = 0; i < mCount; i++) {
-    const x = -1.6 + rand() * 3.4;
-    const y = 0.08 + rand() * 1.9;
-    const z = -0.9 + rand() * 1.9;
+    const x = -1.3 + rand() * 2.8;
+    const y = 0.12 + rand() * 1.6;
+    const z = -0.8 + rand() * 1.7;
     mBase[i * 3] = mPos[i * 3] = x;
     mBase[i * 3 + 1] = mPos[i * 3 + 1] = y;
     mBase[i * 3 + 2] = mPos[i * 3 + 2] = z;
@@ -1126,20 +1325,29 @@ function buildMysteryScene(aspect) {
   scene.add(
     new THREE.Points(
       mGeo,
-      new THREE.PointsMaterial({ color: 0xffd596, size: 0.032, transparent: true, opacity: 0.65, depthWrite: false })
+      new THREE.PointsMaterial({
+        color: 0xffd79e,
+        map: softDustTex,
+        size: 0.088,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+      })
     )
   );
 
-  // Chiaroscuro lighting: warm desk spotlight + cool moonlight rim
-  const spot = new THREE.SpotLight(0xffbd68, 18.0, 12, Math.PI / 3.2, 0.55, 1.5);
-  spot.position.set(0.92, 1.32, -0.28);
-  spot.target.position.set(0.05, 0.0, 0.22);
+  // Chiaroscuro lighting
+  const spot = new THREE.SpotLight(0xffbd68, 19.0, 12, Math.PI / 3.1, 0.55, 1.5);
+  spot.position.set(0.86, 1.15, -0.28);
+  spot.target.position.set(0.18, 0.0, 0.24);
   spot.castShadow = true;
   spot.shadow.mapSize.set(1024, 1024);
   spot.shadow.bias = -0.0004;
   scene.add(spot, spot.target);
 
-  const moon = new THREE.DirectionalLight(0x4a6aa0, 0.65);
+  const moon = new THREE.DirectionalLight(0x4a6aa0, 0.68);
   moon.position.set(-5.0, 3.8, -1.5);
   scene.add(moon);
 
@@ -1156,13 +1364,12 @@ function buildMysteryScene(aspect) {
         1.15 - ease * 0.22,
         4.15 - ease * 1.15
       );
-      camera.lookAt(0.28, 0.35, -0.05);
+      camera.lookAt(0.28, 0.38, -0.05);
 
-      // Subtle atmospheric dust drift
       const attr = mGeo.attributes.position;
       for (let i = 0; i < mCount; i++) {
         attr.array[i * 3] = mBase[i * 3] + Math.sin(t * 0.5 + i * 0.9) * 0.08;
-        attr.array[i * 3 + 1] = 0.08 + ((mBase[i * 3 + 1] + t * 0.12 + i * 0.01) % 1.9);
+        attr.array[i * 3 + 1] = 0.12 + ((mBase[i * 3 + 1] + t * 0.12 + i * 0.01) % 1.6);
         attr.array[i * 3 + 2] = mBase[i * 3 + 2] + Math.cos(t * 0.4 + i * 0.7) * 0.06;
       }
       attr.needsUpdate = true;
@@ -1216,17 +1423,17 @@ window.__initEngine = function (width, height) {
     threeVersion: THREE.REVISION,
   };
 
+  const softDustTex = makeSoftParticleTexture(64);
   scenes = {
-    history: buildHistoryScene(aspect),
+    history: buildHistoryScene(aspect, softDustTex),
     space: buildSpaceScene(aspect),
     engineering: buildEngineeringScene(aspect),
     science: buildScienceScene(aspect),
-    mystery: buildMysteryScene(aspect),
+    mystery: buildMysteryScene(aspect, softDustTex),
   };
 
   const tScenesDone = performance.now();
 
-  // Force full shader compilation + initial GPU/SwiftShader warm-up across all 5 scenes
   for (const name of Object.keys(scenes)) {
     const s = scenes[name];
     s.update(0.0);
@@ -1253,7 +1460,6 @@ window.__renderAt = function (sceneName, localTimeSec) {
   s.update(localTimeSec);
   renderer.render(s.scene, s.camera);
   gl.readPixels(0, 0, outW, outH, gl.RGBA, gl.UNSIGNED_BYTE, pixelBuffer);
-  // Return base64 raw RGBA string to pipe losslessly to FFmpeg
   let bin = "";
   const chunk = 0x8000;
   for (let i = 0; i < pixelBuffer.length; i += chunk) {

@@ -1,0 +1,194 @@
+{
+  "phase": "3.12",
+  "engine": "direct_threejs_playwright_swiftshader",
+  "three_version": "0.170.0",
+  "chromium_args": [
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist",
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu-sandbox",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding"
+  ],
+  "resolution_main": "1280x720",
+  "fps": 24,
+  "sec_per_scene": 6.0,
+  "scenes": {
+    "history": {
+      "frames": 144,
+      "wall_sec": 88.408,
+      "avg_fps": 1.63,
+      "p50_ms": 601.7,
+      "p95_ms": 629.2,
+      "max_ms": 655.8,
+      "mean_luma": 0.239,
+      "mean_step_mad_6f": 14.77,
+      "span_mad_0_to_6s": 47.75,
+      "central_roi_mad_0_to_6s": 32.9,
+      "mean_rgb": [
+        0.328,
+        0.222,
+        0.131
+      ]
+    },
+    "space": {
+      "frames": 144,
+      "wall_sec": 38.638,
+      "avg_fps": 3.73,
+      "p50_ms": 253.9,
+      "p95_ms": 285.7,
+      "max_ms": 295.3,
+      "mean_luma": 0.076,
+      "mean_step_mad_6f": 1.38,
+      "span_mad_0_to_6s": 11.96,
+      "central_roi_mad_0_to_6s": 27.03,
+      "mean_rgb": [
+        0.056,
+        0.078,
+        0.097
+      ]
+    },
+    "engineering": {
+      "frames": 144,
+      "wall_sec": 69.484,
+      "avg_fps": 2.07,
+      "p50_ms": 470.3,
+      "p95_ms": 503.8,
+      "max_ms": 521.3,
+      "mean_luma": 0.072,
+      "mean_step_mad_6f": 3.02,
+      "span_mad_0_to_6s": 6.53,
+      "central_roi_mad_0_to_6s": 12.28,
+      "mean_rgb": [
+        0.071,
+        0.07,
+        0.071
+      ]
+    },
+    "science": {
+      "frames": 144,
+      "wall_sec": 37.219,
+      "avg_fps": 3.87,
+      "p50_ms": 247.6,
+      "p95_ms": 271.5,
+      "max_ms": 313.5,
+      "mean_luma": 0.299,
+      "mean_step_mad_6f": 18.36,
+      "span_mad_0_to_6s": 28.02,
+      "central_roi_mad_0_to_6s": 39.06,
+      "mean_rgb": [
+        0.114,
+        0.359,
+        0.452
+      ]
+    },
+    "mystery": {
+      "frames": 144,
+      "wall_sec": 54.711,
+      "avg_fps": 2.63,
+      "p50_ms": 369.4,
+      "p95_ms": 403.5,
+      "max_ms": 412.9,
+      "mean_luma": 0.058,
+      "mean_step_mad_6f": 2.58,
+      "span_mad_0_to_6s": 18.72,
+      "central_roi_mad_0_to_6s": 34.15,
+      "mean_rgb": [
+        0.083,
+        0.051,
+        0.029
+      ]
+    }
+  },
+  "console_errors": [],
+  "page_errors": [],
+  "webgl_info": {
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "vendor": "Google Inc. (Google)",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "maxTextureSize": 8192,
+    "threeVersion": "170"
+  },
+  "scene_init_ms": 361.2,
+  "shader_compile_ms": 596.3,
+  "total_init_ms": 957.5,
+  "determinism": {
+    "passed": true,
+    "sha256_run1": "7d03ff1a243028742b05f11a6842e000e7608b1abab715753c2ede056644b6ce",
+    "sha256_run2": "7d03ff1a243028742b05f11a6842e000e7608b1abab715753c2ede056644b6ce",
+    "exact_match": true,
+    "max_pixel_diff_lsb": 0
+  },
+  "main_720p_benchmark": {
+    "output_mp4": "threejs_poc_30s_720p24.mp4",
+    "total_frames": 720,
+    "total_render_sec": 288.644,
+    "avg_fps": 2.49,
+    "frame_p50_ms": 369.4,
+    "frame_p95_ms": 613.9,
+    "frame_max_ms": 655.8,
+    "ffmpeg_write_sec": 1.696,
+    "ffmpeg_flush_sec": 0.068,
+    "ffmpeg_total_io_sec": 1.764,
+    "black_sampled_frames": 0,
+    "transparent_sampled_frames": 0,
+    "ffprobe": {
+      "programs": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 1280,
+          "height": 720,
+          "pix_fmt": "yuv420p",
+          "r_frame_rate": "24/1",
+          "duration": "30.000000",
+          "nb_frames": "720"
+        }
+      ],
+      "format": {
+        "duration": "30.000000",
+        "size": "4108095"
+      }
+    }
+  },
+  "engineering_1080p_benchmark": {
+    "output_mp4": "threejs_poc_eng_2s_1080p24.mp4",
+    "resolution": "1920x1080",
+    "total_frames": 48,
+    "reinit_ms": 429.7,
+    "total_render_sec": 50.391,
+    "avg_fps": 0.95,
+    "frame_p50_ms": 967.1,
+    "frame_p95_ms": 1068.7,
+    "frame_max_ms": 4273.3,
+    "ffprobe": {
+      "programs": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv420p",
+          "r_frame_rate": "24/1",
+          "duration": "2.000000",
+          "nb_frames": "48"
+        }
+      ],
+      "format": {
+        "duration": "2.000000",
+        "size": "477575"
+      }
+    }
+  },
+  "resources": {
+    "peak_chromium_tree_rss_mb": 1491.1,
+    "mean_chromium_tree_rss_mb": 1058.2,
+    "chromium_cpu_sec": 555.71,
+    "total_wall_sec": 344.7,
+    "avg_cpu_cores_used": 1.61,
+    "cpu_utilization_pct_of_2cores": 80.6
+  }
+}
