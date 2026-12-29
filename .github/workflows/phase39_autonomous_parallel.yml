@@ -31,12 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run unit tests (Phase 3.8.x + Phase 3.9)
+      - name: Run unit tests (Phase 3.8.x + Phase 3.9.x)
         run: |
           python3 -m unittest \
             uim_engine_v2/tests/test_phase383_editorial_engine.py \
             uim_engine_v2/tests/test_phase384_reliability.py \
-            uim_engine_v2/tests/test_phase39_autonomous.py -v
+            uim_engine_v2/tests/test_phase39_autonomous.py \
+            uim_engine_v2/tests/test_phase391_universal_fixes.py \
+            uim_engine_v2/tests/test_phase392_audio_and_review.py -v
 
       - name: Generate canonical episode plan, evidence, assets & Charon TTS
         env:
@@ -124,12 +126,15 @@ jobs:
           merge-multiple: true
 
       - name: Stitch, mix procedural score, duck, loudnorm & run strict QA
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 -m uim_engine_v2.orchestration.stitch_and_mix \
             --plan-dir out_plan \
             --chapters-dir out_chapters \
             --out-dir out_final \
-            --strict-qa
+            --strict-qa \
+            --enable-multimodal-review
 
       - name: Upload final documentary, contact sheet & QA reports
         if: always()

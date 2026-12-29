@@ -1,12 +1,17 @@
-"""Phase 3.9 Viewer Experience Engine (10-Question Editorial & Perceptual QA).
+"""Phase 3.9.2 Viewer Experience Engine (10-Question Editorial & Perceptual QA).
 
 Evaluates every documentary plan and rendered chapter/master against 10 explicit
 viewer-experience questions. Never fakes PASS when multimodal review or runtime
 evidence is unavailable — marks unverified checks honestly as `HOLD`.
+
+Phase 3.9.2 adds universal visual repetition auditing (`audit_visual_repetition`)
+so repeated assets across adjacent shots or excessive episode reuse are flagged
+unless explicitly justified as an intentional recurring motif.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -26,6 +31,74 @@ def _gate(qid: str, question: str, status: str, evidence: str, score: float | No
     return ViewerQuestionResult(id=qid, question=question, status=status, evidence=evidence, score=score)
 
 
+def audit_visual_repetition(
+    plan_shots: list[dict[str, Any]],
+    *,
+    max_per_chapter: int = 2,
+    max_per_episode: int = 3,
+) -> dict[str, Any]:
+    """Universally audit visual asset repetition without prohibiting justified motifs."""
+    adjacent_repeats: list[dict[str, Any]] = []
+    chapter_excess: list[dict[str, Any]] = []
+    episode_excess: list[dict[str, Any]] = []
+
+    ch_counts: dict[tuple[str, str], int] = defaultdict(int)
+    ep_counts: dict[str, int] = defaultdict(int)
+    ep_justified: dict[str, bool] = defaultdict(bool)
+    prev_asset: str | None = None
+    prev_chapter: str | None = None
+    cursor = 0.0
+
+    for idx, shot in enumerate(plan_shots):
+        dur = float(shot.get("duration_sec") or 0.0)
+        start_ts = round(cursor, 2)
+        cursor += dur
+
+        aid = str(shot.get("asset_id") or shot.get("asset_sha256") or "").strip()
+        if not aid:
+            prev_asset = None
+            prev_chapter = str(shot.get("chapter_id") or "")
+            continue
+
+        cid = str(shot.get("chapter_id") or "")
+        justified = bool(shot.get("is_recurring_motif")) or bool(str(shot.get("narrative_justification") or "").strip())
+        if justified:
+            ep_justified[aid] = True
+
+        if prev_asset == aid and prev_chapter == cid and not justified:
+            adjacent_repeats.append({
+                "shot_index": idx,
+                "chapter_id": cid,
+                "timestamp_sec": start_ts,
+                "asset_id": aid,
+                "reason": "adjacent_unjustified_repeat",
+            })
+
+        ch_counts[(cid, aid)] += 1
+        ep_counts[aid] += 1
+        prev_asset = aid
+        prev_chapter = cid
+
+    for (cid, aid), cnt in ch_counts.items():
+        if cnt > max_per_chapter and not ep_justified.get(aid, False):
+            chapter_excess.append({"chapter_id": cid, "asset_id": aid, "count": cnt, "limit": max_per_chapter})
+
+    for aid, cnt in ep_counts.items():
+        if cnt > max_per_episode and not ep_justified.get(aid, False):
+            episode_excess.append({"asset_id": aid, "count": cnt, "limit": max_per_episode})
+
+    unjustified_issues = len(adjacent_repeats) + len(chapter_excess) + len(episode_excess)
+    return {
+        "ok": unjustified_issues == 0,
+        "unjustified_issue_count": unjustified_issues,
+        "adjacent_repeats": adjacent_repeats,
+        "chapter_excess": chapter_excess,
+        "episode_excess": episode_excess,
+        "unique_assets_used": len(ep_counts),
+        "total_asset_uses": sum(ep_counts.values()),
+    }
+
+
 def evaluate_viewer_experience(
     *,
     plan_shots: list[dict[str, Any]],
@@ -34,10 +107,14 @@ def evaluate_viewer_experience(
     truncation_findings: list[str] | None = None,
     evidence_count: int = 0,
     multimodal_review: dict[str, Any] | None = None,
+    repetition_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run all 10 viewer-experience checks honestly without silent PASS substitution."""
     results: list[ViewerQuestionResult] = []
     n_shots = len(plan_shots)
+
+    if repetition_report is None and n_shots > 0:
+        repetition_report = audit_visual_repetition(plan_shots)
 
     # 1. Narration-to-visual alignment (requires multimodal review for full PASS)
     if multimodal_review and multimodal_review.get("ok"):
@@ -145,12 +222,22 @@ def evaluate_viewer_experience(
     if asset_isolation_report is not None:
         isolated = bool(asset_isolation_report.get("isolated", False))
         vcount = int(asset_isolation_report.get("violation_count", 0))
+        rep_issues = int((repetition_report or {}).get("unjustified_issue_count", 0))
+        if not isolated or vcount > 0:
+            st = "FAIL"
+            sc = 0.0
+        elif rep_issues > 0:
+            st = "HOLD"
+            sc = 0.6
+        else:
+            st = "PASS"
+            sc = 1.0
         results.append(_gate(
             "vx_06_no_unwanted_repetition_or_leakage",
             "Are chapters free of unrelated asset leakage and excessive repetition?",
-            "PASS" if (isolated and vcount == 0) else "FAIL",
-            f"isolated={isolated}, violation_count={vcount}",
-            1.0 if (isolated and vcount == 0) else 0.0,
+            st,
+            f"isolated={isolated}, violation_count={vcount}, unjustified_repeats={rep_issues}",
+            sc,
         ))
     else:
         results.append(_gate(
@@ -246,5 +333,6 @@ def evaluate_viewer_experience(
         "total_questions": len(results),
         "counts": counts,
         "overall_status": "FAIL" if counts["FAIL"] > 0 else ("HOLD" if counts["HOLD"] > 0 else "PASS"),
+        "repetition_audit": repetition_report,
         "questions": [asdict(r) for r in results],
     }

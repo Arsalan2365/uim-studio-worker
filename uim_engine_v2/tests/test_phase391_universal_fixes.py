@@ -97,7 +97,7 @@ class TestPhase391UniversalFixes(unittest.TestCase):
         ap_src = Path("uim_engine_v2/audio/audio_pipeline.py").read_text(encoding="utf-8")
         self.assertIn("av_drift >= 0.05", sm_src)
         self.assertIn("aresample=async=1:first_pts=0", sm_src)
-        self.assertIn("post_tp <= -1.0", ap_src)
+        self.assertIn("DELIVERY_TRUE_PEAK_LIMIT_DBTP = -1.0", ap_src)
 
 
 if __name__ == "__main__":
