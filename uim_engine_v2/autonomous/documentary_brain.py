@@ -52,6 +52,84 @@ MEASURED_DEFAULT_WPM = 132.0  # Updated from Phase 3.8.4 (115 WPM) + Phase 3.9 R
 MIN_IMAGE_DIM = 400
 MAX_DOWNLOAD_BYTES = 18 * 1024 * 1024
 
+NASA_ALLOWED_CATEGORIES = frozenset({"space", "science", "earth", "astronomy", "planetary"})
+_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "into", "over", "under",
+    "how", "why", "what", "when", "where", "who", "was", "were", "are", "is",
+    "of", "in", "on", "at", "to", "by", "an", "a", "its", "their", "his", "her",
+    "ancient", "modern", "world", "story", "machine", "chapter", "history",
+    "archive", "photo", "image", "file", "jpg", "jpeg", "png", "svg", "pdf",
+})
+
+
+def _topic_tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-zA-Z0-9]{3,}", (text or "").lower())
+    return {w for w in words if w not in _STOPWORDS}
+
+
+def is_nasa_allowed_for_category(category: str) -> bool:
+    return (category or "").strip().lower() in NASA_ALLOWED_CATEGORIES
+
+
+def compute_asset_relevance_score(
+    *,
+    topic: str,
+    query: str,
+    asset_title: str,
+    asset_attribution: str = "",
+) -> float:
+    """Score asset relevance via topic token overlap (0.0..1.0). Rejects generic false positives."""
+    core_tokens = _topic_tokens(re.sub(r":.*$", "", topic))
+    if not core_tokens:
+        core_tokens = _topic_tokens(topic)
+    query_tokens = _topic_tokens(query)
+    haystack = _topic_tokens(f"{asset_title} {asset_attribution}")
+    if not haystack or not core_tokens:
+        return 0.0
+    core_hits = len(core_tokens & haystack)
+    if core_hits == 0:
+        return 0.0
+    core_ratio = core_hits / max(1, len(core_tokens))
+    q_ratio = (len(query_tokens & haystack) / max(1, len(query_tokens))) if query_tokens else core_ratio
+    return round(min(1.0, 0.70 * core_ratio + 0.30 * q_ratio), 3)
+
+
+def extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    """Extract first valid JSON object even if wrapped in Markdown fences or prose."""
+    if not raw_text:
+        return None
+    cleaned = raw_text.strip()
+    # Strip markdown code fences if present
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        obj = json.loads(cleaned)
+        if isinstance(obj, dict):
+            return obj
+    except json.JSONDecodeError:
+        pass
+    # Balanced brace scan
+    start = cleaned.find("{")
+    while start != -1:
+        depth = 0
+        for i in range(start, len(cleaned)):
+            ch = cleaned[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    cand = cleaned[start:i + 1]
+                    try:
+                        obj = json.loads(cand)
+                        if isinstance(obj, dict):
+                            return obj
+                    except json.JSONDecodeError:
+                        break
+        start = cleaned.find("{", start + 1)
+    return None
+
+
 
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -229,11 +307,17 @@ def _deterministic_evidence_script(
         ev = evidence[idx % max(1, len(evidence))] if evidence else {"id": "EV-000", "title": topic, "excerpt": ""}
         excerpt = str(ev.get("excerpt", "")).strip()
         base_title = str(ev.get("title", ch["default_title"])).strip()
+        extra_evs = [str(e.get("excerpt", "")).strip() for j, e in enumerate(evidence) if j != (idx % max(1, len(evidence))) and e.get("excerpt")]
         narration = (
             f"In this chapter, we examine {base_title} and its role in the story of {topic}. "
             f"{excerpt} "
             f"Understanding this development helps explain why {topic} reshaped the world around it and why primary records remain essential to separating verified history from myth."
         )
+        # Expand deterministically from additional retrieved evidence excerpts if still below word budget
+        for ex_extra in extra_evs:
+            if len(narration.split()) >= int(ch["target_words"] * 1.02):
+                break
+            narration = f"{narration} {ex_extra}"
         narration = _trim_or_pad_words(narration, ch["target_words"])
         chapters_out.append({
             "chapter_id": ch["chapter_id"],
@@ -287,14 +371,17 @@ def generate_chapters_script(
         temperature=0.35,
         api_key=api_key,
     )
+    fallback_reason = outcome.error or "model_unavailable"
     if outcome.ok and outcome.text:
-        raw = outcome.text.strip()
-        m = re.search(r"\{.*\}", raw, flags=re.S)
-        if m:
+        parsed = extract_json_object(outcome.text)
+        if parsed is None:
+            fallback_reason = "malformed_json_response"
+        else:
             try:
-                parsed = json.loads(m.group(0))
                 gen_chs = parsed.get("chapters") or []
-                if len(gen_chs) == len(chapter_specs):
+                if len(gen_chs) != len(chapter_specs):
+                    fallback_reason = f"chapter_count_mismatch:{len(gen_chs)}!={len(chapter_specs)}"
+                else:
                     merged: list[dict[str, Any]] = []
                     for spec, gc in zip(chapter_specs, gen_chs):
                         narr = _trim_or_pad_words(str(gc.get("narration", "")), spec["target_words"])
@@ -329,6 +416,7 @@ def generate_chapters_script(
         "model_id": outcome.model_id,
         "ok": False,
         "error": outcome.error,
+        "fallback_reason": fallback_reason,
         "attempts": outcome.attempts,
     }
 
@@ -370,7 +458,7 @@ def acquire_chapter_assets(
     cache_dir: Path | None = None,
     min_per_chapter: int = 2,
     max_per_chapter: int = 3,
-    allow_nasa: bool = True,
+    allow_nasa: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Autonomously fetch, verify, deduplicate, and chapter-isolate archival images."""
     assets_dir = Path(assets_dir)
@@ -387,7 +475,8 @@ def acquire_chapter_assets(
         cid = ch["chapter_id"]
         ch_dir = assets_dir / cid
         ch_dir.mkdir(parents=True, exist_ok=True)
-        queries = list(ch.get("asset_queries") or []) + [f"{topic} {ch.get('title', '')}", topic]
+        base_t = re.sub(r":.*$", "", topic).strip()
+        queries = list(ch.get("asset_queries") or []) + [base_t, f"{base_t} diagram", f"{base_t} museum", f"{base_t} reconstruction"]
         collected: list[dict[str, Any]] = []
 
         for q in queries:
@@ -408,6 +497,20 @@ def acquire_chapter_assets(
                     break
                 mime = (item.mime_type or "").lower()
                 if mime not in ("image/jpeg", "image/png", "image/webp", ""):
+                    continue
+                rel_score = compute_asset_relevance_score(
+                    topic=topic,
+                    query=q,
+                    asset_title=item.title,
+                    asset_attribution=item.attribution_text,
+                )
+                if rel_score < 0.25:
+                    audit_failures.append({
+                        "chapter_id": cid,
+                        "source_url": item.source_url,
+                        "title": item.title,
+                        "reason": f"low_relevance_score:{rel_score}",
+                    })
                     continue
                 if item.license_status not in ALLOWED_AUTO_LICENSES:
                     uncertain_licenses.append({
@@ -461,6 +564,8 @@ def acquire_chapter_assets(
                     "license_status": item.license_status,
                     "license_verification": "PARTIAL_AUTOMATED" if item.source_verification_status == "partial" else "HOLD_UNCERTAIN",
                     "attribution": item.attribution_text,
+                    "relevance_score": rel_score,
+                    "retrieved_at_utc": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
                     "sha256": meta["sha256"],
                     "width": meta["width"],
                     "height": meta["height"],
@@ -521,6 +626,7 @@ def build_autonomous_episode(
             chapters=chapters,
             assets_dir=out_dir / "assets",
             cache_dir=out_dir / "assets_cache",
+            allow_nasa=is_nasa_allowed_for_category(category),
         )
     else:
         assets_by_ch, asset_report = {c["chapter_id"]: [] for c in chapters}, {"total_assets": 0, "skipped": True}
@@ -569,15 +675,28 @@ def build_autonomous_episode(
                 "drift_pct": round(drift_pct, 2),
                 "within_10pct": abs(drift_pct) <= 10.0,
             })
-            if abs(drift_pct) <= 10.0 or rev >= max_tts_revisions:
+            if abs(drift_pct) <= 5.0 or rev >= max_tts_revisions:
                 break
 
             # Bounded word-count correction toward target duration (only on overshoot)
-            if total_actual > target_duration_sec * 1.10:
-                scale = target_duration_sec / total_actual
-                for ch in chapters:
-                    new_target = max(25, int(round(ch["word_count"] * scale * 0.98)))
-                    ch["narration"] = _trim_or_pad_words(ch["narration"], new_target, max_ratio=1.02)
+            if abs(drift_pct) > 5.0:
+                scale = target_duration_sec / max(1.0, total_actual)
+                if total_actual > target_duration_sec * 1.05:
+                    for ch in chapters:
+                        new_target = max(25, int(round(ch["word_count"] * scale * 0.98)))
+                        ch["narration"] = _trim_or_pad_words(ch["narration"], new_target, max_ratio=1.02)
+                elif total_actual < target_duration_sec * 0.95:
+                    extra_pool = [str(e.get("excerpt", "")).strip() for e in evidence if e.get("excerpt")]
+                    for idx_c, ch in enumerate(chapters):
+                        needed_w = max(ch["word_count"], int(round(ch["word_count"] * scale)))
+                        if extra_pool and ch["word_count"] < needed_w:
+                            ch["narration"] = _trim_or_pad_words(
+                                f"{ch['narration']} {extra_pool[idx_c % len(extra_pool)]}",
+                                needed_w,
+                                max_ratio=1.05,
+                            )
+                else:
+                    break
             else:
                 break
     else:
@@ -634,7 +753,19 @@ def build_autonomous_episode(
             d["eyebrow"] = ch["eyebrow"]
             d["title"] = ch["title"]
             d["subtitle"] = ch["subtitle"]
-            ch_shots_dicts.append(d)
+            dur_s = float(d.get("duration_sec", 0.0))
+            if dur_s > 14.0:
+                n_parts = int((dur_s + 11.999) // 12.0)
+                part_d = round(dur_s / n_parts, 3)
+                for pi in range(n_parts):
+                    sd = dict(d)
+                    sd["shot_id"] = f"{d.get('shot_id', cid)}_p{pi + 1}"
+                    sd["duration_sec"] = part_d if pi < n_parts - 1 else round(dur_s - part_d * (n_parts - 1), 3)
+                    if pi % 2 == 1 and sd.get("treatment") == "hero_title_archival":
+                        sd["treatment"] = "timeline_construction"
+                    ch_shots_dicts.append(sd)
+            else:
+                ch_shots_dicts.append(d)
         ch["shots"] = ch_shots_dicts
         ch["assets"] = ch_assets
         all_shot_objs.extend(shot_objs)

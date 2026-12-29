@@ -136,7 +136,7 @@ def generate_ambient_bed_wav(
     return out_path
 
 
-def measure_loudness(media_path: Path, *, target_i: float = -14.0, target_tp: float = -1.0, target_lra: float = 11.0) -> dict[str, Any]:
+def measure_loudness(media_path: Path, *, target_i: float = -14.0, target_tp: float = -1.5, target_lra: float = 11.0) -> dict[str, Any]:
     """Run FFmpeg loudnorm pass-1 measurement and return parsed JSON stats."""
     cmd = [
         "ffmpeg", "-hide_banner", "-nostats", "-i", str(media_path),
@@ -162,7 +162,7 @@ def mix_narration_and_music(
     video_out: Path,
     music_gain_db: float = -16.0,
     target_i: float = -14.0,
-    target_tp: float = -1.0,
+    target_tp: float = -1.5,
     target_lra: float = 11.0,
 ) -> dict[str, Any]:
     """Mix narration video with ambient music bed using sidechain ducking + 2-pass loudnorm + -shortest."""
@@ -227,7 +227,7 @@ def mix_narration_and_music(
 
     post_i = float(post_stats.get("input_i", -99.0)) if post_stats.get("ok") else None
     post_tp = float(post_stats.get("input_tp", 0.0)) if post_stats.get("ok") else None
-    loudness_ok = (post_i is not None and -16.5 <= post_i <= -12.0 and post_tp is not None and post_tp <= -0.2)
+    loudness_ok = (post_i is not None and -16.0 <= post_i <= -12.5 and post_tp is not None and post_tp <= -1.0)
 
     return {
         "ok": loudness_ok,

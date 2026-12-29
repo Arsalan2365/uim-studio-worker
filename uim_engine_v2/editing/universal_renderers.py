@@ -330,6 +330,59 @@ def wrap_words(text: str, max_chars_per_line: int, max_lines: int = 2) -> list[s
     return lines
 
 
+
+def _build_animated_schematic_stage(
+    width: int,
+    height: int,
+    mood: tuple[int, int, int],
+    hook: tuple[int, int, int],
+    subj: tuple[int, int, int],
+    progress: float,
+) -> Image.Image:
+    """Render a clean, continuously animated procedural technical schematic for asset-free shots."""
+    stage = _build_atmospheric_stage(width, height, mood, hook, progress, band_alpha=18)
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    p = max(0.0, min(1.0, float(progress)))
+
+    # Parallax coordinate grid
+    gx_shift = int(p * 72) % 120
+    gy_shift = int(p * 36) % 120
+    for gx in range(gx_shift, width, 120):
+        d.line([(gx, 0), (gx, height)], fill=(*subj, 18), width=1)
+    for gy in range(gy_shift, height, 120):
+        d.line([(0, gy), (width, gy)], fill=(*subj, 18), width=1)
+
+    # Rotating concentric precision rings & radial ticks (right-balanced for hero text clearance)
+    cx, cy = int(width * 0.68), int(height * 0.50)
+    base_ang = p * math.pi * 0.85
+    for idx, (rad, speed, alpha) in enumerate(((165, 1.0, 95), (255, -0.65, 72), (350, 0.35, 48))):
+        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(*hook, alpha), width=2 if idx == 0 else 1)
+        n_ticks = 12 + idx * 6
+        for t in range(n_ticks):
+            ang = base_ang * speed + (2.0 * math.pi * t / n_ticks)
+            r0 = rad - (12 if t % 3 == 0 else 6)
+            r1 = rad + (8 if t % 3 == 0 else 4)
+            x0, y0 = int(cx + math.cos(ang) * r0), int(cy + math.sin(ang) * r0)
+            x1, y1 = int(cx + math.cos(ang) * r1), int(cy + math.sin(ang) * r1)
+            d.line([(x0, y0), (x1, y1)], fill=(*hook, alpha + 35), width=2 if t % 3 == 0 else 1)
+
+    # Orbiting indicator dot along middle ring
+    orb_a = base_ang * 1.4
+    ox, oy = int(cx + math.cos(orb_a) * 255), int(cy + math.sin(orb_a) * 255)
+    d.ellipse([ox - 8, oy - 8, ox + 8, oy + 8], fill=(*hook, 225), outline=(255, 255, 255, 220), width=2)
+
+    # Sweeping vertical scan hairline across the schematic
+    sx = int(width * (0.12 + 0.76 * p))
+    d.line([(sx, 96), (sx, height - 120)], fill=(*hook, 42), width=2)
+    return Image.alpha_composite(stage, ov)
+
+
+def _safe_pill_y(base_y: int, has_top_badge: bool, badge_bottom_y: int = 86) -> int:
+    """Ensure secondary section pills never collide with the top-left attribution badge."""
+    return max(base_y, badge_bottom_y + 12) if has_top_badge else base_y
+
+
 def render_editorial_shot(
     *,
     treatment: str,
@@ -432,7 +485,7 @@ def render_editorial_shot(
             if p >= idx * 0.14:
                 _paste_framed_card(canvas, im, box, hook, lbl, f_tiny, zoom=1.02 + 0.08 * p, fx=0.47 + 0.06 * p)
         od = ImageDraw.Draw(canvas)
-        _draw_pill_label(od, (90, 82), f"EVIDENCE BOARD · {truncate_words(eyebrow, 38)}", hook, subj, f_small)
+        _draw_pill_label(od, (90, _safe_pill_y(104, bool(badge))), f"EVIDENCE BOARD · {truncate_words(eyebrow, 38)}", hook, subj, f_small)
 
     elif treatment == "map_route_overlay":
         if primary_plate is not None:
@@ -476,16 +529,16 @@ def render_editorial_shot(
             lit = prog_f >= i - 0.05
             od.ellipse([rx - 8, ry - 8, rx + 8, ry + 8], fill=(*(hook if lit else subj), 245 if lit else 135))
             _draw_pill_label(od, (rx - 60, ry + 18), rlbl, hook if lit else subj, subj, f_tiny, alpha=225 if lit else 155)
-        _draw_pill_label(od, (92, 108), f"TRAJECTORY · {truncate_words(eyebrow, 38)}", hook, subj, f_small)
+        _draw_pill_label(od, (92, _safe_pill_y(108, bool(badge))), f"TRAJECTORY · {truncate_words(eyebrow, 38)}", hook, subj, f_small)
 
     elif treatment == "timeline_construction":
         if primary_plate is not None:
             dim = ImageEnhance.Brightness(_crop_with_drift(primary_plate.convert("RGB"), width, height, zoom=1.08 + 0.04 * p)).enhance(0.40)
             canvas = _apply_vignette_rgba(dim, strength=0.52)
         else:
-            canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=18)
+            canvas = _build_animated_schematic_stage(width, height, mood, hook, subj, p)
         od = ImageDraw.Draw(canvas)
-        _draw_hero_lockup(od, 110, 116 + oy, eyebrow, title, "", hook, subj, reveal_a, title_size=56, with_backing=True)
+        _draw_hero_lockup(od, 110, _safe_pill_y(116, bool(badge)) + oy, eyebrow, title, "", hook, subj, reveal_a, title_size=56, with_backing=True)
         milestones = spec.get("milestones") or [
             {"label": "PHASE 01", "title": truncate_words(eyebrow or "CONTEXT", 24), "detail": "Primary evidence", "pos": 0.18},
             {"label": "PHASE 02", "title": truncate_words(title or "ANALYSIS", 24), "detail": "Verified source", "pos": 0.50},
@@ -508,10 +561,10 @@ def render_editorial_shot(
 
     elif treatment == "diagram_assembly" and primary_plate is not None:
         canvas = _build_atmospheric_stage(width, height, mood, hook, p, band_alpha=14)
-        left_box = (84, 152, 1140, height - 165)
+        left_box = (84, 158, 1140, height - 165)
         _paste_framed_card(canvas, primary_plate, left_box, hook, "TECHNICAL PLATE", f_tiny, zoom=1.03 + 0.11 * p, fx=0.46 + 0.08 * p, fy=0.48 + 0.04 * p)
         od = ImageDraw.Draw(canvas)
-        _draw_pill_label(od, (84, 92), f"ANATOMY · {truncate_words(eyebrow, 36)}", hook, subj, f_small)
+        _draw_pill_label(od, (84, _safe_pill_y(104, bool(badge))), f"ANATOMY · {truncate_words(eyebrow, 36)}", hook, subj, f_small)
         excerpt_short = str(spec.get("beat_excerpt", subtitle or title)).strip()
         cards = spec.get("cards") or [
             {"heading": truncate_words(eyebrow or "PRIMARY EXHIBIT", 28), "body": truncate_words(title or "Verified archival exhibit", 48)},
@@ -562,7 +615,7 @@ def render_editorial_shot(
         canvas = _apply_vignette_rgba(comp, strength=0.45)
         od = ImageDraw.Draw(canvas)
         od.line([(wipe_x, 0), (wipe_x, height)], fill=(*hook, 240), width=4)
-        _draw_pill_label(od, (92, 116), f"TRANSITION · {truncate_words(title, 40)}", hook, subj, f_small)
+        _draw_pill_label(od, (92, _safe_pill_y(116, bool(badge))), f"TRANSITION · {truncate_words(title, 40)}", hook, subj, f_small)
 
     else:
         # full_frame_archival default with smooth gradient scrim + backed hero lockup
@@ -572,8 +625,9 @@ def render_editorial_shot(
     # Final attribution badge + caption layer strictly outside camera transform
     text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     td = ImageDraw.Draw(text_layer)
-    if badge:
-        _draw_pill_label(td, (44, 34), truncate_words(badge, 72), hook, subj, f_tiny, alpha=220)
+    effective_badge = badge if primary_plate is not None else "SCHEMATIC RECONSTRUCTION"
+    if effective_badge:
+        _draw_pill_label(td, (44, 34), truncate_words(effective_badge, 72), hook, subj, f_tiny, alpha=220)
     _draw_caption_bar(td, width, height, caption, subj)
     return Image.alpha_composite(canvas, text_layer).convert("RGB")
 

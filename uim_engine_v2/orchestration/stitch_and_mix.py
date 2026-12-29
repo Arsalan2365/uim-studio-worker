@@ -144,11 +144,30 @@ def stitch_mix_and_qa(
         [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-f", "concat", "-safe", "0", "-i", str(concat_txt),
-            "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart",
+            "-c:v", "copy",
+            "-af", "aresample=async=1:first_pts=0",
+            "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
+            str(stitched_raw.with_suffix(".mkv")),
+        ],
+        check=True,
+    )
+    mkv_tmp = stitched_raw.with_suffix(".mkv")
+    mkv_info = _probe_streams(mkv_tmp)
+    common_end = min(float(mkv_info.get("video_dur") or cursor), float(mkv_info.get("audio_dur") or cursor))
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(mkv_tmp),
+            "-t", f"{common_end:.3f}",
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
             str(stitched_raw),
         ],
         check=True,
     )
+    mkv_tmp.unlink(missing_ok=True)
 
     stitched_info = _probe_streams(stitched_raw)
     total_dur = float(stitched_info.get("video_dur") or cursor)
@@ -189,8 +208,8 @@ def stitch_mix_and_qa(
     critical_failures: list[str] = []
     if not (master_info.get("has_video") and master_info.get("has_audio")):
         critical_failures.append("missing_video_or_audio_stream")
-    if av_drift > 0.10:
-        critical_failures.append(f"av_drift_exceeds_0.10s:{av_drift}")
+    if av_drift >= 0.05:
+        critical_failures.append(f"av_drift_exceeds_0.05s:{av_drift}")
     if int(freeze_report.get("true_freeze_segments", 0)) > 0:
         critical_failures.append(f"true_freeze_segments:{freeze_report.get('true_freeze_segments')}")
     if not bool((plan.get("asset_isolation") or {}).get("isolated", False)):
