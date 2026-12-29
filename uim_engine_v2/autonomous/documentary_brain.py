@@ -21,6 +21,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import time
 import subprocess
 from typing import Any
 import urllib.error
@@ -31,7 +32,7 @@ from PIL import Image
 
 from ..acquisition.connectors.nasa_noaa import search_nasa_images
 from ..acquisition.connectors.wikimedia import search_wikimedia_commons
-from ..editing.gemini_tts import TTSConfig, synthesize_with_gemini_tts
+from ..editing.gemini_tts import GEMINI_TTS_FALLBACK_MODEL, TTSConfig, synthesize_with_gemini_tts
 from ..planning.topic_engine import get_category_profile
 from ..routing.resilient_router import ResilientModelRouter
 from dataclasses import asdict
@@ -532,11 +533,17 @@ def build_autonomous_episode(
         tts_cfg = TTSConfig(
             voice_name=voice_name,
             style="Calm, authoritative documentary narration, measured natural pace",
+            fallback_model=GEMINI_TTS_FALLBACK_MODEL,
             allow_free_tier_fallback=True,
+            max_retries=4,
+            retry_base_delay_sec=3.0,
         )
         for rev in range(max_tts_revisions + 1):
             total_actual = 0.0
-            for ch in chapters:
+            for ch_idx, ch in enumerate(chapters):
+                if ch_idx > 0 or rev > 0:
+                    # Respect free-tier 3 RPM Gemini TTS rate limit across chapters
+                    time.sleep(21.0)
                 cid = ch["chapter_id"]
                 wav_path = audio_dir / f"{cid}.wav"
                 synthesize_with_gemini_tts(
@@ -551,6 +558,7 @@ def build_autonomous_episode(
                 ch["actual_duration_sec"] = round(dur, 3)
                 ch["word_count"] = len(ch["narration"].split())
                 ch["measured_wpm"] = round(ch["word_count"] / max(0.01, dur / 60.0), 1)
+                print("[TTS] %s: %.2fs (%.1f wpm, %d words)" % (cid, dur, ch["measured_wpm"], ch["word_count"]), flush=True)
                 total_actual += dur
 
             drift_pct = ((total_actual - target_duration_sec) / target_duration_sec) * 100.0
