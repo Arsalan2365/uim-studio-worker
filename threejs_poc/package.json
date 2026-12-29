@@ -1,0 +1,10 @@
+{
+  "name": "uim-threejs-poc",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Isolated Phase 3.12 direct Three.js + Playwright + SwiftShader WebGL2 cinematic benchmark (zero HyperFrames, zero build step)",
+  "license": "MIT",
+  "dependencies": {
+    "three": "0.170.0"
+  }
+}
