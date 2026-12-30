@@ -502,5 +502,87 @@ class TestPhase4UnifiedStudio(unittest.TestCase):
             self.assertGreater(len(reloaded.data["used_excerpts"]), 0)
 
 
+
+    def test_prompt4_editorial_splitting_motif_granularity_and_critic(self) -> None:
+        import tempfile
+        from uim_engine_v2.qa.visual_critic_repair import (
+            build_repaired_visual_brief,
+            inspect_shot_editorial_and_continuity,
+        )
+        from uim_engine_v2.visual_intelligence.creative_memory import CreativeMemoryStore
+        from uim_engine_v2.visual_intelligence.visual_brief_director import (
+            VisualBriefDirector,
+            classify_visual_motif,
+            split_semantic_clauses,
+        )
+
+        # 1. Semantic clause splitting preserves complete sentences without mid-phrase chopping
+        sentence = "The Antikythera mechanism is an ancient Greek hand-powered orrery discovered in 1901."
+        clauses = split_semantic_clauses(sentence, max_clauses=4, max_chars=108)
+        self.assertEqual(len(clauses), 1)
+        self.assertIn("hand-powered orrery discovered in 1901", clauses[0])
+
+        # 2. Shot-level motif classification is decoupled from episode topic
+        self.assertEqual(classify_visual_motif("The wreck lay off the Aegean island coast.", narrative_mode="geographic_context"), "cartographic_atlas")
+        self.assertEqual(classify_visual_motif("It tracked the four-year cycle of the ancient Olympic Games."), "astronomical_cycles")
+        self.assertEqual(classify_visual_motif("Divers salvaged corroded fragments from the shipwreck in 1901."), "archival_dossier")
+        self.assertEqual(classify_visual_motif("Interlocking bronze gears rotated on a central axle."), "interlocking_gears")
+
+        ep = {
+            "episode_id": "p4_motif_test",
+            "topic": "The Antikythera Mechanism: Ancient Bronze Computer",
+            "category": "history",
+            "chapters": [{
+                "chapter_id": "c01",
+                "title": "Discovery",
+                "shots": [
+                    {"shot_id": "s1", "visual_technique": "map", "description": "The shipwreck lay near Antikythera island in the Aegean Sea."},
+                    {"shot_id": "s2", "visual_technique": "editorial_2d", "description": "It could track the four-year cycle of the ancient Olympic Games."},
+                    {"shot_id": "s3", "visual_technique": "editorial_2d", "description": "Inside, interlocking bronze gears turned on a differential axle."},
+                ],
+            }],
+        }
+        VisualBriefDirector().attach_episode_briefs(ep)
+        motifs = [s["visual_brief"]["visual_motif"] for s in ep["chapters"][0]["shots"]]
+        self.assertEqual(ep["episode_theme"], "interlocking_gears")
+        self.assertEqual(motifs, ["cartographic_atlas", "astronomical_cycles", "interlocking_gears"])
+
+        # 3. CreativeMemoryStore separates episode_theme from shot-level motifs & compositions
+        with tempfile.TemporaryDirectory(dir="/working_dir/c_2d0580df2d6397be") as td:
+            mem = CreativeMemoryStore(Path(td) / "mem_p4.json")
+            mem.record_episode_plan(ep)
+            reloaded = CreativeMemoryStore(Path(td) / "mem_p4.json")
+            self.assertEqual(reloaded.data["episode_theme_counts"].get("interlocking_gears"), 1)
+            self.assertEqual(len(reloaded.data["motif_counts"]), 3)
+            self.assertTrue(len(reloaded.data["composition_counts"]) >= 2)
+            self.assertTrue(len(reloaded.data["framing_variant_counts"]) >= 2)
+
+        # 4. Strengthened Visual Critic detects & repairs editorial and repetition defects
+        bad_shot = {
+            "shot_id": "c01_s09",
+            "treatment": "exploded_diagram",
+            "transition": {"type": "match_cut"},
+            "visual_brief": {
+                "visual_treatment": "exploded_diagram",
+                "primary_subject": "Antikythera",
+                "camera_framing_variant": 0,
+                "headline_text": "Antikythera PHASE 2",
+                "sub_label": "and its role",
+                "callout_nodes": ["The mechanism is a device of"],
+                "narration_excerpt": "The Antikythera mechanism is an ancient Greek hand-powered orrery discovered in 1901.",
+            },
+        }
+        prev = [
+            {"transition": {"type": "match_cut"}, "visual_brief": {"visual_treatment": "exploded_diagram", "primary_subject": "Antikythera", "camera_framing_variant": 0}},
+            {"transition": {"type": "match_cut"}, "visual_brief": {"visual_treatment": "exploded_diagram", "primary_subject": "Antikythera", "camera_framing_variant": 0}},
+        ]
+        defects = inspect_shot_editorial_and_continuity(bad_shot, prev_shots=prev)
+        for expected in ("unsupported_label", "awkward_typography", "repeated_framing", "repetitive_transition"):
+            self.assertIn(expected, defects)
+        repaired = build_repaired_visual_brief(bad_shot, defects)
+        self.assertNotEqual(repaired["visual_treatment"], "exploded_diagram")
+        self.assertEqual(repaired["camera_framing_variant"], 1)
+        self.assertIn("hand-powered orrery discovered in 1901", repaired["callout_nodes"][0])
+
 if __name__ == "__main__":
     unittest.main()

@@ -183,24 +183,66 @@ def shorten_semantic_phrase(text: str, max_chars: int = 58) -> str:
     return result
 
 
-def classify_visual_motif(text: str, category: str = "") -> str:
-    """Classify the structural visual motif strictly from narration meaning (domain-agnostic)."""
+def split_semantic_clauses(text: str, *, max_clauses: int = 4, max_chars: int = 108) -> list[str]:
+    """Split narration into semantically complete clauses without cutting names, dates, or phrases."""
+    clean = _clean_editorial_text(text)
+    if not clean:
+        return []
+    # Split only on real sentence endings, semicolons, em-dashes, or commas preceding clause starters
+    parts = [
+        seg.strip(" ,;.—-")
+        for seg in re.split(
+            r"(?<=[.!?])\s+|[;—]+|,\s+(?=(?:and|but|while|whereas|although|though|which|where|when|because|since|so|leading to|resulting in|allowing|similar to))",
+            clean,
+            flags=re.I,
+        )
+        if len(seg.strip(" ,;.—-")) >= 10
+    ]
+    out: list[str] = []
+    for part in parts:
+        # Keep complete phrase if within budget; otherwise shorten strictly on word/clause boundary
+        candidate = part if len(part) <= max_chars else shorten_semantic_phrase(part, max_chars=max_chars)
+        candidate = _clean_editorial_text(candidate).rstrip(" ,;:-")
+        # Drop stray single-word fragments or leading dangling connectors unless it is the only clause
+        words = candidate.split()
+        if len(words) < 3 and len(parts) > 1:
+            continue
+        if candidate and candidate not in out:
+            out.append(candidate)
+        if len(out) >= max_clauses:
+            break
+    if not out:
+        fallback = clean if len(clean) <= max_chars else shorten_semantic_phrase(clean, max_chars=max_chars)
+        if fallback:
+            out.append(fallback)
+    return out
+
+
+def classify_visual_motif(text: str, category: str = "", narrative_mode: str = "") -> str:
+    """Classify the shot-level visual motif strictly from shot narration and narrative mode."""
     low = _clean_editorial_text(text).lower()
     cat = (category or "").lower()
+    mode = (narrative_mode or "").lower()
+    if mode == "geographic_context" or any(k in low for k in ("map", "island", "sea", "coast", "ocean", "aegean", "mediterranean", "route", "strait", "harbor", "peninsula", "latitude", "longitude", "miles", "kilometers")):
+        return "cartographic_atlas"
     if any(k in low for k in ("ribosome", "mrna", "rna", "dna", "codon", "polypeptide", "protein", "amino acid", "enzyme", "molecule", "helix", "cell", "synthesiz", "spike protein")):
         return "molecular_strand"
     if any(k in low for k in ("telescope", "lagrange", "l2", "sunshield", "infrared", "spacecraft", "satellite", "observatory", "jwst", "webb", "deep space", "solar orbit", "halo orbit")):
         return "orbital_observatory"
-    if any(k in low for k in ("gear", "orrery", "clockwork", "epicyclic", "pinion", "axle", "shaft", "dial", "crank", "bronze", "mechanical", "wheel", "bearing", "tooth")):
+    if any(k in low for k in ("olympiad", "olympic", "calendar", "eclipse", "lunar", "solar cycle", "planet", "zodiac", "constellation", "astronom", "saros", "metonic", "athletic games", "four-year cycle")):
+        return "astronomical_cycles"
+    if any(k in low for k in ("gear", "orrery", "clockwork", "epicyclic", "pinion", "axle", "shaft", "dial", "crank", "mechanism", "mechanical", "wheel", "bearing", "tooth", "teeth")):
         return "interlocking_gears"
+    if any(k in low for k in ("wreck", "shipwreck", "salvage", "diver", "fragment", "excavat", "museum", "artifact", "manuscript", "photograph", "archival", "discovered in", "recovered", "survey")):
+        return "archival_dossier"
     if any(k in low for k in ("dust bowl", "drought", "migration", "volcan", "eruption", "caldera", "ash", "climate", "famine", "storm", "erosion", "soil")):
         return "environmental_terrain"
+    if mode == "archival_evidence":
+        return "archival_dossier"
     if cat == "science":
         return "molecular_strand"
     if cat == "space":
         return "orbital_observatory"
-    if cat in ("engineering", "history"):
-        return "interlocking_gears" if "mechan" in low or "computer" in low else "stratified_layers"
     return "stratified_layers"
 
 
@@ -328,26 +370,19 @@ class VisualBriefDirector:
         raw_sub = " · ".join(metrics[:2]) if metrics else f"{mode.replace('_', ' ').upper()}"
         sub_label = shorten_semantic_phrase(raw_sub, max_chars=46) or mode.replace("_", " ").upper()
 
-        # Structured callout nodes from complete narration clauses (zero mid-word cuts)
-        raw_clauses = [
-            c.strip(" ,;.")
-            for c in re.split(r"[.;!?]+|,\s+(?=(?:and|but|while|which|where|when|because)\b)", text)
-            if len(c.strip()) >= 12
+        # Structured callout nodes from complete semantic clauses (zero mid-sentence chopping)
+        callout_nodes = split_semantic_clauses(text, max_clauses=4, max_chars=108)
+        callout_nodes = [
+            c for c in callout_nodes
+            if c.lower() not in {"in this chapter", "in this section"}
         ]
-        if len(raw_clauses) < 2:
-            raw_clauses = [c.strip(" ,;.") for c in re.split(r"[,;.]+", text) if len(c.strip()) >= 12]
-        callout_nodes: list[str] = []
-        for c in raw_clauses:
-            short = shorten_semantic_phrase(c, max_chars=64)
-            if short and len(short) >= 8 and short.lower() not in {"in this chapter", "in this section"} and short not in callout_nodes:
-                callout_nodes.append(short)
-            if len(callout_nodes) >= 4:
-                break
         if not callout_nodes:
-            callout_nodes = [shorten_semantic_phrase(text or topic, max_chars=64) or topic]
+            callout_nodes = [shorten_semantic_phrase(text or topic, max_chars=108) or topic]
 
         require_verified_asset = bool(chosen == "archival_plate_composite")
-        motif = classify_visual_motif(f"{topic} {chapter_title} {text}", category=category)
+        # Episode theme is tracked separately from the shot-level visual motif!
+        episode_theme = classify_visual_motif(topic, category=category)
+        motif = classify_visual_motif(text, category=category, narrative_mode=mode)
         if framing_counter is not None:
             framing_variant = framing_counter.get(chosen, 0)
             framing_counter[chosen] = framing_variant + 1
@@ -365,6 +400,7 @@ class VisualBriefDirector:
             "narrative_mode": mode,
             "visual_treatment": chosen,
             "visual_motif": motif,
+            "episode_theme": episode_theme,
             "camera_framing_variant": framing_variant,
             "excerpt_repeated": excerpt_repeated,
             "visual_thesis": f"Illustrate '{headline}' ({mode.replace('_', ' ')}, motif={motif}) aligned with narration.",
@@ -384,6 +420,7 @@ class VisualBriefDirector:
     def attach_episode_briefs(self, plan: dict[str, Any]) -> dict[str, Any]:
         topic = str(plan.get("topic") or "Documentary")
         category = str(plan.get("category") or "history")
+        plan["episode_theme"] = classify_visual_motif(topic, category=category)
         recent: list[str] = []
         used_excerpts: set[str] = set()
         framing_counter: dict[str, int] = {}

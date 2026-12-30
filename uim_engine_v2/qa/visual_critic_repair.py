@@ -11,6 +11,7 @@ visual proof contact strips.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any, Callable
 
 import numpy as np
@@ -82,13 +83,79 @@ def inspect_shot_frames(
     }
 
 
+_UNSUPPORTED_LABEL_RE = re.compile(
+    r"(?:\b\d{1,3}°\d{1,2}[′']|\band\s+its\s+role\b|\b(?:PHASE|SCALE)\s+[234]\b|[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF])",
+    flags=re.I,
+)
+_DANGLING_TAIL_WORDS = frozenset({"a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from", "and", "or", "but", "which", "who", "while", "its"})
+
+
+def inspect_shot_editorial_and_continuity(
+    shot: dict[str, Any],
+    *,
+    prev_shots: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Audit editorial text, framing repetition, transition repetition, and informational value."""
+    defects: list[str] = []
+    vb = shot.get("visual_brief") or {}
+    headline = str(vb.get("headline_text") or "").strip()
+    nodes = [str(n or "").strip() for n in (vb.get("callout_nodes") or []) if str(n or "").strip()]
+    tr_name = str(vb.get("visual_treatment") or shot.get("treatment") or "")
+    fvar = int(vb.get("camera_framing_variant") or 0)
+    subj = str(vb.get("primary_subject") or "").strip().lower()
+    trans_type = str((shot.get("transition") or {}).get("type") or "")
+
+    # 1. Decorative-only check
+    if not headline or not nodes:
+        defects.append("decorative_only")
+
+    # 2. Unsupported or placeholder labels
+    blob = " | ".join([headline, str(vb.get("sub_label") or ""), *nodes])
+    if _UNSUPPORTED_LABEL_RE.search(blob):
+        defects.append("unsupported_label")
+
+    # 3. Awkward typography / dangling mid-phrase truncation
+    for phrase in nodes:
+        words = phrase.rstrip(".,;:").split()
+        if len(words) >= 3 and words[-1].lower() in _DANGLING_TAIL_WORDS:
+            defects.append("awkward_typography")
+            break
+
+    # 4. Repeated framing / repetitive transition across recent shots
+    prev = list(prev_shots or [])
+    if prev:
+        last_vb = (prev[-1].get("visual_brief") or {})
+        last_tr = str(last_vb.get("visual_treatment") or prev[-1].get("treatment") or "")
+        last_fv = int(last_vb.get("camera_framing_variant") or 0)
+        last_subj = str(last_vb.get("primary_subject") or "").strip().lower()
+        if tr_name and tr_name == last_tr and fvar == last_fv and subj == last_subj:
+            defects.append("repeated_framing")
+        recent_trans = [str((ps.get("transition") or {}).get("type") or "") for ps in prev[-2:]]
+        if trans_type and len(recent_trans) == 2 and all(rt == trans_type for rt in recent_trans):
+            defects.append("repetitive_transition")
+
+    return defects
+
+
 def build_repaired_visual_brief(shot: dict[str, Any], defects: list[str]) -> dict[str, Any]:
     """Produce a genuinely upgraded visual brief targeting the diagnosed defects."""
+    from ..visual_intelligence.visual_brief_director import shorten_semantic_phrase, split_semantic_clauses
+
     brief = dict(shot.get("visual_brief") or {})
     old_tr = str(brief.get("visual_treatment") or "")
-    new_tr = next((c for c in _REPAIR_TREATMENT_ORDER if c != old_tr), "exploded_diagram")
+    needs_treatment_swap = any(
+        d in defects for d in ("dark_or_blank_frame", "flat_low_contrast_card", "low_visual_richness", "static_freeze_detected", "repeated_framing")
+    )
+    new_tr = next((c for c in _REPAIR_TREATMENT_ORDER if c != old_tr), "exploded_diagram") if needs_treatment_swap else old_tr
     brief["visual_treatment"] = new_tr
-    brief["require_verified_asset"] = False
+    if "repeated_framing" in defects:
+        brief["camera_framing_variant"] = int(brief.get("camera_framing_variant") or 0) + 1
+    if any(d in defects for d in ("unsupported_label", "awkward_typography", "decorative_only")):
+        excerpt = str(brief.get("narration_excerpt") or brief.get("topic") or "")
+        brief["headline_text"] = shorten_semantic_phrase(str(brief.get("headline_text") or excerpt), max_chars=44)
+        brief["callout_nodes"] = split_semantic_clauses(excerpt, max_clauses=4, max_chars=108) or [brief["headline_text"]]
+    if needs_treatment_swap:
+        brief["require_verified_asset"] = False
     # Boost backdrop luminance/contrast slightly if dark_or_blank_frame was flagged
     pal = dict(brief.get("palette") or {})
     if "dark_or_blank_frame" in defects or "flat_low_contrast_card" in defects:

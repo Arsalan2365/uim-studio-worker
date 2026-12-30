@@ -1,8 +1,9 @@
 """Phase 4 Persistent Creative Memory Store (`uim.creative_memory.v1`).
 
-Records visual concepts, treatments, transitions, QA failures, and successful
-shot repairs across episodes on persistent storage so the studio avoids lazy
-visual repetition and learns from past visual defects.
+Records episode-level themes separately from shot-level visual treatments,
+motifs, compositions, camera motions, framing variants, transitions, QA
+failures, and successful shot repairs on persistent storage so the studio
+avoids lazy visual repetition and learns from past visual defects.
 """
 
 from __future__ import annotations
@@ -29,8 +30,12 @@ class CreativeMemoryStore:
             "schema": self.SCHEMA,
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "episodes": [],
+            "episode_theme_counts": {},
             "treatment_counts": {},
             "motif_counts": {},
+            "composition_counts": {},
+            "camera_motion_counts": {},
+            "framing_variant_counts": {},
             "transition_counts": {},
             "used_excerpts": [],
             "used_headlines": [],
@@ -43,6 +48,10 @@ class CreativeMemoryStore:
             try:
                 raw = json.loads(self.store_path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict) and raw.get("schema") == self.SCHEMA:
+                    # Backfill newly tracked keys cleanly for older v1 stores
+                    defaults = self._default()
+                    for k, v in defaults.items():
+                        raw.setdefault(k, v)
                     return raw
             except Exception:
                 pass
@@ -70,6 +79,13 @@ class CreativeMemoryStore:
             return set()
         return {k for k, v in counts.items() if (int(v) / total) >= threshold_ratio}
 
+    def overused_compositions(self, threshold_ratio: float = 0.40) -> set[str]:
+        counts = self.data.get("composition_counts") or {}
+        total = sum(int(v) for v in counts.values())
+        if total < 6:
+            return set()
+        return {k for k, v in counts.items() if (int(v) / total) >= threshold_ratio}
+
     def has_recent_excerpt(self, excerpt: str) -> bool:
         norm = " ".join(str(excerpt or "").lower().split())[:120]
         if not norm:
@@ -82,16 +98,27 @@ class CreativeMemoryStore:
         episodes = self.data.setdefault("episodes", [])
         if ep_id and any(str(ep.get("episode_id") or "").strip() == ep_id for ep in episodes):
             return
+
+        ep_theme_counts = self.data.setdefault("episode_theme_counts", {})
         t_counts = self.data.setdefault("treatment_counts", {})
         m_counts = self.data.setdefault("motif_counts", {})
+        comp_counts = self.data.setdefault("composition_counts", {})
+        cam_counts = self.data.setdefault("camera_motion_counts", {})
+        fv_counts = self.data.setdefault("framing_variant_counts", {})
         tr_counts = self.data.setdefault("transition_counts", {})
         used_ex = self.data.setdefault("used_excerpts", [])
         used_hl = self.data.setdefault("used_headlines", [])
+
         treatments_used: list[str] = []
         motifs_used: list[str] = []
+        compositions_used: list[str] = []
+        episode_theme = str(plan.get("episode_theme") or "").strip()
+
         for ch in plan.get("chapters") or []:
             for sh in ch.get("shots") or []:
                 vb = sh.get("visual_brief") or {}
+                if not episode_theme:
+                    episode_theme = str(vb.get("episode_theme") or "").strip()
                 tr_name = str(vb.get("visual_treatment") or sh.get("treatment") or "")
                 if tr_name:
                     t_counts[tr_name] = int(t_counts.get(tr_name, 0)) + 1
@@ -100,6 +127,18 @@ class CreativeMemoryStore:
                 if motif:
                     m_counts[motif] = int(m_counts.get(motif, 0)) + 1
                     motifs_used.append(motif)
+                # Track composition key (treatment + narrative_mode + framing variant)
+                mode = str(vb.get("narrative_mode") or "")
+                fvar = int(vb.get("camera_framing_variant") or 0)
+                if tr_name:
+                    comp_key = f"{tr_name}:{mode}" if mode else tr_name
+                    comp_counts[comp_key] = int(comp_counts.get(comp_key, 0)) + 1
+                    compositions_used.append(comp_key)
+                    fv_key = f"{tr_name}#v{fvar}"
+                    fv_counts[fv_key] = int(fv_counts.get(fv_key, 0)) + 1
+                cam = str(vb.get("camera_motion") or sh.get("motion_profile") or "")
+                if cam:
+                    cam_counts[cam] = int(cam_counts.get(cam, 0)) + 1
                 ex_norm = " ".join(str(vb.get("narration_excerpt") or "").lower().split())[:120]
                 if ex_norm and ex_norm not in used_ex:
                     used_ex.append(ex_norm)
@@ -109,16 +148,22 @@ class CreativeMemoryStore:
                 trans = str((sh.get("transition") or {}).get("type") or "")
                 if trans:
                     tr_counts[trans] = int(tr_counts.get(trans, 0)) + 1
+
+        if episode_theme:
+            ep_theme_counts[episode_theme] = int(ep_theme_counts.get(episode_theme, 0)) + 1
+
         # Bound history lists for compact persistent storage
         self.data["used_excerpts"] = used_ex[-120:]
         self.data["used_headlines"] = used_hl[-120:]
-        self.data.setdefault("episodes", []).append({
-            "episode_id": str(plan.get("episode_id") or ""),
+        episodes.append({
+            "episode_id": ep_id,
             "topic": str(plan.get("topic") or ""),
             "category": str(plan.get("category") or ""),
+            "episode_theme": episode_theme,
             "shot_count": len(treatments_used),
             "distinct_treatments": sorted(set(treatments_used)),
             "distinct_motifs": sorted(set(motifs_used)),
+            "distinct_compositions": sorted(set(compositions_used)),
             "recorded_at": datetime.now(timezone.utc).isoformat(),
         })
         self.save()

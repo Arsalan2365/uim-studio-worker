@@ -31,7 +31,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from .geo_map_engine import GeoDataUnavailableError, render_real_geo_map_frame
-from ..visual_intelligence.visual_brief_director import shorten_semantic_phrase
+from ..visual_intelligence.visual_brief_director import shorten_semantic_phrase, split_semantic_clauses
 
 
 class UnresolvedVisualIntentError(RuntimeError):
@@ -504,6 +504,46 @@ def _draw_stratified_layers_motif(
     od.line([(cx, cy - spread * 2.1), (cx, cy + spread * 2.1)], fill=(*ink, 110), width=2)
 
 
+def _card_height_for_lines(
+    n_lines: int,
+    *,
+    line_h: int = 30,
+    pad_top: int = 44,
+    pad_bot: int = 24,
+    min_h: int = 92,
+    max_h: int = 320,
+) -> int:
+    """Compute balanced card height tightly matching wrapped text lines (no sparse empty voids)."""
+    raw = pad_top + max(1, n_lines) * line_h + pad_bot
+    return max(min_h, min(max_h, raw))
+
+
+def _draw_astronomical_cycles_motif(
+    od: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    max_r: float,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Concentric calendar/orbital cycle rings with rotating indicator ticks (non-gear)."""
+    rings = [(max_r * 0.92, accent, 12, 0.35), (max_r * 0.68, secondary, 19, -0.50), (max_r * 0.44, ink, 4, 0.85)]
+    for rr, col, n_ticks, spd in rings:
+        ri = max(24, int(rr))
+        od.ellipse([(cx - ri, cy - ri), (cx + ri, cy + ri)], outline=(*col, 190), width=3)
+        for ti in range(n_ticks):
+            ang = (ti / float(n_ticks)) * math.pi * 2.0 + p * math.pi * spd
+            x0, y0 = cx + math.cos(ang) * (ri - 10), cy + math.sin(ang) * (ri - 10)
+            x1, y1 = cx + math.cos(ang) * (ri + 6), cy + math.sin(ang) * (ri + 6)
+            od.line([(x0, y0), (x1, y1)], fill=(*col, 235), width=3)
+        marker_a = -math.pi / 2.0 + p * math.pi * 2.0 * abs(spd)
+        mx, my = cx + math.cos(marker_a) * ri, cy + math.sin(marker_a) * ri
+        od.ellipse([(mx - 7, my - 7), (mx + 7, my + 7)], fill=(*col, 255), outline=(*ink, 255), width=2)
+    od.ellipse([(cx - 10, cy - 10), (cx + 10, cy + 10)], fill=(*accent, 240))
+
+
 def render_visual_brief_frame(
     *,
     brief: dict[str, Any],
@@ -543,10 +583,12 @@ def render_visual_brief_frame(
                 allow_network=allow_geo_network,
             )
             if f_var > 0:
-                zoom = 1.08 + 0.06 * (f_var % 2)
+                # Distinct camera framings for subsequent map appearances (establishing -> eastern -> tight focus)
+                modes = ((1.28, 0.76, 0.42), (1.42, 0.24, 0.62), (1.18, 0.50, 0.28))
+                zoom, fx, fy = modes[(f_var - 1) % len(modes)]
                 cw, ch = img.width / zoom, img.height / zoom
-                dx = (img.width - cw) * (0.25 if f_var % 2 == 1 else 0.72)
-                dy = (img.height - ch) * (0.35 if f_var % 2 == 1 else 0.58)
+                dx = max(0.0, min(img.width - cw, (img.width - cw) * fx))
+                dy = max(0.0, min(img.height - ch, (img.height - ch) * fy))
                 img = img.crop((dx, dy, dx + cw, dy + ch)).resize((width, height), Image.Resampling.BICUBIC)
             return img, "geo_map_engine"
         except GeoDataUnavailableError as exc:
@@ -600,33 +642,44 @@ def render_visual_brief_frame(
             _draw_molecular_strand_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink, seed)
         elif motif == "orbital_observatory":
             _draw_orbital_observatory_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "astronomical_cycles":
+            _draw_astronomical_cycles_motif(od, cx, cy, max_r, p, accent, secondary, ink)
         elif motif == "interlocking_gears":
             _draw_interlocking_gears_motif(od, cx, cy, max_r, p, accent, secondary, ink, seed)
         else:
             _draw_stratified_layers_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
 
-        # Animated callout cards on the right with leader lines
+        # Content-fitted callout cards vertically centered on the right (no tall empty voids)
         card_x = int(width * 0.61)
         card_w = int(width * 0.34)
         n_nodes = max(1, min(4, len(nodes)))
-        step_y = body_h // max(1, n_nodes)
+        font_sz = max(18, int(height * 0.022)) if n_nodes <= 2 else max(15, int(height * 0.019))
+        nf = _font(font_sz, bold=True)
+        line_h = int(font_sz * 1.38)
+        card_specs: list[tuple[list[str], int]] = []
         for ni in range(n_nodes):
-            reveal = min(1.0, max(0.0, (p * 1.4) - ni * 0.18))
+            lines = _wrap_text(od, f"0{ni+1} · {nodes[ni]}", nf, card_w - 36, max_lines=4)
+            ch_card = _card_height_for_lines(len(lines), line_h=line_h, pad_top=20, pad_bot=20, min_h=84, max_h=int(body_h * 0.65))
+            card_specs.append((lines, ch_card))
+        gap_y = 22
+        total_stack_h = sum(h for _, h in card_specs) + gap_y * max(0, n_nodes - 1)
+        cur_y = body_top + max(8, (body_h - total_stack_h) // 2)
+        for ni, (lines, ch_card) in enumerate(card_specs):
+            reveal = min(1.0, max(0.0, (p * 1.4) - ni * 0.16))
             if reveal <= 0.02:
+                cur_y += ch_card + gap_y
                 continue
-            cy_card = body_top + ni * step_y + int(step_y * 0.12)
-            ch_card = max(62, step_y - 24)
             slide_x = int((1.0 - reveal) * 42)
             bx0 = card_x + slide_x
             anchor_a = -0.55 + ni * 0.38 + angle * 0.15
             ax = cx + math.cos(anchor_a) * (max_r * 0.74)
             ay = cy + math.sin(anchor_a) * (max_r * 0.74)
-            od.line([(ax, ay), (bx0 - 18, cy_card + ch_card // 2), (bx0, cy_card + ch_card // 2)], fill=(*accent, int(220 * reveal)), width=3)
-            od.rounded_rectangle([(bx0, cy_card), (bx0 + card_w, cy_card + ch_card)], radius=10, fill=(18, 24, 34, int(225 * reveal)), outline=(*accent, int(225 * reveal)), width=2)
-            nf = _font(max(15, int(height * 0.019)), bold=True)
-            lines = _wrap_text(od, f"0{ni+1} · {nodes[ni]}", nf, card_w - 28, max_lines=2)
+            od.line([(ax, ay), (bx0 - 18, cur_y + ch_card // 2), (bx0, cur_y + ch_card // 2)], fill=(*accent, int(220 * reveal)), width=3)
+            od.rounded_rectangle([(bx0, cur_y), (bx0 + card_w, cur_y + ch_card)], radius=10, fill=(18, 24, 34, int(230 * reveal)), outline=(*accent, int(230 * reveal)), width=2)
+            text_y = cur_y + (ch_card - len(lines) * line_h) // 2
             for li, ln in enumerate(lines):
-                od.text((bx0 + 16, cy_card + 14 + li * 26), ln, font=nf, fill=(*ink, int(255 * reveal)))
+                od.text((bx0 + 18, text_y + li * line_h), ln, font=nf, fill=(*ink, int(255 * reveal)))
+            cur_y += ch_card + gap_y
 
     elif treatment == "timeline_progression":
         mid_y = body_top + int(body_h * 0.52)
@@ -717,23 +770,24 @@ def render_visual_brief_frame(
     elif treatment == "cause_effect_flow":
         distinct_nodes = [n for n in nodes if n and n.strip()]
         if len(distinct_nodes) < 2:
-            raw_parts = [
-                shorten_semantic_phrase(c, 58)
-                for c in re.split(r"[,;]+|\s+(?:and|which|because|to|while)\s+", str(brief.get("narration_excerpt") or ""))
-                if len(c.strip()) >= 14
-            ]
+            raw_parts = split_semantic_clauses(str(brief.get("narration_excerpt") or ""), max_clauses=3, max_chars=108)
             for rp in raw_parts:
                 if rp and rp not in distinct_nodes:
                     distinct_nodes.append(rp)
                 if len(distinct_nodes) >= 3:
                     break
         if len(distinct_nodes) < 2:
-            distinct_nodes = [headline, shorten_semantic_phrase(str(brief.get("sub_label") or "Context"), 48)]
+            distinct_nodes = [headline, shorten_semantic_phrase(str(brief.get("sub_label") or "Context"), 64)]
         n_stages = max(2, min(4, len(distinct_nodes)))
         stage_gap = 46
         total_w = width - 2 * pad_x
         sw = (total_w - stage_gap * (n_stages - 1)) // n_stages
-        sh = int(body_h * 0.62)
+        bf_sz = max(19, int(height * 0.024)) if n_stages == 2 else max(17, int(height * 0.021))
+        bf = _font(bf_sz, bold=True)
+        ce_line_h = int(bf_sz * 1.40)
+        wrapped_stages = [_wrap_text(od, distinct_nodes[i], bf, sw - 40, max_lines=5) for i in range(n_stages)]
+        max_lines_used = max((len(ws) for ws in wrapped_stages), default=1)
+        sh = _card_height_for_lines(max_lines_used, line_h=ce_line_h, pad_top=64, pad_bot=46, min_h=170, max_h=int(body_h * 0.62))
         sy = body_top + (body_h - sh) // 2
         active_idx = min(n_stages - 1, int(p * n_stages))
         for i in range(n_stages):
@@ -743,12 +797,10 @@ def render_visual_brief_frame(
             sx = pad_x + i * (sw + stage_gap)
             od.rounded_rectangle([(sx, sy), (sx + sw, sy + sh)], radius=12, fill=(18, 24, 34, 232 if is_cur else 218), outline=(*col, 245 if is_cur else 210), width=4 if is_cur else 2)
             bar_frac = 1.0 if is_done else (max(0.08, (p * n_stages) - i) if is_cur else 0.08)
-            od.rectangle([(sx + 18, sy + sh - 18), (sx + 18 + int((sw - 36) * bar_frac), sy + sh - 12)], fill=(*col, 235))
-            od.text((sx + 18, sy + 18), f"STAGE 0{i + 1}", font=_font(16, mono=True), fill=(*col, 255))
-            bf = _font(max(17, int(height * 0.021)), bold=True)
-            txt = distinct_nodes[i]
-            for li, ln in enumerate(_wrap_text(od, txt, bf, sw - 36, max_lines=4)):
-                od.text((sx + 18, sy + 56 + li * 30), ln, font=bf, fill=(*ink, 250 if is_cur else 225))
+            od.rectangle([(sx + 20, sy + sh - 20), (sx + 20 + int((sw - 40) * bar_frac), sy + sh - 14)], fill=(*col, 235))
+            od.text((sx + 20, sy + 20), f"STAGE 0{i + 1}", font=_font(16, mono=True), fill=(*col, 255))
+            for li, ln in enumerate(wrapped_stages[i]):
+                od.text((sx + 20, sy + 60 + li * ce_line_h), ln, font=bf, fill=(*ink, 250 if is_cur else 225))
             if i < n_stages - 1:
                 ax0, ay0 = sx + sw + 6, sy + sh // 2
                 ax1 = sx + sw + stage_gap - 6
@@ -862,6 +914,8 @@ def render_visual_brief_frame(
                 _draw_molecular_strand_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink, seed)
             elif motif == "orbital_observatory":
                 _draw_orbital_observatory_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "astronomical_cycles":
+                _draw_astronomical_cycles_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
             elif motif == "interlocking_gears":
                 _draw_interlocking_gears_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink, seed)
             else:
@@ -870,18 +924,27 @@ def render_visual_brief_frame(
             tf = _font(max(12, int(height * 0.013)), bold=True, mono=True)
             od.text((plate_box[0] + 20, plate_box[1] + 14), tag_lbl, font=tf, fill=(*secondary, 220))
 
-        # Right-side structured documentary insights
+        # Right-side structured documentary insights — tightly fitted around actual text height
         rx = plate_box[2] + 34
         rw = width - pad_x - rx
         n_nodes = max(1, min(3, len(nodes)))
-        card_gap = max(6, int(body_h * 0.025))
-        ch_h = max(24, (plate_box[3] - plate_box[1] - (n_nodes - 1) * card_gap) // n_nodes)
+        bf_sz = max(19, int(height * 0.023)) if n_nodes == 1 else max(16, int(height * 0.020))
+        bf = _font(bf_sz, bold=False)
+        atm_line_h = int(bf_sz * 1.40)
+        card_gap = 20
+        avail_h = plate_box[3] - plate_box[1]
+        atm_specs: list[tuple[list[str], int]] = []
         for ni in range(n_nodes):
-            cy0 = plate_box[1] + ni * (ch_h + card_gap)
-            od.rounded_rectangle([(rx, cy0), (rx + rw, cy0 + ch_h)], radius=10, fill=(16, 22, 32, 228), outline=(*secondary, 215), width=2)
-            od.text((rx + 18, cy0 + 14), f"KEY DETAIL 0{ni + 1}", font=_font(14, mono=True), fill=(*accent, 255))
-            bf = _font(max(16, int(height * 0.020)), bold=False)
-            for li, ln in enumerate(_wrap_text(od, nodes[ni], bf, rw - 36, max_lines=3)):
-                od.text((rx + 18, cy0 + 42 + li * 28), ln, font=bf, fill=(*ink, 245))
+            lines = _wrap_text(od, nodes[ni], bf, rw - 40, max_lines=5)
+            ch_h = _card_height_for_lines(len(lines), line_h=atm_line_h, pad_top=46, pad_bot=26, min_h=112, max_h=avail_h)
+            atm_specs.append((lines, ch_h))
+        total_h = sum(h for _, h in atm_specs) + card_gap * max(0, n_nodes - 1)
+        cy_cur = plate_box[1] + max(0, (avail_h - total_h) // 2)
+        for ni, (lines, ch_h) in enumerate(atm_specs):
+            od.rounded_rectangle([(rx, cy_cur), (rx + rw, cy_cur + ch_h)], radius=10, fill=(16, 22, 32, 232), outline=(*secondary, 220), width=2)
+            od.text((rx + 20, cy_cur + 16), f"KEY DETAIL 0{ni + 1}", font=_font(14, mono=True), fill=(*accent, 255))
+            for li, ln in enumerate(lines):
+                od.text((rx + 20, cy_cur + 46 + li * atm_line_h), ln, font=bf, fill=(*ink, 245))
+            cy_cur += ch_h + card_gap
 
     return Image.alpha_composite(base, ov).convert("RGB"), f"visual_brief:{treatment}"
