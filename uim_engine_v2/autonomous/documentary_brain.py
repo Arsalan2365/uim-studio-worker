@@ -39,6 +39,7 @@ from dataclasses import asdict
 from ..visual_intelligence.semantic_plates import generate_evidence_grounded_plates
 from .research_intelligence import (
     build_evidence_graph,
+    compute_adaptive_chapter_structure,
     build_researched_documentary_script,
     classify_visual_evidence,
     gather_public_research,

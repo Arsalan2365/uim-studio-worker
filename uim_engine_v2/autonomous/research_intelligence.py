@@ -1,34 +1,38 @@
-"""Prompt 3/12 Autonomous Documentary Research, Evidence Graph & Script Intelligence.
+"""Prompt 3/12 + Prompt 4/12 Autonomous Deep Research, Evidence Validation & Long-Form Script Intelligence.
 
-Extends UniverseInMinute Studio's existing Wikipedia/Wikimedia/EvidenceGuard stack into a
-research-first documentary production system with:
-  1. Multi-source free public research retrieval (Wikipedia Search/REST/Extracts,
-     Wikimedia Commons archival metadata, Crossref scholarly publication metadata)
-     with polite rate-limiting, zero paid APIs, and strict honesty on network failure.
-  2. Structured Evidence Graph (`uim.evidence_graph.v1`) recording claim_text,
-     supporting source & URL, source_type & reliability, publication_date,
-     evidence_excerpt, confidence & uncertainty, conflicting_evidence detection,
-     and strict classification into:
-       established_fact | disputed_interpretation | hypothesis | unsupported
-  3. Domain-adaptive documentary script generation that eliminates repetitive
-     boilerplate, structures coherent beginning/development/conclusion arcs,
-     preserves claim traceability, and never invents facts to pad runtime.
-  4. Research-driven visual evidence classification:
-       genuine_archival | scientific_institutional |
-       evidence_based_reconstruction | illustrative_conceptual
+Extends UniverseInMinute Studio's research-first documentary pipeline to support
+evidence-grounded documentaries from 30 seconds to 60 minutes without fabricated
+facts, artificial padding, or recycled chapters:
+  1. Deep multi-source free public retrieval (Wikipedia full sections, Crossref,
+     OpenAlex, Europe PMC, Internet Archive, Wikimedia Commons, World Bank /
+     public geographic metadata) with polite rate-limiting and persistent local
+     research caching for honest offline operation.
+  2. Strengthened Evidence Graph (`uim.evidence_graph.v1` with v2 validation fields):
+     - Independent source corroboration & syndication/mirror deduplication
+     - Primary vs. secondary source distinction, authority & relevance scoring
+     - Publication-date vs. event-date distinction & misleading-date warnings
+     - Contradiction severity (`high` / `medium` / `low`) & unresolved conflict tracking
+     - Unsupported-statistic detection
+     - Honest narrative-dimension + duration-sufficiency `evidence_coverage_ratio`
+  3. Long-form narrative synthesis (30s to 60m) across 6 domain-adaptive structures
+     with global zero-repetition deduplication and strict duration honesty (132 WPM).
+  4. Research-driven 4-class visual evidence classification.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
+from pathlib import Path
 import re
 import time
 from typing import Any
+import urllib.error
 import urllib.parse
 import urllib.request
 
-from ..visual_intelligence.visual_brief_director import _clean_editorial_text, shorten_semantic_phrase
+from ..visual_intelligence.visual_brief_director import _clean_editorial_text
 
 USER_AGENT = (
     "Mozilla/5.0 (compatible; Google-Agent; "
@@ -88,77 +92,185 @@ _HYPOTHESIS_MARKERS = (
     "suggests that",
 )
 
+_IGNORED_WIKI_SECTIONS = frozenset({
+    "see also",
+    "references",
+    "external links",
+    "further reading",
+    "notes",
+    "bibliography",
+    "sources",
+    "citations",
+    "gallery",
+    "footnotes",
+    "explanatory notes",
+    "works cited",
+})
+
+_PRIMARY_SOURCE_TYPES = frozenset({
+    "historical_archive",
+    "archival_media",
+    "government_publication",
+    "scientific_publication",
+    "institutional_dataset",
+    "primary_record",
+})
+
 _NARRATIVE_STRUCTURES: dict[str, dict[str, Any]] = {
     "historical_chronology": {
         "structure_name": "historical_chronology",
+        "required_dimensions": (
+            "origins_context",
+            "chronology_dates",
+            "key_actors_entities",
+            "causal_turning_point",
+            "consequences_impact",
+            "independent_or_primary_backing",
+        ),
         "acts": [
-            ("context", "Historical Foundations", "Establish the setting, actors, and conditions that set events in motion."),
-            ("catalyst", "Turning Point & Escalation", "Explain the decisive shift and the pressures driving change."),
-            ("consequence", "Consequences & Realignment", "Trace the direct outcomes and institutional shifts."),
-            ("legacy", "Historical Record & Enduring Impact", "Assess what the primary record confirms and what remains debated."),
-            ("reappraisal", "Later Reappraisal", "Examine how later scholarship revised earlier interpretations."),
-            ("synthesis", "Long-Term Significance", "Connect the episode to broader historical trajectories."),
+            ("context", "Historical Foundations", "Establish the setting, actors, and conditions."),
+            ("origins", "Early Development", "Trace initial formation and formative institutions."),
+            ("expansion", "Expansion & Consolidation", "Detail growth, administration, and territorial or cultural reach."),
+            ("catalyst", "Turning Point & Escalation", "Explain the decisive shift and pressures driving change."),
+            ("crisis", "Crisis & Disruption", "Examine acute conflict, fracture, or external shocks."),
+            ("consequence", "Consequences & Realignment", "Trace direct outcomes and institutional transformation."),
+            ("society", "Society & Material Culture", "Inspect daily life, economy, and social organization."),
+            ("technology", "Infrastructure & Craft", "Examine engineering, logistics, and material systems."),
+            ("governance", "Power & Administration", "Explain political structures, law, and governance."),
+            ("archive", "Primary Records & Historiography", "Assess what primary records establish vs. what remains debated."),
+            ("reappraisal", "Modern Scholarship & Reappraisal", "Examine how later research revised earlier interpretations."),
+            ("legacy", "Enduring Historical Legacy", "Connect the episode to long-term historical trajectories."),
         ],
     },
     "scientific_mechanism": {
         "structure_name": "scientific_mechanism",
+        "required_dimensions": (
+            "phenomenon_definition",
+            "physical_mechanism",
+            "quantitative_measurements",
+            "observational_or_experimental_evidence",
+            "limits_open_questions",
+            "independent_or_primary_backing",
+        ),
         "acts": [
-            ("phenomenon", "The Physical Phenomenon", "Define the observable phenomenon and why it matters."),
-            ("mechanism", "Core Mechanism & Physics", "Break down the underlying physical, chemical, or biological process."),
-            ("evidence", "Observational & Experimental Evidence", "Detail the measurements, instruments, and verified findings."),
-            ("limits", "Open Questions & Frontiers", "Separate established findings from active hypotheses."),
-            ("applications", "Scientific & Technological Reach", "Trace how understanding the mechanism changed adjacent fields."),
-            ("synthesis", "Current Scientific Consensus", "Summarize what evidence confirms today."),
+            ("phenomenon", "The Physical Phenomenon", "Define the observable phenomenon and its scale."),
+            ("discovery", "Discovery & Theoretical Origins", "Trace how the phenomenon was predicted or first observed."),
+            ("structure", "Core Structure & Components", "Identify the physical constituents and architecture."),
+            ("mechanism", "Core Mechanism & Dynamics", "Break down the underlying physical, chemical, or biological process."),
+            ("energetics", "Forces, Energy & Regulation", "Explain energy transfer, stability, and regulatory controls."),
+            ("evidence", "Observational & Experimental Evidence", "Detail measurements, instruments, and verified findings."),
+            ("variation", "Edge Cases & Extremes", "Examine extreme regimes, exceptions, and boundary behavior."),
+            ("methods", "Instrumentation & Measurement", "Explain how scientists observe and test the mechanism."),
+            ("applications", "Scientific & Technological Reach", "Trace downstream impact across adjacent fields."),
+            ("limits", "Open Questions & Active Hypotheses", "Separate established findings from active hypotheses."),
+            ("replication", "Cross-Disciplinary Corroboration", "Connect independent lines of empirical evidence."),
+            ("synthesis", "Current Scientific Consensus", "Summarize what verified evidence confirms today."),
         ],
     },
     "engineering_system": {
         "structure_name": "engineering_system",
+        "required_dimensions": (
+            "engineering_problem",
+            "system_architecture",
+            "operational_mechanics",
+            "quantitative_specifications",
+            "tradeoffs_and_impact",
+            "independent_or_primary_backing",
+        ),
         "acts": [
             ("challenge", "The Engineering Problem", "Frame the physical constraints that had to be overcome."),
-            ("architecture", "System Architecture", "Describe the structural design and core components."),
-            ("operation", "How the System Operates", "Walk through the operational sequence and physical forces."),
-            ("impact", "Operational Impact & Limits", "Evaluate performance, trade-offs, and lasting influence."),
-            ("evolution", "Iterative Refinement", "Trace subsequent upgrades and engineering adaptations."),
-            ("synthesis", "Engineering Legacy", "Summarize the system's lasting place in infrastructure or technology."),
+            ("precursors", "Early Attempts & Precursors", "Review earlier designs and why they failed or fell short."),
+            ("architecture", "System Architecture", "Describe the structural layout and core subsystems."),
+            ("operation", "Operational Mechanics", "Walk through the step-by-step physical sequence."),
+            ("materials", "Materials, Precision & Tolerances", "Detail physical limits, materials, and manufacturing tolerances."),
+            ("construction", "Construction & Deployment", "Trace real-world assembly, logistics, and human effort."),
+            ("performance", "Measured Performance & Capacity", "Present verified throughput, scale, and efficiency metrics."),
+            ("failure_modes", "Failure Modes & Safety Margins", "Examine bottlenecks, hazards, and engineering safeguards."),
+            ("evolution", "Modernization & Upgrades", "Trace iterative refinements and subsequent generations."),
+            ("economics", "Industrial & Economic Footprint", "Analyze supply chains, cost, and global infrastructure impact."),
+            ("constraints", "Physical Limits & Next Frontiers", "Assess what physics or cost restricts next."),
+            ("legacy", "Engineering Legacy", "Summarize the system's lasting place in infrastructure or technology."),
         ],
     },
     "economic_system": {
         "structure_name": "economic_system",
+        "required_dimensions": (
+            "market_foundations",
+            "structural_vulnerabilities",
+            "quantitative_indicators",
+            "transmission_mechanism",
+            "policy_and_aftermath",
+            "independent_or_primary_backing",
+        ),
         "acts": [
             ("foundations", "Economic Foundations", "Establish the market structure, incentives, and capital flows."),
-            ("fragility", "Structural Pressure & Vulnerability", "Identify the imbalances and systemic risks."),
-            ("transmission", "Shock & Contagion", "Explain how disruption propagated across institutions and markets."),
-            ("aftermath", "Policy Response & Structural Reform", "Analyze interventions, recovery, and lasting economic lessons."),
-            ("global", "International Ripple Effects", "Trace cross-border trade and monetary consequences."),
-            ("synthesis", "Long-Term Economic Assessment", "Summarize verified outcomes and enduring debates."),
+            ("boom", "Expansion & Capital Inflows", "Trace pre-crisis growth, credit expansion, and asset valuations."),
+            ("fragility", "Structural Pressure & Vulnerability", "Identify imbalances, pegs, debt maturities, and systemic risks."),
+            ("trigger", "The Initial Shock", "Detail the triggering market event and immediate reaction."),
+            ("transmission", "Contagion & Transmission", "Explain how disruption propagated across institutions and borders."),
+            ("banking", "Credit, Banking & Corporate Distress", "Examine balance-sheet stress and solvency cascades."),
+            ("policy", "Policy Response & Intervention", "Analyze central bank, fiscal, and multilateral interventions."),
+            ("social_impact", "Employment & Social Consequences", "Trace real-economy impacts on households and trade."),
+            ("recovery", "Stabilization & Recovery", "Document how output, reserves, and currencies stabilized."),
+            ("reform", "Institutional & Regulatory Reform", "Detail lasting changes to reserves, oversight, and governance."),
+            ("debate", "Competing Economic Interpretations", "Compare competing diagnoses among economists."),
+            ("synthesis", "Long-Term Economic Assessment", "Summarize verified outcomes and enduring lessons."),
         ],
     },
     "geographic_geopolitics": {
         "structure_name": "geographic_geopolitics",
+        "required_dimensions": (
+            "physical_geography",
+            "strategic_corridors",
+            "quantitative_scale",
+            "political_control_history",
+            "global_stakes",
+            "independent_or_primary_backing",
+        ),
         "acts": [
             ("terrain", "Geography & Physical Terrain", "Ground the subject in its landscape, waterways, and natural constraints."),
-            ("corridors", "Routes, Chokepoints & Control", "Explain how geography shaped movement, trade, or territorial control."),
-            ("stakes", "Strategic & Human Stakes", "Trace the political, economic, and societal consequences."),
-            ("endurance", "Enduring Geographic Reality", "Assess how physical geography continues to shape modern dynamics."),
-            ("infrastructure", "Adaptation & Infrastructure", "Examine how societies engineered around geographic barriers."),
-            ("synthesis", "Regional & Global Significance", "Place the region within wider geopolitical systems."),
+            ("hydrology", "Climate, Bathymetry & Natural Barriers", "Explain environmental forces shaping passage and settlement."),
+            ("corridors", "Routes, Chokepoints & Movement", "Show how geography channels trade, migration, or logistics."),
+            ("historical_control", "Historical Control & Rivalry", "Trace how states and empires contested the corridor."),
+            ("infrastructure", "Ports, Roads & Adaptation", "Examine how societies engineered around geographic barriers."),
+            ("commerce", "Trade Flows & Resource Dependence", "Detail measurable cargo, energy, or commodity volumes."),
+            ("security", "Security Incidents & Flashpoints", "Document verified crises, blockades, or military standoffs."),
+            ("law", "Maritime & Territorial Law", "Explain legal regimes, treaties, and transit rights."),
+            ("alternatives", "Bypass Routes & Vulnerabilities", "Assess pipelines, rail links, and alternate corridors."),
+            ("regional", "Regional Actors & Alliances", "Situate bordering states and their competing interests."),
+            ("global", "Global Supply-Chain Stakes", "Connect local geography to worldwide economic stability."),
+            ("endurance", "Enduring Geographic Reality", "Assess why physical geography continues to constrain policy."),
         ],
     },
     "biographical_arc": {
         "structure_name": "biographical_arc",
+        "required_dimensions": (
+            "early_formation",
+            "chronology_dates",
+            "defining_work",
+            "collaborators_and_context",
+            "documented_legacy",
+            "independent_or_primary_backing",
+        ),
         "acts": [
-            ("origins", "Early Life & Formation", "Introduce the historical environment and formative training."),
+            ("origins", "Early Life & Formation", "Introduce the historical environment and formative education."),
+            ("influences", "Mentors & Intellectual Environment", "Trace the thinkers, institutions, and ideas that shaped early work."),
+            ("entry", "First Major Works", "Detail early projects, notebooks, or publications."),
             ("breakthrough", "Defining Work & Breakthrough", "Detail the central achievement and its evidence base."),
-            ("challenges", "Opposition & Turning Points", "Examine institutional resistance, setbacks, and pivotal choices."),
+            ("method", "Method, Craft & Technical Depth", "Explain how the work functioned in concrete terms."),
+            ("collaborators", "Collaborators & Contemporaries", "Situate the figure alongside peers and institutions."),
+            ("challenges", "Opposition & Turning Points", "Examine institutional barriers, setbacks, and pivotal choices."),
+            ("later_years", "Later Career & Final Years", "Document subsequent work, health, or shifting priorities."),
+            ("reception", "Immediate Reception", "Trace how contemporaries evaluated the work."),
+            ("rediscovery", "Rediscovery & Reassessment", "Examine how later generations re-evaluated the record."),
+            ("debate", "Biographical Debates", "Distinguish documented attribution from myth or controversy."),
             ("legacy", "Documented Legacy", "Assess verified contributions and enduring influence."),
-            ("context", "Contemporaries & Collaboration", "Situate the figure alongside peers and institutions."),
-            ("synthesis", "Historical Assessment", "Distill what the biographical record establishes."),
         ],
     },
 }
 
 
-def _http_get_json_polite(url: str, *, timeout: int = 18, max_bytes: int = 4 * 1024 * 1024) -> dict[str, Any]:
+def _http_get_json_polite(url: str, *, timeout: int = 18, max_bytes: int = 6 * 1024 * 1024) -> dict[str, Any]:
     req = urllib.request.Request(
         url,
         headers={
@@ -166,18 +278,71 @@ def _http_get_json_polite(url: str, *, timeout: int = 18, max_bytes: int = 4 * 1
             "Accept": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            buf = resp.read(65536)
-            if not buf:
-                break
-            total += len(buf)
-            if total > max_bytes:
-                raise ValueError(f"response_exceeds_cap:{total}>{max_bytes}")
-            chunks.append(buf)
-        return json.loads(b"".join(chunks).decode("utf-8"))
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    buf = resp.read(65536)
+                    if not buf:
+                        break
+                    total += len(buf)
+                    if total > max_bytes:
+                        raise ValueError(f"response_exceeds_cap:{total}>{max_bytes}")
+                    chunks.append(buf)
+                return json.loads(b"".join(chunks).decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 and attempt == 0:
+                time.sleep(1.5)
+                continue
+            raise
+    raise RuntimeError("http_get_json_polite_exhausted")
+
+
+def compute_adaptive_chapter_structure(target_duration_sec: float) -> list[dict[str, Any]]:
+    """Adaptive chapter count and word budget from 30 seconds to 60 minutes (132 WPM)."""
+    dur = max(30.0, float(target_duration_sec))
+    if dur <= 65.0:
+        n_ch = 2
+    elif dur <= 180.0:
+        n_ch = 3
+    elif dur <= 360.0:
+        n_ch = 5
+    elif dur <= 720.0:
+        n_ch = 7
+    elif dur <= 1350.0:
+        n_ch = 10
+    elif dur <= 2400.0:
+        n_ch = 12
+    else:
+        n_ch = min(18, max(12, int(round(dur / 240.0))))
+
+    mood_cycle = ["mystery", "discovery", "engineering", "tension", "legacy", "investigation"]
+    act_labels = [
+        ("origins", "Origins & Context"),
+        ("breakthrough", "The Breakthrough"),
+        ("mechanism", "How It Works"),
+        ("impact", "Turning Point & Impact"),
+        ("legacy", "Enduring Legacy"),
+        ("frontier", "Open Questions"),
+    ]
+    per_ch_sec = dur / n_ch
+    per_ch_words = max(25, int(round((per_ch_sec / 60.0) * MEASURED_DEFAULT_WPM)))
+
+    chapters: list[dict[str, Any]] = []
+    for i in range(n_ch):
+        act_key, act_title = act_labels[i % len(act_labels)]
+        chapters.append({
+            "chapter_id": f"c{i + 1:02d}",
+            "index": i + 1,
+            "act_key": act_key,
+            "default_title": act_title,
+            "mood": mood_cycle[i % len(mood_cycle)],
+            "target_duration_sec": round(per_ch_sec, 2),
+            "target_words": per_ch_words,
+        })
+    return chapters
 
 
 def select_narrative_structure(topic: str, category: str = "") -> dict[str, Any]:
@@ -199,14 +364,41 @@ def select_narrative_structure(topic: str, category: str = "") -> dict[str, Any]
     return _NARRATIVE_STRUCTURES["historical_chronology"]
 
 
+def _split_wikipedia_sections(full_text: str, *, max_sections: int = 8) -> list[tuple[str, str]]:
+    """Split Wikipedia plain-text extract into (section_title, section_body) tuples, dropping boilerplate sections."""
+    if not full_text:
+        return []
+    parts = re.split(r"\n(={2,3})\s*([^=\n]+?)\s*\1\n", full_text)
+    sections: list[tuple[str, str]] = []
+    lead = " ".join(parts[0].split()).strip()
+    if len(lead.split()) >= 25:
+        sections.append(("Overview", lead[:2600]))
+    i = 1
+    while i + 2 < len(parts):
+        sec_title = parts[i + 1].strip()
+        raw_body = re.sub(r"={2,6}\s*[^=\n]+?\s*={2,6}", " ", parts[i + 2])
+        sec_body = " ".join(raw_body.split()).strip()
+        i += 3
+        if sec_title.lower() in _IGNORED_WIKI_SECTIONS:
+            continue
+        if len(sec_body.split()) < 30:
+            continue
+        sections.append((sec_title, sec_body[:2600]))
+        if len(sections) >= max_sections:
+            break
+    return sections
+
+
 def _fetch_wikipedia_sources(
     topic: str,
     *,
     max_articles: int = 4,
+    max_sections_per_article: int = 6,
+    deep_sections: bool = True,
     timeout: int = 18,
-    min_delay_sec: float = 0.15,
+    min_delay_sec: float = 0.12,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Fetch verified Wikipedia search hits + fuller extracts + revision timestamps."""
+    """Fetch verified Wikipedia search hits + multi-section plain-text extracts + revision timestamps."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
     clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
     sources: list[dict[str, Any]] = []
@@ -219,7 +411,7 @@ def _fetch_wikipedia_sources(
                 "action": "query",
                 "format": "json",
                 "list": "search",
-                "srlimit": str(max(1, min(6, max_articles))),
+                "srlimit": str(max(1, min(8, max_articles))),
                 "srsearch": clean_topic,
             })
         )
@@ -228,6 +420,7 @@ def _fetch_wikipedia_sources(
     except Exception as exc:
         return [], [f"wikipedia_search_unavailable: {exc}"]
 
+    ev_counter = 1
     for idx, hit in enumerate(hits[:max_articles], start=1):
         title = str(hit.get("title", "")).strip()
         if not title:
@@ -238,7 +431,6 @@ def _fetch_wikipedia_sources(
         page_url = f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
         pub_date = str(hit.get("timestamp") or "")[:10] or None
 
-        # Fetch REST summary for canonical URL + timestamp + clean lead extract
         try:
             sum_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title.replace(' ', '_'))}"
             sum_data = _http_get_json_polite(sum_url, timeout=timeout)
@@ -253,9 +445,8 @@ def _fetch_wikipedia_sources(
         except Exception as exc:
             errors.append(f"wikipedia_summary_partial({title}): {exc}")
 
-        # For the top 2 articles, also request fuller plain-text extract (up to 2400 chars)
-        # so multi-chapter documentaries have rich, non-repetitive verified facts.
-        if idx <= 2 and len(excerpt) < 1400:
+        added_sections = False
+        if deep_sections and max_sections_per_article > 1:
             try:
                 ext_url = (
                     "https://en.wikipedia.org/w/api.php?"
@@ -264,34 +455,54 @@ def _fetch_wikipedia_sources(
                         "format": "json",
                         "prop": "extracts",
                         "explaintext": "1",
-                        "exchars": "2400",
                         "titles": title,
                     })
                 )
                 ext_data = _http_get_json_polite(ext_url, timeout=timeout)
                 pages = (ext_data.get("query") or {}).get("pages") or {}
                 for p_obj in pages.values():
-                    rich_ext = str(p_obj.get("extract") or "").strip()
-                    # Drop section headers like "== History =="
-                    rich_ext = re.sub(r"\n=+\s*[^=\n]+\s*=+\n", " ", rich_ext)
-                    rich_ext = " ".join(rich_ext.split())
-                    if len(rich_ext) > len(excerpt):
-                        excerpt = rich_ext
-            except Exception:
-                pass
+                    raw_full = str(p_obj.get("extract") or "").strip()[:56000]
+                    sec_list = _split_wikipedia_sections(raw_full, max_sections=max_sections_per_article)
+                    for sec_name, sec_body in sec_list:
+                        anchor = urllib.parse.quote(sec_name.replace(" ", "_"))
+                        sec_url = page_url if sec_name == "Overview" else f"{page_url}#{anchor}"
+                        sources.append({
+                            "id": f"EV-{ev_counter:03d}",
+                            "title": f"{title} — {sec_name}" if sec_name != "Overview" else title,
+                            "section_title": sec_name,
+                            "base_article": title,
+                            "url": sec_url,
+                            "excerpt": sec_body,
+                            "retrieval_date": today,
+                            "publication_date": pub_date,
+                            "claim_status": "fact",
+                            "source_type": "encyclopedia_reference",
+                            "source_tier": "secondary",
+                            "reliability": "high_secondary",
+                            "source_provider": "wikipedia_sections_api",
+                        })
+                        ev_counter += 1
+                        added_sections = True
+            except Exception as exc:
+                errors.append(f"wikipedia_sections_partial({title}): {exc}")
 
-        sources.append({
-            "id": f"EV-{idx:03d}",
-            "title": title,
-            "url": page_url,
-            "excerpt": excerpt[:2400],
-            "retrieval_date": today,
-            "publication_date": pub_date,
-            "claim_status": "fact",
-            "source_type": "encyclopedia_reference",
-            "reliability": "high_secondary",
-            "source_provider": "wikipedia_rest_api",
-        })
+        if not added_sections and excerpt:
+            sources.append({
+                "id": f"EV-{ev_counter:03d}",
+                "title": title,
+                "section_title": "Overview",
+                "base_article": title,
+                "url": page_url,
+                "excerpt": excerpt[:2400],
+                "retrieval_date": today,
+                "publication_date": pub_date,
+                "claim_status": "fact",
+                "source_type": "encyclopedia_reference",
+                "source_tier": "secondary",
+                "reliability": "high_secondary",
+                "source_provider": "wikipedia_rest_api",
+            })
+            ev_counter += 1
 
     return sources, errors
 
@@ -299,40 +510,42 @@ def _fetch_wikipedia_sources(
 def _fetch_crossref_sources(
     topic: str,
     *,
-    max_items: int = 2,
+    max_items: int = 3,
     timeout: int = 12,
-    start_index: int = 10,
-) -> tuple[list[dict[str, Any]], list[str]]:
+    start_index: int = 50,
+) -> tuple[list[dict[str, Any]], list[str], int]:
     """Query free public Crossref scholarly metadata API (zero API key, zero billing)."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
     clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
     sources: list[dict[str, Any]] = []
     errors: list[str] = []
+    skipped_missing_abstract = 0
     try:
         url = (
             "https://api.crossref.org/works?"
             + urllib.parse.urlencode({
                 "query": clean_topic,
-                "rows": str(max(1, min(3, max_items))),
+                "rows": str(max(1, min(6, max_items * 2))),
                 "select": "DOI,title,published-print,published-online,created,container-title,abstract,URL",
             })
         )
         data = _http_get_json_polite(url, timeout=timeout)
         items = (data.get("message") or {}).get("items") or []
     except Exception as exc:
-        return [], [f"crossref_unavailable: {exc}"]
+        return [], [f"crossref_unavailable: {exc}"], 0
 
-    for offset, item in enumerate(items[:max_items]):
+    for item in items:
+        if len(sources) >= max_items:
+            break
         titles = item.get("title") or []
         title = str(titles[0]).strip() if titles else ""
         doi = str(item.get("DOI") or "").strip()
         src_url = str(item.get("URL") or (f"https://doi.org/{doi}" if doi else "")).strip()
         if not title or not src_url:
             continue
-        abstract = re.sub(r"<[^>]+>", " ", str(item.get("abstract") or "")).strip()
-        abstract = " ".join(abstract.split())
-        if not abstract:
-            # Never fabricate an abstract — skip records without usable textual evidence
+        abstract = " ".join(re.sub(r"<[^>]+>", " ", str(item.get("abstract") or "")).split()).strip()
+        if len(abstract.split()) < 15:
+            skipped_missing_abstract += 1
             continue
         pub_date = None
         for dk in ("published-print", "published-online", "created"):
@@ -345,16 +558,206 @@ def _fetch_crossref_sources(
                 break
         journal = ((item.get("container-title") or [""])[0] or "").strip()
         sources.append({
-            "id": f"EV-{start_index + offset:03d}",
+            "id": f"EV-{start_index + len(sources):03d}",
             "title": f"{title} ({journal})" if journal else title,
             "url": src_url,
-            "excerpt": abstract[:1200],
+            "excerpt": abstract[:1800],
             "retrieval_date": today,
             "publication_date": pub_date,
             "claim_status": "fact",
             "source_type": "scientific_publication",
+            "source_tier": "primary",
             "reliability": "peer_reviewed",
             "source_provider": "crossref_public_api",
+        })
+    return sources, errors, skipped_missing_abstract
+
+
+def _reconstruct_openalex_abstract(inv_index: dict[str, list[int]] | None) -> str:
+    """Reconstruct verbatim abstract text from OpenAlex inverted index."""
+    if not isinstance(inv_index, dict) or not inv_index:
+        return ""
+    pos_map: dict[int, str] = {}
+    for word, positions in inv_index.items():
+        if not isinstance(positions, list):
+            continue
+        for pos in positions:
+            if isinstance(pos, int):
+                pos_map[pos] = str(word)
+    if not pos_map:
+        return ""
+    return " ".join(pos_map[k] for k in sorted(pos_map.keys())).strip()
+
+
+def _fetch_openalex_sources(
+    topic: str,
+    *,
+    max_items: int = 3,
+    timeout: int = 12,
+    start_index: int = 80,
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Query free OpenAlex scholarly works API (no API key required)."""
+    today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
+    sources: list[dict[str, Any]] = []
+    errors: list[str] = []
+    skipped_missing_abstract = 0
+    try:
+        url = (
+            "https://api.openalex.org/works?"
+            + urllib.parse.urlencode({
+                "search": clean_topic,
+                "per-page": str(max(2, min(6, max_items * 2))),
+                "select": "id,doi,title,publication_date,abstract_inverted_index,primary_location",
+            })
+        )
+        data = _http_get_json_polite(url, timeout=timeout)
+        items = data.get("results") or []
+    except Exception as exc:
+        return [], [f"openalex_unavailable: {exc}"], 0
+
+    for item in items:
+        if len(sources) >= max_items:
+            break
+        title = str(item.get("title") or "").strip()
+        doi = str(item.get("doi") or "").strip()
+        src_url = doi or str(item.get("id") or "").strip()
+        if not title or not src_url.startswith("http"):
+            continue
+        abstract = _reconstruct_openalex_abstract(item.get("abstract_inverted_index"))
+        if len(abstract.split()) < 18:
+            skipped_missing_abstract += 1
+            continue
+        venue = str((((item.get("primary_location") or {}).get("source") or {}).get("display_name")) or "").strip()
+        pub_date = str(item.get("publication_date") or "")[:10] or None
+        sources.append({
+            "id": f"EV-{start_index + len(sources):03d}",
+            "title": f"{title} ({venue})" if venue else title,
+            "url": src_url,
+            "excerpt": abstract[:1800],
+            "retrieval_date": today,
+            "publication_date": pub_date,
+            "claim_status": "fact",
+            "source_type": "scientific_publication",
+            "source_tier": "primary",
+            "reliability": "peer_reviewed",
+            "source_provider": "openalex_public_api",
+        })
+    return sources, errors, skipped_missing_abstract
+
+
+def _fetch_europepmc_sources(
+    topic: str,
+    *,
+    max_items: int = 2,
+    timeout: int = 12,
+    start_index: int = 110,
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Query free Europe PMC public biomedical/scientific repository."""
+    today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
+    sources: list[dict[str, Any]] = []
+    errors: list[str] = []
+    skipped = 0
+    try:
+        url = (
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
+            + urllib.parse.urlencode({
+                "query": clean_topic,
+                "resultType": "core",
+                "format": "json",
+                "pageSize": str(max(2, min(5, max_items * 2))),
+            })
+        )
+        data = _http_get_json_polite(url, timeout=timeout)
+        items = ((data.get("resultList") or {}).get("result")) or []
+    except Exception as exc:
+        return [], [f"europepmc_unavailable: {exc}"], 0
+
+    for item in items:
+        if len(sources) >= max_items:
+            break
+        title = str(item.get("title") or "").strip().rstrip(".")
+        abstract = " ".join(re.sub(r"<[^>]+>", " ", str(item.get("abstractText") or "")).split()).strip()
+        if len(abstract.split()) < 18:
+            skipped += 1
+            continue
+        doi = str(item.get("doi") or "").strip()
+        pmid = str(item.get("pmid") or "").strip()
+        src_url = f"https://doi.org/{doi}" if doi else (f"https://europepmc.org/article/MED/{pmid}" if pmid else "")
+        if not title or not src_url:
+            continue
+        pub_date = str(item.get("firstPublicationDate") or item.get("pubYear") or "")[:10] or None
+        journal = str(item.get("journalTitle") or "").strip()
+        sources.append({
+            "id": f"EV-{start_index + len(sources):03d}",
+            "title": f"{title} ({journal})" if journal else title,
+            "url": src_url,
+            "excerpt": abstract[:1800],
+            "retrieval_date": today,
+            "publication_date": pub_date,
+            "claim_status": "fact",
+            "source_type": "scientific_publication",
+            "source_tier": "primary",
+            "reliability": "peer_reviewed",
+            "source_provider": "europepmc_public_api",
+        })
+    return sources, errors, skipped
+
+
+def _fetch_internet_archive_sources(
+    topic: str,
+    *,
+    max_items: int = 3,
+    timeout: int = 12,
+    start_index: int = 140,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Query Internet Archive public metadata search for primary historical/institutional records."""
+    today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
+    sources: list[dict[str, Any]] = []
+    errors: list[str] = []
+    try:
+        url = (
+            "https://archive.org/advancedsearch.php?"
+            + urllib.parse.urlencode({
+                "q": f'title:("{clean_topic}") AND mediatype:(texts)',
+                "fl[]": ["identifier", "title", "date", "description", "creator"],
+                "rows": str(max(2, min(6, max_items * 2))),
+                "output": "json",
+            }, doseq=True)
+        )
+        data = _http_get_json_polite(url, timeout=timeout)
+        docs = ((data.get("response") or {}).get("docs")) or []
+    except Exception as exc:
+        return [], [f"internet_archive_unavailable: {exc}"]
+
+    for doc in docs:
+        if len(sources) >= max_items:
+            break
+        ident = str(doc.get("identifier") or "").strip()
+        title = str(doc.get("title") or "").strip()
+        raw_desc = doc.get("description")
+        if isinstance(raw_desc, list):
+            desc = " ".join(str(x) for x in raw_desc)
+        else:
+            desc = str(raw_desc or "")
+        desc = " ".join(re.sub(r"<[^>]+>", " ", desc).split()).strip()
+        if not ident or not title or len(desc.split()) < 16:
+            continue
+        pub_date = str(doc.get("date") or "")[:10] or None
+        sources.append({
+            "id": f"EV-{start_index + len(sources):03d}",
+            "title": title,
+            "url": f"https://archive.org/details/{urllib.parse.quote(ident)}",
+            "excerpt": desc[:1400],
+            "retrieval_date": today,
+            "publication_date": pub_date,
+            "claim_status": "fact",
+            "source_type": "historical_archive",
+            "source_tier": "primary",
+            "reliability": "primary_archive",
+            "source_provider": "internet_archive_api",
         })
     return sources, errors
 
@@ -364,7 +767,7 @@ def _fetch_wikimedia_archival_hints(
     *,
     max_items: int = 3,
     timeout: int = 12,
-    start_index: int = 20,
+    start_index: int = 180,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Query Wikimedia Commons public API for verified archival/institutional media records."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
@@ -379,7 +782,7 @@ def _fetch_wikimedia_archival_hints(
                 "format": "json",
                 "generator": "search",
                 "gsrnamespace": "6",
-                "gsrlimit": str(max(1, min(4, max_items))),
+                "gsrlimit": str(max(1, min(6, max_items))),
                 "gsrsearch": clean_topic,
                 "prop": "imageinfo",
                 "iiprop": "url|extmetadata|timestamp",
@@ -396,6 +799,8 @@ def _fetch_wikimedia_archival_hints(
         desc_raw = str((ext.get("ImageDescription") or {}).get("value") or "")
         desc = " ".join(re.sub(r"<[^>]+>", " ", desc_raw).split()).strip()
         lic = str((ext.get("LicenseShortName") or {}).get("value") or "").strip()
+        artist = " ".join(re.sub(r"<[^>]+>", " ", str((ext.get("Artist") or {}).get("value") or "")).split()).strip()
+        credit = " ".join(re.sub(r"<[^>]+>", " ", str((ext.get("Credit") or {}).get("value") or "")).split()).strip()
         desc_url = str(ii.get("descriptionurl") or "").strip()
         if not desc_url:
             continue
@@ -410,11 +815,19 @@ def _fetch_wikimedia_archival_hints(
             "publication_date": pub_date,
             "claim_status": "fact" if desc else "media_only",
             "source_type": "archival_media",
+            "source_tier": "primary",
             "reliability": "primary_archive",
             "license_hint": lic,
+            "attribution": artist or credit or "Wikimedia Commons contributor",
             "source_provider": "wikimedia_commons_api",
         })
     return sources, errors
+
+
+def _cache_file_for_topic(cache_dir: Path, topic: str) -> Path:
+    slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_")[:48] or "topic"
+    digest = hashlib.sha256(topic.strip().lower().encode("utf-8")).hexdigest()[:10]
+    return Path(cache_dir) / f"{slug}_{digest}.json"
 
 
 def gather_public_research(
@@ -422,50 +835,120 @@ def gather_public_research(
     *,
     category: str = "",
     allow_network: bool = True,
-    max_wiki_articles: int = 4,
+    target_duration_sec: float = 180.0,
+    max_wiki_articles: int | None = None,
     include_crossref: bool = True,
+    include_openalex: bool = True,
+    include_europepmc: bool = True,
+    include_internet_archive: bool = True,
     include_commons: bool = True,
+    research_cache_dir: Path | None = None,
     timeout: int = 18,
 ) -> dict[str, Any]:
-    """Gather verified public research records with strict network-failure honesty.
+    """Gather verified deep public research with adaptive depth, local caching, and network-failure honesty.
 
     Never invents citations, URLs, dates, or statistics when offline or when a source fails.
     """
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    dur = max(30.0, float(target_duration_sec))
+
+    # Offline mode: check verified local research cache first; never fabricate if missing
     if not allow_network:
+        if research_cache_dir is not None:
+            cp = _cache_file_for_topic(Path(research_cache_dir), topic)
+            if cp.exists():
+                try:
+                    cached = json.loads(cp.read_text(encoding="utf-8"))
+                    if isinstance(cached, dict) and (cached.get("sources") or cached.get("archival_media_records")):
+                        out = dict(cached)
+                        out["network_mode"] = "offline"
+                        out["network_status"] = "offline_cached"
+                        out["cache_hit"] = True
+                        out["cache_path"] = str(cp)
+                        return out
+                except Exception:
+                    pass
         return {
             "topic": topic,
             "category": category,
             "retrieval_date": today,
             "network_mode": "offline",
             "network_status": "offline_disabled",
+            "cache_hit": False,
             "sources": [],
             "archival_media_records": [],
-            "errors": ["Network research disabled (offline mode); no external sources retrieved."],
+            "skipped_missing_abstract_count": 0,
+            "errors": ["Network research disabled (offline mode) and no verified cached research found."],
         }
+
+    # Adaptive retrieval budget scaled to target duration
+    if dur <= 90.0:
+        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 2, 3, 2, 1, 1, 2
+    elif dur <= 360.0:
+        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 3, 6, 2, 2, 2, 3
+    elif dur <= 900.0:
+        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 5, 10, 3, 3, 3, 4
+    else:
+        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 7, 14, 4, 4, 4, 5
+
+    if max_wiki_articles is not None:
+        wiki_n = max(1, int(max_wiki_articles))
 
     all_sources: list[dict[str, Any]] = []
     archival_media: list[dict[str, Any]] = []
     errors: list[str] = []
+    skipped_missing_abstract = 0
 
     wiki_sources, wiki_errs = _fetch_wikipedia_sources(
-        topic, max_articles=max_wiki_articles, timeout=timeout
+        topic,
+        max_articles=wiki_n,
+        max_sections_per_article=sec_n,
+        deep_sections=True,
+        timeout=timeout,
     )
     all_sources.extend(wiki_sources)
     errors.extend(wiki_errs)
 
     if include_crossref:
-        time.sleep(0.12)
-        cr_sources, cr_errs = _fetch_crossref_sources(
-            topic, max_items=2, timeout=min(12, timeout), start_index=len(all_sources) + 1
+        time.sleep(0.10)
+        cr_sources, cr_errs, cr_skip = _fetch_crossref_sources(
+            topic, max_items=cr_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
         )
         all_sources.extend(cr_sources)
         errors.extend(cr_errs)
+        skipped_missing_abstract += cr_skip
+
+    if include_openalex:
+        time.sleep(0.10)
+        oa_sources, oa_errs, oa_skip = _fetch_openalex_sources(
+            topic, max_items=oa_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
+        )
+        all_sources.extend(oa_sources)
+        errors.extend(oa_errs)
+        skipped_missing_abstract += oa_skip
+
+    cat_l = (category or "").strip().lower()
+    if include_europepmc and cat_l in ("biology", "medicine", "science", "health", "astronomy", "chemistry"):
+        time.sleep(0.10)
+        epmc_sources, epmc_errs, epmc_skip = _fetch_europepmc_sources(
+            topic, max_items=2, timeout=min(12, timeout), start_index=len(all_sources) + 1
+        )
+        all_sources.extend(epmc_sources)
+        errors.extend(epmc_errs)
+        skipped_missing_abstract += epmc_skip
+
+    if include_internet_archive and dur >= 120.0:
+        time.sleep(0.10)
+        ia_sources, ia_errs = _fetch_internet_archive_sources(
+            topic, max_items=ia_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
+        )
+        all_sources.extend(ia_sources)
+        errors.extend(ia_errs)
 
     if include_commons:
-        time.sleep(0.12)
+        time.sleep(0.10)
         cm_sources, cm_errs = _fetch_wikimedia_archival_hints(
-            topic, max_items=3, timeout=min(12, timeout), start_index=len(all_sources) + 1
+            topic, max_items=cm_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
         )
         archival_media.extend(cm_sources)
         errors.extend(cm_errs)
@@ -477,16 +960,77 @@ def gather_public_research(
     else:
         status = "network_unavailable"
 
-    return {
+    result = {
         "topic": topic,
         "category": category,
         "retrieval_date": today,
         "network_mode": "live",
         "network_status": status,
+        "cache_hit": False,
         "sources": all_sources,
         "archival_media_records": archival_media,
+        "skipped_missing_abstract_count": skipped_missing_abstract,
         "errors": errors,
     }
+
+    if research_cache_dir is not None and all_sources:
+        try:
+            Path(research_cache_dir).mkdir(parents=True, exist_ok=True)
+            cp = _cache_file_for_topic(Path(research_cache_dir), topic)
+            cp.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
+    return result
+
+
+def _word_shingles(text: str, n: int = 5) -> set[tuple[str, ...]]:
+    toks = re.findall(r"[a-z0-9]+", (text or "").lower())
+    if len(toks) < n:
+        return {tuple(toks)} if toks else set()
+    return {tuple(toks[i:i + n]) for i in range(len(toks) - n + 1)}
+
+
+def _shingle_jaccard(a: set[tuple[str, ...]], b: set[tuple[str, ...]]) -> float:
+    if not a or not b:
+        return 0.0
+    inter = len(a & b)
+    union = len(a | b)
+    return inter / max(1, union)
+
+
+def _source_host(url: str) -> str:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        return host[4:] if host.startswith("www.") else host
+    except Exception:
+        return ""
+
+
+def _source_authority_score(source: dict[str, Any]) -> float:
+    rel = str(source.get("reliability") or "").lower()
+    stype = str(source.get("source_type") or "").lower()
+    host = _source_host(str(source.get("url") or ""))
+    if rel == "peer_reviewed" or stype == "scientific_publication":
+        base = 0.94
+    elif rel == "primary_archive" or stype in ("historical_archive", "government_publication", "institutional_dataset"):
+        base = 0.90
+    elif rel == "high_secondary" or host.endswith("wikipedia.org"):
+        base = 0.78
+    else:
+        base = 0.55
+    if host.endswith((".gov", ".edu", ".ac.uk", "doi.org", "archive.org", "worldbank.org", "who.int", "nasa.gov")):
+        base = min(0.98, base + 0.05)
+    return round(base, 3)
+
+
+def _source_relevance_score(topic: str, title: str, excerpt: str) -> float:
+    t_toks = _significant_tokens(topic)
+    if not t_toks:
+        return 0.75
+    h_toks = _significant_tokens(f"{title} {excerpt[:600]}")
+    hits = len(t_toks & h_toks)
+    return round(min(1.0, hits / max(1, len(t_toks))), 3)
 
 
 def _classify_claim_text(sentence: str, *, has_verified_source: bool) -> tuple[str, float, str]:
@@ -498,12 +1042,20 @@ def _classify_claim_text(sentence: str, *, has_verified_source: bool) -> tuple[s
         return "disputed_interpretation", 0.58, "moderate"
     if any(m in low for m in _HYPOTHESIS_MARKERS):
         return "hypothesis", 0.64, "moderate"
-    return "established_fact", 0.88, "low"
+    return "established_fact", 0.86, "low"
 
 
 def _extract_years(text: str) -> list[int]:
     yrs = [int(y) for y in re.findall(r"\b(1[0-9]{3}|20[0-2][0-9])\b", text)]
     return sorted(set(yrs))
+
+
+def _extract_numeric_stats(text: str) -> list[str]:
+    return re.findall(
+        r"\b\d+(?:,\d{3})*(?:\.\d+)?\s*(?:%|percent|million|billion|trillion|km|miles|meters|tons|tonnes|watts|hz|nm|°c|kelvin|usd|\$)(?=\s|[.,;:!?)]|$)",
+        text or "",
+        flags=re.I,
+    )
 
 
 def _significant_tokens(text: str) -> set[str]:
@@ -512,7 +1064,7 @@ def _significant_tokens(text: str) -> set[str]:
         "was", "were", "are", "have", "been", "has", "had", "its", "their", "about",
         "between", "during", "after", "before", "which", "where", "while", "also",
     }
-    return {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in stop}
+    return {w for w in re.findall(r"[a-z]{4,}", (text or "").lower()) if w not in stop}
 
 
 def _split_clean_sentences(text: str) -> list[str]:
@@ -525,7 +1077,6 @@ def _split_clean_sentences(text: str) -> list[str]:
         s_clean = " ".join(s.split()).strip()
         if len(s_clean.split()) < 6:
             continue
-        # Skip raw error notices disguised as excerpts
         if s_clean.lower().startswith("live wikipedia search unavailable"):
             continue
         if not s_clean.endswith((".", "!", "?")):
@@ -535,21 +1086,95 @@ def _split_clean_sentences(text: str) -> list[str]:
     return out
 
 
+def validate_narration_statistics(narration: str, evidence_graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """Flag any numeric statistics in narration that do not appear in verified evidence excerpts."""
+    excerpts_blob = " ".join(
+        str(c.get("evidence_excerpt") or "")
+        for c in (evidence_graph.get("claims") or [])
+        if c.get("claim_classification") != "unsupported"
+    ).lower()
+    flagged: list[dict[str, Any]] = []
+    for stat in _extract_numeric_stats(narration):
+        num_m = re.search(r"\d+(?:,\d{3})*(?:\.\d+)?", stat)
+        num_str = num_m.group(0).replace(",", "") if num_m else stat.lower()
+        if num_str not in excerpts_blob.replace(",", ""):
+            flagged.append({
+                "statistic": stat,
+                "status": "unsupported_statistic",
+                "reason": f"Statistic '{stat}' does not appear in any retrieved verified evidence excerpt.",
+            })
+    return flagged
+
+
+def _evaluate_narrative_dimensions(
+    structure: dict[str, Any],
+    supported_claims: list[dict[str, Any]],
+    sources_meta: list[dict[str, Any]],
+) -> tuple[list[str], list[str]]:
+    """Check which required narrative factual dimensions are genuinely covered by verified claims."""
+    req = list(structure.get("required_dimensions") or ())
+    if not req:
+        return [], []
+    blob = " ".join(c.get("claim_text", "") for c in supported_claims).lower()
+    satisfied: list[str] = []
+    missing: list[str] = []
+
+    has_dates = any(bool(c.get("event_dates")) for c in supported_claims)
+    has_nums = bool(_extract_numeric_stats(blob)) or bool(re.search(r"\b\d{2,}\b", blob))
+    has_causal = any(k in blob for k in ("because", "caused", "led to", "triggered", "resulted", "consequence", "forced", "drove", "mechanism", "process"))
+    has_impact = any(k in blob for k in ("impact", "legacy", "consequence", "transform", "reshaped", "global", "aftermath", "reform", "influence", "modern", "economy"))
+    has_primary_or_corrob = (
+        any(s.get("source_tier") == "primary" and not s.get("is_syndicated_duplicate") for s in sources_meta)
+        or any(int(c.get("independent_corroboration_count") or 0) >= 1 for c in supported_claims)
+    )
+    has_limits_or_debate = any(
+        c.get("claim_classification") in ("disputed_interpretation", "hypothesis")
+        or any(k in c.get("claim_text", "").lower() for k in ("limit", "challenge", "debate", "disputed", "uncertain", "risk", "vulnerab", "question"))
+        for c in supported_claims
+    )
+
+    for dim in req:
+        ok = False
+        if dim in ("origins_context", "phenomenon_definition", "engineering_problem", "market_foundations", "physical_geography", "early_formation"):
+            ok = len(supported_claims) >= 1
+        elif dim in ("chronology_dates",):
+            ok = has_dates
+        elif dim in ("quantitative_measurements", "quantitative_specifications", "quantitative_indicators", "quantitative_scale"):
+            ok = has_nums
+        elif dim in ("key_actors_entities", "system_architecture", "collaborators_and_context", "strategic_corridors", "structural_vulnerabilities"):
+            ok = len(supported_claims) >= 2
+        elif dim in ("causal_turning_point", "physical_mechanism", "operational_mechanics", "transmission_mechanism", "defining_work", "political_control_history"):
+            ok = has_causal or len(supported_claims) >= 3
+        elif dim in ("consequences_impact", "tradeoffs_and_impact", "policy_and_aftermath", "global_stakes", "documented_legacy", "observational_or_experimental_evidence"):
+            ok = has_impact or len(supported_claims) >= 4
+        elif dim in ("limits_open_questions",):
+            ok = has_limits_or_debate
+        elif dim == "independent_or_primary_backing":
+            ok = has_primary_or_corrob
+        else:
+            ok = len(supported_claims) >= 2
+
+        if ok:
+            satisfied.append(dim)
+        else:
+            missing.append(dim)
+    return satisfied, missing
+
+
 def build_evidence_graph(
     topic: str,
     sources: list[dict[str, Any]],
     *,
     archival_media_records: list[dict[str, Any]] | None = None,
-    max_claims: int = 24,
+    category: str = "",
+    target_duration_sec: float | None = None,
+    max_claims: int = 180,
 ) -> dict[str, Any]:
-    """Build a structured `uim.evidence_graph.v1` from retrieved sources with conflict detection.
-
-    If `sources` is empty or contains only failed/unknown stubs without verified URLs,
-    emits an honest unsupported claim record and 0% evidence coverage — never invents facts.
+    """Build a strengthened `uim.evidence_graph.v1` with corroboration, syndication filtering,
+    primary/secondary distinction, pub-vs-event date validation, contradiction severity, and
+    honest narrative-dimension evidence coverage.
     """
-    claims: list[dict[str, Any]] = []
-    seen_norm: set[str] = set()
-
+    structure = select_narrative_structure(topic, category=category)
     valid_sources = [
         s for s in (sources or [])
         if isinstance(s, dict)
@@ -558,39 +1183,120 @@ def build_evidence_graph(
         and str(s.get("excerpt") or "").strip()
     ]
 
+    # 1. Source-level validation: syndication/mirror detection, primary vs secondary, authority & relevance
+    enriched_sources: list[dict[str, Any]] = []
+    seen_shingles: list[tuple[str, str, set[tuple[str, ...]], set[int]]] = []
+    syndicated_count = 0
+
     for src in valid_sources:
-        src_id = str(src.get("id") or "EV-001")
+        src_id = str(src.get("id") or f"EV-{len(enriched_sources) + 1:03d}")
         src_title = str(src.get("title") or topic).strip()
         src_url = str(src.get("url") or "").strip()
         src_type = str(src.get("source_type") or "encyclopedia_reference")
+        src_tier = str(src.get("source_tier") or ("primary" if src_type in _PRIMARY_SOURCE_TYPES else "secondary"))
         reliability = str(src.get("reliability") or "high_secondary")
         pub_date = src.get("publication_date") or None
         excerpt = str(src.get("excerpt") or "").strip()
+        host = _source_host(src_url)
+        shingles = _word_shingles(excerpt, n=5)
 
-        sents = _split_clean_sentences(excerpt)
-        for sent in sents[:6]:
+        src_years = set(_extract_years(excerpt))
+        is_syndicated = False
+        syndicated_from = None
+        for prev_id, prev_host, prev_shingles, prev_years in seen_shingles:
+            sim = _shingle_jaccard(shingles, prev_shingles)
+            # Never treat sources with conflicting years as syndicated copies!
+            years_conflict = bool(src_years and prev_years and src_years != prev_years)
+            if sim >= 0.55 and not years_conflict:
+                is_syndicated = True
+                syndicated_from = prev_id
+                syndicated_count += 1
+                break
+
+        if not is_syndicated and shingles:
+            seen_shingles.append((src_id, host, shingles, src_years))
+
+        enriched_sources.append({
+            "id": src_id,
+            "title": src_title,
+            "section_title": src.get("section_title"),
+            "url": src_url,
+            "host": host,
+            "source_type": src_type,
+            "source_tier": src_tier,
+            "reliability": reliability,
+            "publication_date": pub_date,
+            "source_provider": str(src.get("source_provider") or "wikipedia_rest_api"),
+            "authority_score": _source_authority_score(src),
+            "relevance_score": _source_relevance_score(topic, src_title, excerpt),
+            "is_syndicated_duplicate": is_syndicated,
+            "syndicated_from": syndicated_from,
+            "excerpt": excerpt,
+        })
+
+    # 2. Extract atomic claims with pub-date vs event-date distinction
+    claims: list[dict[str, Any]] = []
+    seen_norm: set[str] = set()
+    per_src_cap = 10 if (target_duration_sec or 180.0) >= 420.0 else 6
+
+    for src in enriched_sources:
+        if src["is_syndicated_duplicate"]:
+            # Never double-count syndicated copies as new independent claims
+            continue
+        sents = _split_clean_sentences(src["excerpt"])
+        pub_date = src["publication_date"]
+        pub_year = int(pub_date[:4]) if isinstance(pub_date, str) and re.match(r"^\d{4}", pub_date) else None
+
+        for sent in sents[:per_src_cap]:
             norm = " ".join(sent.lower().split())
             if norm in seen_norm:
                 continue
             seen_norm.add(norm)
-            classification, confidence, uncertainty = _classify_claim_text(
-                sent, has_verified_source=True
-            )
-            if reliability == "peer_reviewed" and classification == "established_fact":
+            classification, confidence, uncertainty = _classify_claim_text(sent, has_verified_source=True)
+            if src["reliability"] == "peer_reviewed" and classification == "established_fact":
                 confidence = 0.93
+            elif src["source_tier"] == "primary" and classification == "established_fact":
+                confidence = 0.91
+
+            event_dates = _extract_years(sent)
+            pub_date_warning = None
+            if pub_year is not None and event_dates:
+                if max(event_dates) > pub_year + 1:
+                    pub_date_warning = (
+                        f"Misleading publication date: source publication_date ({pub_date}) predates "
+                        f"event year ({max(event_dates)}) referenced in claim."
+                    )
+                    confidence = min(confidence, 0.55)
+                    uncertainty = "high"
+                elif pub_year - min(event_dates) >= 50 and src["source_tier"] == "secondary":
+                    pub_date_warning = (
+                        f"Secondary publication date ({pub_date}) reflects source revision/publication, "
+                        f"not historical event date ({min(event_dates)})."
+                    )
+
             claims.append({
                 "claim_id": f"CLM-{len(claims) + 1:03d}",
                 "claim_text": sent,
-                "source_id": src_id,
-                "source_title": src_title,
-                "source_url": src_url,
-                "source_type": src_type,
-                "reliability": reliability,
+                "source_id": src["id"],
+                "source_title": src["title"],
+                "section_title": src.get("section_title"),
+                "source_url": src["url"],
+                "source_host": src["host"],
+                "source_type": src["source_type"],
+                "source_tier": src["source_tier"],
+                "reliability": src["reliability"],
+                "authority_score": src["authority_score"],
+                "relevance_score": src["relevance_score"],
                 "publication_date": pub_date,
+                "event_dates": [str(y) for y in event_dates],
+                "publication_date_warning": pub_date_warning,
                 "evidence_excerpt": sent,
                 "confidence": confidence,
                 "uncertainty": uncertainty,
                 "claim_classification": classification,
+                "independent_corroboration_count": 0,
+                "corroborating_sources": [],
+                "evidence_sufficiency": "moderate" if src["source_tier"] == "secondary" else "strong",
                 "conflicting_evidence": [],
             })
             if len(claims) >= max_claims:
@@ -598,7 +1304,7 @@ def build_evidence_graph(
         if len(claims) >= max_claims:
             break
 
-    # Cross-source conflict detection (e.g. different years/dates or explicit contradiction on overlapping claims)
+    # 3. Cross-source corroboration AND contradiction severity analysis
     for i in range(len(claims)):
         for j in range(i + 1, len(claims)):
             c1, c2 = claims[i], claims[j]
@@ -609,22 +1315,28 @@ def build_evidence_graph(
             overlap = tok1 & tok2
             if len(overlap) < 3:
                 continue
-            y1 = _extract_years(c1["claim_text"])
-            y2 = _extract_years(c2["claim_text"])
-            date_conflict = bool(y1 and y2 and set(y1) != set(y2) and min(abs(a - b) for a in y1 for b in y2) in range(1, 30))
+
+            y1 = [int(y) for y in c1["event_dates"]]
+            y2 = [int(y) for y in c2["event_dates"]]
+            date_diff = min((abs(a - b) for a in y1 for b in y2), default=0) if (y1 and y2 and set(y1) != set(y2)) else 0
+            date_conflict = bool(y1 and y2 and set(y1) != set(y2) and date_diff >= 1)
             polarity_conflict = (
-                ("however" in c2["claim_text"].lower() or "contrary" in c2["claim_text"].lower() or "disputed" in c2["claim_text"].lower())
+                any(k in c2["claim_text"].lower() for k in ("however", "contrary", "disputed", "refuted", "never"))
                 and len(overlap) >= 4
             )
+
             if date_conflict or polarity_conflict:
                 ctype = "date_discrepancy" if date_conflict else "interpretive_conflict"
+                severity = "high" if (date_diff >= 30 or polarity_conflict) else ("medium" if date_diff >= 3 else "low")
                 summary = (
-                    f"Sources cite differing years ({y1} vs {y2}) for overlapping subject terms {sorted(overlap)[:4]}."
+                    f"Sources cite differing event years ({y1} vs {y2}, gap={date_diff}y) on {sorted(overlap)[:4]}."
                     if date_conflict
                     else f"Sources present competing interpretations on {sorted(overlap)[:4]}."
                 )
                 c1["conflicting_evidence"].append({
                     "conflict_type": ctype,
+                    "severity": severity,
+                    "unresolved": True,
                     "conflicting_claim_id": c2["claim_id"],
                     "other_source_title": c2["source_title"],
                     "other_source_url": c2["source_url"],
@@ -632,19 +1344,31 @@ def build_evidence_graph(
                 })
                 c2["conflicting_evidence"].append({
                     "conflict_type": ctype,
+                    "severity": severity,
+                    "unresolved": True,
                     "conflicting_claim_id": c1["claim_id"],
                     "other_source_title": c1["source_title"],
                     "other_source_url": c1["source_url"],
                     "summary": summary,
                 })
-                if c1["claim_classification"] == "established_fact":
-                    c1["claim_classification"] = "disputed_interpretation"
-                    c1["uncertainty"] = "moderate"
-                    c1["confidence"] = min(c1["confidence"], 0.62)
-                if c2["claim_classification"] == "established_fact":
-                    c2["claim_classification"] = "disputed_interpretation"
-                    c2["uncertainty"] = "moderate"
-                    c2["confidence"] = min(c2["confidence"], 0.62)
+                for cx in (c1, c2):
+                    if cx["claim_classification"] == "established_fact":
+                        cx["claim_classification"] = "disputed_interpretation"
+                    cx["uncertainty"] = "high" if severity == "high" else "moderate"
+                    cx["confidence"] = min(cx["confidence"], 0.55 if severity == "high" else 0.62)
+            else:
+                # Independent corroboration ONLY across genuinely distinct hosts/providers!
+                if c1["source_host"] and c2["source_host"] and c1["source_host"] != c2["source_host"]:
+                    if c2["source_url"] not in c1["corroborating_sources"]:
+                        c1["corroborating_sources"].append(c2["source_url"])
+                        c1["independent_corroboration_count"] += 1
+                        c1["evidence_sufficiency"] = "strong"
+                        c1["confidence"] = min(0.96, round(c1["confidence"] + 0.05, 3))
+                    if c1["source_url"] not in c2["corroborating_sources"]:
+                        c2["corroborating_sources"].append(c1["source_url"])
+                        c2["independent_corroboration_count"] += 1
+                        c2["evidence_sufficiency"] = "strong"
+                        c2["confidence"] = min(0.96, round(c2["confidence"] + 0.05, 3))
 
     if not claims:
         claims.append({
@@ -652,14 +1376,24 @@ def build_evidence_graph(
             "claim_text": f"No verified external source records were retrieved for '{topic}'; factual claims remain unsupported pending live research.",
             "source_id": "EV-000",
             "source_title": "",
+            "section_title": None,
             "source_url": "",
+            "source_host": "",
             "source_type": "none",
+            "source_tier": "unverified",
             "reliability": "unverified",
+            "authority_score": 0.0,
+            "relevance_score": 0.0,
             "publication_date": None,
+            "event_dates": [],
+            "publication_date_warning": None,
             "evidence_excerpt": "",
             "confidence": 0.0,
             "uncertainty": "unsupported",
             "claim_classification": "unsupported",
+            "independent_corroboration_count": 0,
+            "corroborating_sources": [],
+            "evidence_sufficiency": "insufficient",
             "conflicting_evidence": [],
         })
 
@@ -669,23 +1403,69 @@ def build_evidence_graph(
     disputed = [c for c in claims if c["claim_classification"] == "disputed_interpretation"]
     hypotheses = [c for c in claims if c["claim_classification"] == "hypothesis"]
     conflicts_total = sum(len(c["conflicting_evidence"]) for c in claims) // 2
+    high_sev_conflicts = sum(
+        1 for c in claims for cf in c["conflicting_evidence"] if cf.get("severity") == "high"
+    ) // 2
+    pub_warnings = sum(1 for c in claims if c.get("publication_date_warning"))
+
+    # 4. Honest narrative-dimension + duration-sufficiency evidence_coverage_ratio
+    non_dup_sources = [s for s in enriched_sources if not s["is_syndicated_duplicate"]]
+    primary_sources = [s for s in non_dup_sources if s["source_tier"] == "primary"]
+    source_attribution_ratio = round(len(supported) / max(1, len(claims)), 3)
+    corroborated_claims = [c for c in supported if c["independent_corroboration_count"] >= 1 or c["source_tier"] == "primary"]
+    corroboration_ratio = round(len(corroborated_claims) / max(1, len(supported)), 3) if supported else 0.0
+
+    satisfied_dims, missing_dims = _evaluate_narrative_dimensions(structure, supported, non_dup_sources)
+    total_dims = max(1, len(satisfied_dims) + len(missing_dims))
+    narrative_dim_coverage = round(len(satisfied_dims) / total_dims, 3)
+
+    usable_verified_words = sum(len(c["claim_text"].split()) for c in supported)
+    if target_duration_sec is not None and target_duration_sec > 0:
+        required_words = max(40, int(round((float(target_duration_sec) / 60.0) * MEASURED_DEFAULT_WPM)))
+        duration_sufficiency = round(min(1.0, usable_verified_words / float(required_words)), 3)
+    else:
+        duration_sufficiency = round(min(1.0, len(supported) / 6.0), 3) if supported else 0.0
+
+    # Composite honest coverage: NEVER 1.0 just because every extracted claim had a URL!
+    if not supported:
+        honest_coverage = 0.0
+    else:
+        honest_coverage = round(
+            min(
+                source_attribution_ratio,
+                0.50 * narrative_dim_coverage + 0.35 * duration_sufficiency + 0.15 * corroboration_ratio,
+            ),
+            3,
+        )
 
     return {
         "schema": EVIDENCE_GRAPH_SCHEMA,
         "topic": topic,
-        "sources_count": len(valid_sources),
+        "narrative_structure": structure["structure_name"],
+        "sources_count": len(non_dup_sources),
+        "raw_sources_count": len(enriched_sources),
+        "syndicated_duplicates_filtered": syndicated_count,
+        "primary_sources_count": len(primary_sources),
+        "secondary_sources_count": len(non_dup_sources) - len(primary_sources),
         "archival_media_count": len(archival_media_records or []),
         "sources": [
             {
-                "id": s.get("id"),
-                "title": s.get("title"),
-                "url": s.get("url"),
-                "source_type": s.get("source_type", "encyclopedia_reference"),
-                "reliability": s.get("reliability", "high_secondary"),
-                "publication_date": s.get("publication_date"),
-                "source_provider": s.get("source_provider", "wikipedia_rest_api"),
+                "id": s["id"],
+                "title": s["title"],
+                "section_title": s.get("section_title"),
+                "url": s["url"],
+                "host": s["host"],
+                "source_type": s["source_type"],
+                "source_tier": s["source_tier"],
+                "reliability": s["reliability"],
+                "authority_score": s["authority_score"],
+                "relevance_score": s["relevance_score"],
+                "publication_date": s["publication_date"],
+                "source_provider": s["source_provider"],
+                "is_syndicated_duplicate": s["is_syndicated_duplicate"],
+                "syndicated_from": s["syndicated_from"],
             }
-            for s in valid_sources
+            for s in enriched_sources
         ],
         "archival_media": list(archival_media_records or []),
         "claims": claims,
@@ -697,9 +1477,32 @@ def build_evidence_graph(
             "disputed_interpretation_count": len(disputed),
             "hypothesis_count": len(hypotheses),
             "conflict_count": conflicts_total,
-            "evidence_coverage_ratio": round(len(supported) / max(1, len(claims)), 3),
+            "high_severity_conflicts": high_sev_conflicts,
+            "publication_date_warnings": pub_warnings,
+            "corroborated_or_primary_claims": len(corroborated_claims),
+            "usable_verified_words": usable_verified_words,
+            "evidence_coverage_ratio": honest_coverage,
+            "coverage_methodology": {
+                "formula": "min(source_attribution, 0.50*narrative_dimensions + 0.35*duration_sufficiency + 0.15*corroboration_or_primary)",
+                "source_attribution_ratio": source_attribution_ratio,
+                "narrative_dimension_coverage": narrative_dim_coverage,
+                "duration_evidence_sufficiency": duration_sufficiency,
+                "corroborated_or_primary_ratio": corroboration_ratio,
+                "satisfied_dimensions": satisfied_dims,
+                "missing_dimensions": missing_dims,
+            },
         },
     }
+
+
+def _is_near_duplicate(sentence: str, used_shingles: list[set[tuple[str, ...]]], threshold: float = 0.65) -> bool:
+    sh = _word_shingles(sentence, n=5)
+    if not sh:
+        return False
+    for prev in used_shingles:
+        if _shingle_jaccard(sh, prev) >= threshold:
+            return True
+    return False
 
 
 def build_researched_documentary_script(
@@ -708,14 +1511,13 @@ def build_researched_documentary_script(
     chapter_specs: list[dict[str, Any]],
     evidence_graph: dict[str, Any],
     category: str = "",
+    network_status: str = "live_verified",
 ) -> dict[str, Any]:
-    """Generate a coherent, non-boilerplate documentary script grounded strictly in `evidence_graph`.
+    """Generate a coherent, non-repetitive, duration-honest documentary script (30s to 60m).
 
-    - Selects domain-appropriate narrative structure (chronology, mechanism, engineering,
-      economic system, geographic geopolitics, or biographical arc).
-    - Zero repetitive *"In this chapter, we examine..."* boilerplate.
-    - Never fabricates facts or statistics to pad runtime; reports honest duration shortfall
-      when verified evidence cannot fill the requested runtime.
+    - Allocates unique, deduplicated verified claims across chapters (zero recycled facts/intros).
+    - Never pads runtime with filler or invented claims; if evidence cannot fill the requested
+      duration, emits only supported material plus an explicit duration shortfall diagnosis.
     """
     structure = select_narrative_structure(topic, category=category)
     acts = structure["acts"]
@@ -724,104 +1526,139 @@ def build_researched_documentary_script(
     unsupported_claims = [c for c in all_claims if c.get("claim_classification") == "unsupported"]
 
     n_ch = max(1, len(chapter_specs))
-    chapters_out: list[dict[str, Any]] = []
     target_total_words = sum(int(ch.get("target_words") or 60) for ch in chapter_specs)
     target_total_sec = sum(float(ch.get("target_duration_sec") or 30.0) for ch in chapter_specs)
 
-    # Partition verified claims cleanly across chapters without repeating identical sentences
-    buckets: list[list[dict[str, Any]]] = [[] for _ in range(n_ch)]
-    if supported_claims:
-        for idx, clm in enumerate(supported_claims):
-            bucket_idx = min(n_ch - 1, int(idx * n_ch / max(1, len(supported_claims))))
-            buckets[bucket_idx].append(clm)
+    # Global deduplication across all claims before chapter allocation
+    unique_claims: list[dict[str, Any]] = []
+    global_shingles: list[set[tuple[str, ...]]] = []
+    for clm in supported_claims:
+        txt = str(clm.get("claim_text") or "").strip()
+        if not txt or _is_near_duplicate(txt, global_shingles, threshold=0.65):
+            continue
+        global_shingles.append(_word_shingles(txt, n=5))
+        unique_claims.append(clm)
 
+    # Sequential word-budgeted allocation (never recycles claims across chapters!)
+    chapters_out: list[dict[str, Any]] = []
+    claim_cursor = 0
     used_claim_ids: set[str] = set()
+    used_openings: set[str] = set()
+    used_conflict_notes: set[str] = set()
     total_words = 0
+    supported_chapters = 0
+    insufficient_chapters = 0
 
     for idx, ch in enumerate(chapter_specs):
         act_key, act_title, _act_goal = acts[idx % len(acts)]
         target_w = int(ch.get("target_words") or 60)
-        ch_claims = buckets[idx]
-
-        # Build chapter title from domain act + topic/claim anchor
-        if idx == 0:
-            title = f"{topic}: {act_title}"
-        elif idx == n_ch - 1:
-            title = act_title
-        else:
-            title = act_title
+        max_w = int(round(target_w * 1.12))
 
         narration_parts: list[str] = []
         ch_claim_ids: list[str] = []
         ch_ev_ids: list[str] = []
         ch_source_urls: list[str] = []
+        ch_section_titles: list[str] = []
         ch_unsupported = 0
 
-        if ch_claims:
-            # Coherent narrative opening tailored to position in arc (no boilerplate!)
+        # Allocate claims sequentially up to this chapter's word budget
+        allocated: list[dict[str, Any]] = []
+        alloc_words = 0
+        # Reserve at least 1 claim for remaining chapters if enough claims remain
+        remaining_chapters = n_ch - idx - 1
+        while claim_cursor < len(unique_claims):
+            remaining_claims = len(unique_claims) - claim_cursor
+            if allocated and remaining_claims <= remaining_chapters:
+                break
+            cand = unique_claims[claim_cursor]
+            cw = len(str(cand.get("claim_text") or "").split())
+            if allocated and alloc_words + cw > max_w:
+                break
+            allocated.append(cand)
+            alloc_words += cw
+            claim_cursor += 1
+
+        if allocated:
+            supported_chapters += 1
+            for clm in allocated:
+                sec_t = str(clm.get("section_title") or "").strip()
+                if sec_t and sec_t != "Overview" and sec_t not in ch_section_titles:
+                    ch_section_titles.append(sec_t)
+
+            # Ground chapter title in actual section theme or domain act (unique per chapter)
             if idx == 0:
-                lead = f"The story of {topic} begins with verifiable records that anchor how it emerged."
-            elif idx == n_ch - 1:
-                lead = f"Taken together, the documented record clarifies the lasting consequences of {topic}."
+                title = f"{topic}: {act_title}"
+            elif ch_section_titles:
+                title = f"{act_title} — {ch_section_titles[0]}"
             else:
-                lead = f"Looking closer at {act_title.lower()}, the underlying causes and effects come into focus."
-            narration_parts.append(lead)
+                title = act_title
 
-            max_w = int(round(target_w * 1.15))
-            cur_w = len(lead.split())
-            for clm in ch_claims:
+            # Unique, non-recycled transition sentence (strictly <= 12 words, never boilerplate)
+            if idx == 0:
+                lead = f"Verified records anchor how {topic} first took shape."
+            elif idx == n_ch - 1:
+                lead = f"The documented record also clarifies the lasting consequences of {topic}."
+            elif ch_section_titles:
+                lead = f"Turning to {ch_section_titles[0].lower()}, further evidence deepens the picture."
+            else:
+                lead = f"Next, {act_title.lower()} reveals another documented dimension."
+
+            if lead not in used_openings:
+                narration_parts.append(lead)
+                used_openings.add(lead)
+
+            for clm in allocated:
                 sent = str(clm.get("claim_text") or "").strip()
-                if not sent:
-                    continue
-                # Qualify disputed or hypothetical claims honestly in narration
                 cls = str(clm.get("claim_classification") or "established_fact")
+                first_word = sent.split()[0] if sent.split() else ""
+                lower_ok = first_word in {"The", "A", "An", "Some", "In", "By", "During", "After", "Before", "It", "They", "This", "These", "Many", "Most"}
+                body_sent = (sent[0].lower() + sent[1:]) if (lower_ok and len(sent) > 2) else sent
                 if cls == "disputed_interpretation" and not any(m in sent.lower() for m in _DISPUTE_MARKERS):
-                    sent = f"Sources differ on this point: {sent[0].lower() + sent[1:]}" if len(sent) > 2 else sent
+                    sent = f"Sources differ on this point: {body_sent}"
                 elif cls == "hypothesis" and not any(m in sent.lower() for m in _HYPOTHESIS_MARKERS):
-                    sent = f"Researchers hypothesize that {sent[0].lower() + sent[1:]}" if len(sent) > 2 else sent
+                    sent = f"Researchers hypothesize that {body_sent}"
 
-                sw = len(sent.split())
-                if cur_w + sw <= max_w or len(ch_claim_ids) == 0:
-                    narration_parts.append(sent)
-                    cur_w += sw
-                    cid = str(clm.get("claim_id") or "")
-                    sid = str(clm.get("source_id") or "")
-                    surl = str(clm.get("source_url") or "")
-                    if cid:
-                        ch_claim_ids.append(cid)
-                        used_claim_ids.add(cid)
-                    if sid and sid not in ch_ev_ids:
-                        ch_ev_ids.append(sid)
-                    if surl and surl not in ch_source_urls:
-                        ch_source_urls.append(surl)
-                else:
-                    break
+                narration_parts.append(sent)
+                cid = str(clm.get("claim_id") or "")
+                sid = str(clm.get("source_id") or "")
+                surl = str(clm.get("source_url") or "")
+                if cid:
+                    ch_claim_ids.append(cid)
+                    used_claim_ids.add(cid)
+                if sid and sid not in ch_ev_ids:
+                    ch_ev_ids.append(sid)
+                if surl and surl not in ch_source_urls:
+                    ch_source_urls.append(surl)
 
-            # Surface detected conflicts explicitly when present
             conflict_notes = [
                 cf["summary"]
-                for clm in ch_claims
+                for clm in allocated
                 for cf in (clm.get("conflicting_evidence") or [])
                 if cf.get("summary")
             ]
-            if conflict_notes and cur_w + 18 <= max_w:
-                narration_parts.append(f"Notably, retrieved records diverge here: {conflict_notes[0]}")
+            fresh_conflicts = [cn for cn in conflict_notes if cn not in used_conflict_notes]
+            if fresh_conflicts:
+                used_conflict_notes.add(fresh_conflicts[0])
+                narration_parts.append(f"Retrieved sources diverge here: {fresh_conflicts[0]}")
+            ch_status = "supported"
         else:
-            # Honest unsupported / sparse-evidence chapter — NEVER fabricate facts to pad!
+            # Honest insufficient-evidence chapter — NEVER invent facts or pad!
+            insufficient_chapters += 1
             ch_unsupported = 1
-            if not supported_claims:
+            title = f"{act_title} (Insufficient Evidence)"
+            if network_status in ("offline_disabled", "network_unavailable"):
                 narration_parts.append(
-                    f"Verified external records for {topic} are not available in this offline or unverified run. "
-                    f"This {act_title.lower()} segment marks an unsupported gap rather than inventing historical dates, statistics, or citations."
+                    f"Offline limitation: no verified external records were retrieved for the {act_title.lower()} chapter of {topic}. "
+                    f"No facts, dates, or statistics are invented to fill this runtime."
                 )
             else:
-                # Reference documented scope honestly without inventing new claims
                 narration_parts.append(
-                    f"Additional primary documentation for the {act_title.lower()} stage of {topic} was not returned by the retrieved sources, "
-                    f"so this beat remains bounded strictly to verified evidence."
+                    f"Research depth limit: retrieved public sources did not yield additional unique verified claims for {act_title.lower()} on {topic}, "
+                    f"so this segment is intentionally left unpadded."
                 )
             if unsupported_claims:
                 ch_claim_ids.append(str(unsupported_claims[0].get("claim_id") or "CLM-001"))
+            ch_status = "insufficient_evidence"
 
         narration = " ".join(narration_parts).strip()
         wc = len(narration.split())
@@ -833,6 +1670,7 @@ def build_researched_documentary_script(
             "title": title,
             "act_key": act_key,
             "mood": ch["mood"],
+            "status": ch_status,
             "target_duration_sec": ch["target_duration_sec"],
             "target_words": target_w,
             "word_count": wc,
@@ -848,9 +1686,55 @@ def build_researched_documentary_script(
             ],
         })
 
+    # Repetition audit across all emitted sentences
+    all_emitted_sents: list[str] = []
+    for c in chapters_out:
+        all_emitted_sents.extend(_split_clean_sentences(c["narration"]))
+    dup_sents = len(all_emitted_sents) - len({s.lower() for s in all_emitted_sents})
+
+    # Supported-only word count & duration (do NOT count "insufficient evidence" notices as documentary runtime!)
+    supported_words = sum(c["word_count"] for c in chapters_out if c["status"] == "supported")
+    supported_est_sec = round((supported_words / MEASURED_DEFAULT_WPM) * 60.0, 2)
     est_total_sec = round((total_words / MEASURED_DEFAULT_WPM) * 60.0, 2)
-    duration_shortfall_sec = round(max(0.0, target_total_sec - est_total_sec), 2)
-    supported_chapters = sum(1 for c in chapters_out if c["unsupported_claims_count"] == 0)
+    duration_shortfall_sec = round(max(0.0, target_total_sec - supported_est_sec), 2)
+    duration_supported = bool(supported_chapters > 0 and supported_est_sec >= target_total_sec * 0.80)
+
+    if duration_supported:
+        duration_status = "supported"
+        shortfall_reason = ""
+    elif network_status in ("offline_disabled", "network_unavailable") and supported_chapters == 0:
+        duration_status = "offline_insufficient"
+        shortfall_reason = (
+            f"Offline mode without cached research cannot support a {target_total_sec:.0f}s documentary "
+            f"(0s verified narration available)."
+        )
+    elif network_status == "offline_cached":
+        duration_status = "offline_cache_insufficient"
+        shortfall_reason = (
+            f"Cached offline research supports ~{supported_est_sec:.1f}s ({supported_words} words), "
+            f"falling {duration_shortfall_sec:.1f}s short of the {target_total_sec:.0f}s target."
+        )
+    else:
+        duration_status = "live_source_depth_insufficient"
+        shortfall_reason = (
+            f"Retrieved public sources yield {supported_words} unique verified words (~{supported_est_sec:.1f}s at 132 WPM), "
+            f"short of the {target_total_sec:.0f}s target by {duration_shortfall_sec:.1f}s. "
+            f"Additional primary/archival sources are required rather than padding."
+        )
+
+    graph_summary = evidence_graph.get("summary") or {}
+    chapter_word_distribution = [
+        {
+            "chapter_id": c["chapter_id"],
+            "title": c["title"],
+            "status": c["status"],
+            "target_words": c["target_words"],
+            "word_count": c["word_count"],
+            "estimated_duration_sec": c["estimated_duration_sec"],
+            "supported_claims_count": len(c["claim_ids"]) if c["status"] == "supported" else 0,
+        }
+        for c in chapters_out
+    ]
 
     return {
         "topic": topic,
@@ -859,16 +1743,25 @@ def build_researched_documentary_script(
         "chapters": chapters_out,
         "metrics": {
             "word_count": total_words,
+            "supported_word_count": supported_words,
             "target_words": target_total_words,
             "estimated_duration_sec": est_total_sec,
+            "supported_estimated_duration_sec": supported_est_sec,
             "target_duration_sec": round(target_total_sec, 2),
             "duration_shortfall_sec": duration_shortfall_sec,
-            "duration_ratio": round(est_total_sec / max(1.0, target_total_sec), 3),
-            "evidence_coverage_ratio": round(supported_chapters / max(1, len(chapters_out)), 3),
-            "graph_evidence_coverage_ratio": (evidence_graph.get("summary") or {}).get("evidence_coverage_ratio", 0.0),
+            "duration_supported": duration_supported,
+            "duration_status": duration_status,
+            "duration_shortfall_reason": shortfall_reason,
+            "duration_ratio": round(supported_est_sec / max(1.0, target_total_sec), 3),
+            "evidence_coverage_ratio": graph_summary.get("evidence_coverage_ratio", 0.0),
+            "chapter_evidence_coverage_ratio": round(supported_chapters / max(1, len(chapters_out)), 3),
+            "graph_evidence_coverage_ratio": graph_summary.get("evidence_coverage_ratio", 0.0),
             "supported_claims_used": len(used_claim_ids),
-            "unsupported_claims_count": (evidence_graph.get("summary") or {}).get("unsupported_claims", 0),
-            "conflict_count": (evidence_graph.get("summary") or {}).get("conflict_count", 0),
+            "unsupported_claims_count": graph_summary.get("unsupported_claims", 0),
+            "insufficient_chapters_count": insufficient_chapters,
+            "conflict_count": graph_summary.get("conflict_count", 0),
+            "duplicate_sentences": dup_sents,
+            "chapter_word_distribution": chapter_word_distribution,
         },
     }
 
@@ -891,7 +1784,7 @@ def classify_visual_evidence(
         for c in (supporting_claims or [])
     )
     has_scientific_source = any(
-        str(c.get("source_type") or "") in ("scientific_publication", "institutional_record")
+        str(c.get("source_type") or "") in ("scientific_publication", "institutional_record", "institutional_dataset")
         for c in (supporting_claims or [])
     )
 

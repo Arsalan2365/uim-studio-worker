@@ -285,7 +285,7 @@ def classify_visual_motif(text: str, category: str = "", narrative_mode: str = "
 
 def _extract_key_entities(text: str, fallback: str) -> list[str]:
     clean = _clean_editorial_text(text)
-    caps = re.findall(r"\b[A-Z][a-zA-Z0-9\-]{2,}(?:\s+[A-Z][a-zA-Z0-9\-]{2,})?\b", clean)
+    caps = re.findall(r"\b[A-Z][a-zA-Z0-9\-]{2,}(?:(?:\s+of(?:\s+the)?|\s+the)?\s+[A-Z][a-zA-Z0-9\-]{2,}){0,3}\b", clean)
     stop = {
         "The", "This", "That", "When", "Where", "While", "After", "Before",
         "Because", "However", "Instead", "Across", "Inside", "During", "Within",

@@ -18,6 +18,7 @@ from ..autonomous.documentary_brain import (
     _deterministic_evidence_script,
     build_evidence_graph,
     build_researched_documentary_script,
+    compute_adaptive_chapter_structure,
     compute_chapter_structure,
     fetch_wikipedia_evidence,
     gather_public_research,
@@ -36,25 +37,31 @@ def build_autonomous_topic_plan(
     episode_id: str | None = None,
     allow_network_research: bool = False,
     creative_memory_path: Path | None = None,
+    research_cache_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Generate a complete executable documentary plan from ONLY a topic string."""
     ep_id = episode_id or f"uim_{topic.lower().replace(' ', '_')[:28]}"
-    chapter_specs = compute_chapter_structure(target_duration_sec)
+    chapter_specs = compute_adaptive_chapter_structure(target_duration_sec)
     research = gather_public_research(
         topic,
         category=category,
         allow_network=allow_network_research,
+        target_duration_sec=target_duration_sec,
+        research_cache_dir=research_cache_dir,
     )
     evidence_graph = build_evidence_graph(
         topic,
         research.get("sources") or [],
         archival_media_records=research.get("archival_media_records") or [],
+        category=category,
+        target_duration_sec=target_duration_sec,
     )
     researched_script = build_researched_documentary_script(
         topic=topic,
         chapter_specs=chapter_specs,
         evidence_graph=evidence_graph,
         category=category,
+        network_status=str(research.get("network_status") or "live_verified"),
     )
     chapters_raw = researched_script.get("chapters") or []
     episode_payload = {
@@ -80,7 +87,9 @@ def build_autonomous_topic_plan(
     plan["research_metadata"] = {
         "network_mode": research.get("network_mode"),
         "network_status": research.get("network_status"),
+        "cache_hit": bool(research.get("cache_hit")),
         "retrieval_date": research.get("retrieval_date"),
+        "skipped_missing_abstract_count": int(research.get("skipped_missing_abstract_count") or 0),
         "errors": research.get("errors") or [],
     }
     plan["evidence_graph"] = evidence_graph
