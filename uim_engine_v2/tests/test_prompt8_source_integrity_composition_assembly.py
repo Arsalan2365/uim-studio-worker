@@ -195,5 +195,43 @@ class TestPrompt8SourceIntegrityCompositionAssembly(unittest.TestCase):
             self.assertLess(val["av_drift_sec"], 0.25)
 
 
+
+class TestPhase40WorkflowActivation(unittest.TestCase):
+    def test_synthesize_plan_narration_requires_api_key(self) -> None:
+        from uim_engine_v2.orchestration.unified_pipeline import synthesize_plan_narration
+
+        plan = {"chapters": [{"chapter_id": "c01", "narration": "Real narration text."}]}
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                synthesize_plan_narration(plan, Path(td), api_key="")
+
+    def test_relocate_chapter_qa_paths_resolves_downloaded_artifacts(self) -> None:
+        from uim_engine_v2.orchestration.unified_pipeline import _relocate_chapter_qa_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            mp4 = d / "c01.mp4"
+            srt = d / "c01.srt"
+            ckpt = d / "c01_checkpoint.json"
+            mp4.write_bytes(b"mp4")
+            srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
+            qa = {
+                "chapter_id": "c01",
+                "mp4_path": "/nonexistent/runner/out_ch_c01/c01.mp4",
+                "srt_path": "/nonexistent/runner/out_ch_c01/c01.srt",
+            }
+            relocated = _relocate_chapter_qa_paths(qa, ckpt)
+            self.assertEqual(Path(relocated["mp4_path"]), mp4)
+            self.assertEqual(Path(relocated["srt_path"]), srt)
+
+    def test_production_workflow_wires_phase40_unified_pipeline(self) -> None:
+        wf = Path(".github/workflows/phase39_autonomous_parallel.yml").read_text(encoding="utf-8")
+        self.assertIn("uim_engine_v2.orchestration.unified_pipeline plan", wf)
+        self.assertIn("uim_engine_v2.orchestration.unified_pipeline render-chapter", wf)
+        self.assertIn("uim_engine_v2.orchestration.unified_pipeline assemble", wf)
+        self.assertIn("GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}", wf)
+        self.assertIn("uim_engine_v2.autonomous.plan_cli", wf)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-name: "Phase 3.9 — Autonomous Parallel Documentary (5-Min)"
+name: "Phase 4.0 / 3.9 — Autonomous Parallel Documentary Production"
 
 on:
   push:
@@ -6,34 +6,73 @@ on:
       - "feat/phase39-autonomous-documentary"
   workflow_dispatch:
     inputs:
+      pipeline_mode:
+        description: "Pipeline mode (phase40 = unified_pipeline.py, phase39 = legacy plan_cli/render_chapter_worker)"
+        required: true
+        type: choice
+        default: "phase40"
+        options:
+          - "phase40"
+          - "phase39"
       topic:
         description: "Documentary topic"
         required: true
-        default: "The Antikythera Mechanism: The Ancient Machine That Predicted the Cosmos"
+        default: "The Silk Road: How Ancient Trade Connected Continents"
       category:
         description: "Topic category"
         required: true
-        default: "engineering"
+        default: "history"
       duration_sec:
         description: "Target duration in seconds"
         required: true
-        default: "300"
+        default: "180"
+      allow_model_fallback:
+        description: "Allow free-tier Gemini TTS fallback model if primary is unavailable"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    name: "1. Autonomous Plan (Centralized API)"
+    name: "1. Autonomous Plan & Gemini TTS (Centralized API)"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
       image: ghcr.io/arsalan2365/uim-vintage:latest
     outputs:
       chapter_ids: ${{ steps.extract.outputs.chapter_ids }}
+      pipeline_mode: ${{ steps.mode.outputs.pipeline_mode }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Resolve pipeline mode
+        id: mode
+        run: |
+          MODE="${{ github.event.inputs.pipeline_mode || 'phase40' }}"
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_name }}" = "feat/phase39-autonomous-documentary" ]; then
+            MODE="phase39"
+          fi
+          echo "pipeline_mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "Active pipeline_mode=${MODE}"
+
+      - name: Run unit tests (Phase 4.0)
+        if: steps.mode.outputs.pipeline_mode == 'phase40'
+        run: |
+          python3 -m unittest \
+            uim_engine_v2/tests/test_phase4_unified_studio.py \
+            uim_engine_v2/tests/test_prompt2_universal_visual_storytelling.py \
+            uim_engine_v2/tests/test_prompt3_research_evidence_intelligence.py \
+            uim_engine_v2/tests/test_prompt4_deep_research_longform.py \
+            uim_engine_v2/tests/test_prompt5_fulltext_editorial_quality.py \
+            uim_engine_v2/tests/test_prompt6_narrative_coherence_duration_balance.py \
+            uim_engine_v2/tests/test_prompt7_visual_production_pipeline.py \
+            uim_engine_v2/tests/test_prompt8_source_integrity_composition_assembly.py -v
+
       - name: Run unit tests (Phase 3.8.x + Phase 3.9.x)
+        if: steps.mode.outputs.pipeline_mode == 'phase39'
         run: |
           python3 -m unittest \
             uim_engine_v2/tests/test_phase383_editorial_engine.py \
@@ -44,7 +83,25 @@ jobs:
             uim_engine_v2/tests/test_phase393_quota_and_diversity.py \
             uim_engine_v2/tests/test_phase394_end_to_end_resume_and_semantics.py -v
 
-      - name: Generate canonical episode plan, evidence, assets & Charon TTS
+      - name: Phase 4.0 — Research, script, visual plan & real Gemini TTS (unified_pipeline.py)
+        if: steps.mode.outputs.pipeline_mode == 'phase40'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          FALLBACK_FLAG=""
+          if [ "${{ github.event.inputs.allow_model_fallback }}" = "true" ]; then
+            FALLBACK_FLAG="--allow-model-fallback"
+          fi
+          python3 -m uim_engine_v2.orchestration.unified_pipeline plan \
+            --topic "${{ github.event.inputs.topic || 'The Silk Road: How Ancient Trade Connected Continents' }}" \
+            --category "${{ github.event.inputs.category || 'history' }}" \
+            --duration "${{ github.event.inputs.duration_sec || '180' }}" \
+            --out-dir out_plan \
+            --voice Charon \
+            ${FALLBACK_FLAG}
+
+      - name: Phase 3.9 — Generate canonical episode plan, evidence, assets & Charon TTS
+        if: steps.mode.outputs.pipeline_mode == 'phase39'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -59,14 +116,19 @@ jobs:
       - name: Export chapter matrix IDs
         id: extract
         run: |
-          IDS=$(python3 -c 'import json; d=json.load(open("out_plan/canonical_episode_plan.json")); print(json.dumps([c["chapter_id"] for c in d["chapters"]]))')
+          if [ "${{ steps.mode.outputs.pipeline_mode }}" = "phase40" ]; then
+            IDS=$(python3 -c 'import json; d=json.load(open("out_plan/executable_plan.json")); print(json.dumps([c["chapter_id"] for c in d["chapters"]]))')
+          else
+            IDS=$(python3 -c 'import json; d=json.load(open("out_plan/canonical_episode_plan.json")); print(json.dumps([c["chapter_id"] for c in d["chapters"]]))')
+          fi
           echo "chapter_ids=${IDS}" >> "$GITHUB_OUTPUT"
           echo "Chapter matrix: ${IDS}"
 
-      - name: Upload canonical plan bundle
+      - name: Upload plan bundle
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: phase39-plan-bundle
+          name: ${{ steps.mode.outputs.pipeline_mode }}-plan-bundle
           path: out_plan/
           retention-days: 3
 
@@ -84,13 +146,24 @@ jobs:
         chapter_id: ${{ fromJSON(needs.plan.outputs.chapter_ids) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Download canonical plan bundle
+
+      - name: Download plan bundle
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: phase39-plan-bundle
+          name: ${{ needs.plan.outputs.pipeline_mode }}-plan-bundle
           path: out_plan/
 
-      - name: Render chapter locally (zero Gemini calls)
+      - name: Phase 4.0 — Render chapter locally (unified_pipeline.py, zero Gemini calls)
+        if: needs.plan.outputs.pipeline_mode == 'phase40'
+        run: |
+          python3 -m uim_engine_v2.orchestration.unified_pipeline render-chapter \
+            --plan-dir out_plan \
+            --chapter-id "${{ matrix.chapter_id }}" \
+            --out-dir "out_ch_${{ matrix.chapter_id }}" \
+            --width 1920 --height 1080 --fps 24
+
+      - name: Phase 3.9 — Render chapter locally (zero Gemini calls)
+        if: needs.plan.outputs.pipeline_mode == 'phase39'
         run: |
           python3 -m uim_engine_v2.orchestration.render_chapter_worker \
             --plan-dir out_plan \
@@ -99,14 +172,15 @@ jobs:
             --width 1920 --height 1080 --fps 24
 
       - name: Upload chapter MP4 and QA receipt
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: phase39-chapter-${{ matrix.chapter_id }}
+          name: ${{ needs.plan.outputs.pipeline_mode }}-chapter-${{ matrix.chapter_id }}
           path: out_ch_${{ matrix.chapter_id }}/
           retention-days: 3
 
   stitch-mix-qa:
-    name: "3. Stitch, Ambient Mix & Strict QA"
+    name: "3. Assemble, Bookends, Ambient Mix & Strict Validation"
     needs: [plan, render-chapter]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -114,20 +188,30 @@ jobs:
       image: ghcr.io/arsalan2365/uim-vintage:latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Download canonical plan bundle
+
+      - name: Download plan bundle
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: phase39-plan-bundle
+          name: ${{ needs.plan.outputs.pipeline_mode }}-plan-bundle
           path: out_plan/
 
       - name: Download all rendered chapters
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: phase39-chapter-*
+          pattern: ${{ needs.plan.outputs.pipeline_mode }}-chapter-*
           path: out_chapters/
           merge-multiple: true
 
-      - name: Stitch, mix procedural score, duck, loudnorm & run strict QA
+      - name: Phase 4.0 — Assemble chapters, bookends, mix, subtitles & validate_final_documentary
+        if: needs.plan.outputs.pipeline_mode == 'phase40'
+        run: |
+          python3 -m uim_engine_v2.orchestration.unified_pipeline assemble \
+            --plan-dir out_plan \
+            --chapters-dir out_chapters \
+            --out-dir out_final
+
+      - name: Phase 3.9 — Stitch, mix procedural score, duck, loudnorm & run strict QA
+        if: needs.plan.outputs.pipeline_mode == 'phase39'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -138,14 +222,18 @@ jobs:
             --strict-qa \
             --enable-multimodal-review
 
-      - name: Upload final documentary, contact sheet & QA reports
+      - name: Upload final documentary, QA frames, contact sheets & reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: phase39-final-documentary
+          name: ${{ needs.plan.outputs.pipeline_mode }}-final-documentary
           path: |
             out_final/
+            out_plan/executable_plan.json
+            out_plan/tts_receipts.json
+            out_plan/plan_summary.json
             out_plan/canonical_episode_plan.json
             out_plan/evidence.json
             out_plan/router_snapshot.json
           retention-days: 7
+          if-no-files-found: ignore
