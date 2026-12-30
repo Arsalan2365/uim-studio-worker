@@ -62,6 +62,7 @@ def build_autonomous_topic_plan(
         evidence_graph=evidence_graph,
         category=category,
         network_status=str(research.get("network_status") or "live_verified"),
+        allocate_by_supported_duration=bool(allow_network_research or research.get("cache_hit")),
     )
     chapters_raw = researched_script.get("chapters") or []
     episode_payload = {
@@ -95,6 +96,7 @@ def build_autonomous_topic_plan(
     plan["evidence_graph"] = evidence_graph
     plan["narrative_structure"] = researched_script.get("narrative_structure")
     plan["script_metrics"] = researched_script.get("metrics") or {}
+    plan["quality_evaluation"] = researched_script.get("quality_evaluation") or {}
     plan["transition_audit"] = audit_episode_transitions(plan)
     if memory is not None:
         memory.record_episode_plan(plan)

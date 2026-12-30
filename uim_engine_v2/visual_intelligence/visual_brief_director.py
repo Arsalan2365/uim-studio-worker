@@ -113,6 +113,15 @@ def _clean_editorial_text(text: str) -> str:
     s = re.sub(r"\([^)]*[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF][^)]*\)", " ", s)
     # Strip unmatched trailing parentheticals like "(Greek: ναυάγιο των"
     s = re.sub(r"\([^)]*[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF].*$", " ", s)
+    # Strip IPA pronunciation parentheticals and brackets (e.g. "(Quechua: ..., pronounced [taˈwantiŋ ˈsuju])", "(listen)")
+    s = re.sub(r"\([^)]*(?:pronounced|\bIPA\b|\blisten\b|ⓘ|ˈ|ˌ)[^)]*\)", " ", s, flags=re.I)
+    s = re.sub(r"\[[^\]]*[ˈˌɑɒæəɛɜɪɔʊʌθðʃʒŋɲɾɹɫ][^\]]*\]", " ", s)
+    # Strip any remaining Wiki section headings like === Subheading ===
+    s = re.sub(r"={2,6}\s*[^=\n]+?\s*={2,6}", " ", s)
+    # Strip Wikipedia inline citation brackets like [1], [23], [citation needed], [note 2]
+    s = re.sub(r"\[(?:\d+|citation needed|note\s*\d+|clarification needed|verification needed)\]", "", s, flags=re.I)
+    # Strip empty or whitespace-only parentheses left after stripping
+    s = re.sub(r"\(\s*[,;:]?\s*\)", " ", s)
     # Collapse leading orphaned numeric artifact before capitalized phrase (e.g. "3078 Antikythera wreck")
     s = re.sub(r"^\s*\d{3,5}\s+(?=[A-Z])", "", s)
     # Strip meaningless offline-template suffixes

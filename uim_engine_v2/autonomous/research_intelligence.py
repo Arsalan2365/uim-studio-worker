@@ -1,22 +1,25 @@
-"""Prompt 3/12 + Prompt 4/12 Autonomous Deep Research, Evidence Validation & Long-Form Script Intelligence.
+"""Prompt 3/12 + 4/12 + 5/12 Autonomous Full-Text Research, Evidence Validation & Documentary Writing.
 
-Extends UniverseInMinute Studio's research-first documentary pipeline to support
-evidence-grounded documentaries from 30 seconds to 60 minutes without fabricated
-facts, artificial padding, or recycled chapters:
-  1. Deep multi-source free public retrieval (Wikipedia full sections, Crossref,
-     OpenAlex, Europe PMC, Internet Archive, Wikimedia Commons, World Bank /
-     public geographic metadata) with polite rate-limiting and persistent local
-     research caching for honest offline operation.
-  2. Strengthened Evidence Graph (`uim.evidence_graph.v1` with v2 validation fields):
-     - Independent source corroboration & syndication/mirror deduplication
-     - Primary vs. secondary source distinction, authority & relevance scoring
-     - Publication-date vs. event-date distinction & misleading-date warnings
-     - Contradiction severity (`high` / `medium` / `low`) & unresolved conflict tracking
-     - Unsupported-statistic detection
+Single unified research and documentary script engine (extended in place):
+  1. Persistent per-host rate limiting, HTTP response caching, exponential retry backoff
+     (fixing Wikipedia burst HTTP 429), and resumable retrieval.
+  2. Full-text public research ingestion (100% free, zero API keys, zero billing):
+     - Wikipedia full plain-text section parsing (`#Section` anchors, boilerplate filtered)
+     - Europe PMC Open Access JATS full-text XML (`<sec>`/`<p>` parsing)
+     - Wikisource public-domain documents
+     - Internet Archive publicly accessible full texts (`access-restricted-item:false`)
+     - OpenAlex scholarly metadata + OA links & reconstructed abstracts
+     - Crossref scholarly metadata (skipping missing abstracts honestly)
+     - Wikimedia Commons archival media provenance & licensing metadata
+  3. Strengthened Evidence Graph (`uim.evidence_graph.v1` with full v2 validation):
+     - Syndication/mirror deduplication, independent cross-host corroboration
+     - Primary vs. secondary distinction, authority & relevance scoring
+     - Publication-date vs. event-date distinction & anachronism warnings
+     - Contradiction severity (`high`/`medium`/`low`), unsupported-statistic detection
      - Honest narrative-dimension + duration-sufficiency `evidence_coverage_ratio`
-  3. Long-form narrative synthesis (30s to 60m) across 6 domain-adaptive structures
-     with global zero-repetition deduplication and strict duration honesty (132 WPM).
-  4. Research-driven 4-class visual evidence classification.
+  4. Professional documentary writing (30s to 60m) with zero formulaic AI transitions,
+     IPA/editorial-metadata stripping, supported-duration chapter allocation (no thin
+     18-word placeholder tail chapters), and automated 9-dimension quality evaluation.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 from ..visual_intelligence.visual_brief_director import _clean_editorial_text
 
@@ -105,6 +109,15 @@ _IGNORED_WIKI_SECTIONS = frozenset({
     "footnotes",
     "explanatory notes",
     "works cited",
+    "acknowledgments",
+    "acknowledgements",
+    "funding",
+    "conflicts of interest",
+    "competing interests",
+    "author contributions",
+    "supplementary material",
+    "supporting information",
+    "data availability",
 })
 
 _PRIMARY_SOURCE_TYPES = frozenset({
@@ -112,9 +125,44 @@ _PRIMARY_SOURCE_TYPES = frozenset({
     "archival_media",
     "government_publication",
     "scientific_publication",
+    "scientific_fulltext",
     "institutional_dataset",
     "primary_record",
 })
+
+_FORMULAIC_PHRASES: tuple[str, ...] = (
+    "verified records anchor",
+    "turning to ",
+    "the documented record also clarifies",
+    "in this chapter, we examine",
+    "in this chapter we examine",
+    "understanding this development helps explain",
+    "reveals another documented dimension",
+    "further evidence deepens the picture",
+    "in conclusion, we can see",
+    "it is worth noting that",
+)
+
+_SENSATIONAL_PHRASES: tuple[str, ...] = (
+    "changed history forever",
+    "shocked the entire world",
+    "greatest mystery of all time",
+    "mind-blowing",
+    "jaw-dropping",
+    "unimaginable terror",
+    "nobody could have ever predicted",
+    "secrets they don't want you to know",
+)
+
+_HOST_MIN_INTERVALS_SEC: dict[str, float] = {
+    "en.wikipedia.org": 0.65,
+    "en.wikisource.org": 0.65,
+    "commons.wikimedia.org": 0.65,
+    "api.crossref.org": 0.30,
+    "api.openalex.org": 0.30,
+    "www.ebi.ac.uk": 0.35,
+    "archive.org": 0.40,
+}
 
 _NARRATIVE_STRUCTURES: dict[str, dict[str, Any]] = {
     "historical_chronology": {
@@ -270,15 +318,79 @@ _NARRATIVE_STRUCTURES: dict[str, dict[str, Any]] = {
 }
 
 
-def _http_get_json_polite(url: str, *, timeout: int = 18, max_bytes: int = 6 * 1024 * 1024) -> dict[str, Any]:
+class PerHostRateLimiter:
+    """Persistent per-host rate limiter preventing burst HTTP 429 across long-form runs."""
+
+    def __init__(self, state_path: Path | None = None, default_interval_sec: float = 0.35) -> None:
+        self.state_path = Path(state_path) if state_path else None
+        self.default_interval_sec = float(default_interval_sec)
+        self._last_hit: dict[str, float] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if self.state_path and self.state_path.exists():
+            try:
+                data = json.loads(self.state_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self._last_hit = {str(k): float(v) for k, v in data.items()}
+            except Exception:
+                pass
+
+    def _save(self) -> None:
+        if self.state_path:
+            try:
+                self.state_path.parent.mkdir(parents=True, exist_ok=True)
+                self.state_path.write_text(json.dumps(self._last_hit), encoding="utf-8")
+            except Exception:
+                pass
+
+    def wait_for_host(self, url: str) -> float:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        min_gap = _HOST_MIN_INTERVALS_SEC.get(host, self.default_interval_sec)
+        now = time.time()
+        prev = self._last_hit.get(host, 0.0)
+        sleep_for = max(0.0, (prev + min_gap) - now)
+        if sleep_for > 0.0:
+            time.sleep(min(sleep_for, 3.0))
+        self._last_hit[host] = time.time()
+        self._save()
+        return sleep_for
+
+
+_GLOBAL_RATE_LIMITER = PerHostRateLimiter()
+
+
+def _http_get_bytes_polite(
+    url: str,
+    *,
+    accept: str = "application/json",
+    timeout: int = 18,
+    max_bytes: int = 6 * 1024 * 1024,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
+) -> bytes:
+    """Fetch bytes with persistent per-host rate limiting, disk caching, and 429/503 exponential backoff."""
+    cache_path: Path | None = None
+    if http_cache_dir is not None:
+        key = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        cache_path = Path(http_cache_dir) / f"{key}.cache"
+        if cache_path.exists():
+            try:
+                return cache_path.read_bytes()
+            except Exception:
+                pass
+
+    limiter = rate_limiter or _GLOBAL_RATE_LIMITER
     req = urllib.request.Request(
         url,
         headers={
             "User-Agent": USER_AGENT,
-            "Accept": "application/json",
+            "Accept": accept,
         },
     )
-    for attempt in range(2):
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        limiter.wait_for_host(url)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 chunks: list[bytes] = []
@@ -291,13 +403,53 @@ def _http_get_json_polite(url: str, *, timeout: int = 18, max_bytes: int = 6 * 1
                     if total > max_bytes:
                         raise ValueError(f"response_exceeds_cap:{total}>{max_bytes}")
                     chunks.append(buf)
-                return json.loads(b"".join(chunks).decode("utf-8"))
+                raw = b"".join(chunks)
+                if cache_path is not None and raw:
+                    try:
+                        cache_path.parent.mkdir(parents=True, exist_ok=True)
+                        cache_path.write_bytes(raw)
+                    except Exception:
+                        pass
+                return raw
         except urllib.error.HTTPError as exc:
-            if exc.code == 429 and attempt == 0:
-                time.sleep(1.5)
+            last_exc = exc
+            if exc.code in (429, 503) and attempt < 2:
+                retry_hdr = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    delay = float(retry_hdr) if retry_hdr else (1.4 * (2 ** attempt))
+                except ValueError:
+                    delay = 1.4 * (2 ** attempt)
+                time.sleep(min(4.0, max(0.8, delay)))
                 continue
             raise
-    raise RuntimeError("http_get_json_polite_exhausted")
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 1:
+                time.sleep(0.5)
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("http_get_bytes_polite_exhausted")
+
+
+def _http_get_json_polite(
+    url: str,
+    *,
+    timeout: int = 18,
+    max_bytes: int = 6 * 1024 * 1024,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
+) -> dict[str, Any]:
+    raw = _http_get_bytes_polite(
+        url,
+        accept="application/json",
+        timeout=timeout,
+        max_bytes=max_bytes,
+        rate_limiter=rate_limiter,
+        http_cache_dir=http_cache_dir,
+    )
+    return json.loads(raw.decode("utf-8"))
 
 
 def compute_adaptive_chapter_structure(target_duration_sec: float) -> list[dict[str, Any]]:
@@ -364,15 +516,15 @@ def select_narrative_structure(topic: str, category: str = "") -> dict[str, Any]
     return _NARRATIVE_STRUCTURES["historical_chronology"]
 
 
-def _split_wikipedia_sections(full_text: str, *, max_sections: int = 8) -> list[tuple[str, str]]:
-    """Split Wikipedia plain-text extract into (section_title, section_body) tuples, dropping boilerplate sections."""
+def _split_wikipedia_sections(full_text: str, *, max_sections: int = 12, max_chars_per_sec: int = 3400) -> list[tuple[str, str]]:
+    """Split Wikipedia/Wikisource plain-text extract into clean (section_title, section_body) tuples."""
     if not full_text:
         return []
     parts = re.split(r"\n(={2,3})\s*([^=\n]+?)\s*\1\n", full_text)
     sections: list[tuple[str, str]] = []
-    lead = " ".join(parts[0].split()).strip()
+    lead = " ".join(re.sub(r"={2,6}\s*[^=\n]+?\s*={2,6}", " ", parts[0]).split()).strip()
     if len(lead.split()) >= 25:
-        sections.append(("Overview", lead[:2600]))
+        sections.append(("Overview", lead[:max_chars_per_sec]))
     i = 1
     while i + 2 < len(parts):
         sec_title = parts[i + 1].strip()
@@ -383,7 +535,7 @@ def _split_wikipedia_sections(full_text: str, *, max_sections: int = 8) -> list[
             continue
         if len(sec_body.split()) < 30:
             continue
-        sections.append((sec_title, sec_body[:2600]))
+        sections.append((sec_title, sec_body[:max_chars_per_sec]))
         if len(sections) >= max_sections:
             break
     return sections
@@ -393,10 +545,11 @@ def _fetch_wikipedia_sources(
     topic: str,
     *,
     max_articles: int = 4,
-    max_sections_per_article: int = 6,
+    max_sections_per_article: int = 8,
     deep_sections: bool = True,
     timeout: int = 18,
-    min_delay_sec: float = 0.12,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Fetch verified Wikipedia search hits + multi-section plain-text extracts + revision timestamps."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
@@ -411,39 +564,25 @@ def _fetch_wikipedia_sources(
                 "action": "query",
                 "format": "json",
                 "list": "search",
-                "srlimit": str(max(1, min(8, max_articles))),
+                "srlimit": str(max(1, min(10, max_articles))),
                 "srsearch": clean_topic,
             })
         )
-        data = _http_get_json_polite(search_url, timeout=timeout)
+        data = _http_get_json_polite(
+            search_url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+        )
         hits = (data.get("query") or {}).get("search") or []
     except Exception as exc:
         return [], [f"wikipedia_search_unavailable: {exc}"]
 
     ev_counter = 1
-    for idx, hit in enumerate(hits[:max_articles], start=1):
+    for hit in hits[:max_articles]:
         title = str(hit.get("title", "")).strip()
         if not title:
             continue
-        if idx > 1 and min_delay_sec > 0:
-            time.sleep(min_delay_sec)
         excerpt = re.sub(r"<[^>]+>", "", str(hit.get("snippet", ""))).strip()
         page_url = f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
         pub_date = str(hit.get("timestamp") or "")[:10] or None
-
-        try:
-            sum_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title.replace(' ', '_'))}"
-            sum_data = _http_get_json_polite(sum_url, timeout=timeout)
-            full_ext = str(sum_data.get("extract", "")).strip()
-            if len(full_ext) > len(excerpt):
-                excerpt = full_ext
-            content_urls = (sum_data.get("content_urls") or {}).get("desktop") or {}
-            if content_urls.get("page"):
-                page_url = str(content_urls["page"])
-            if sum_data.get("timestamp"):
-                pub_date = str(sum_data["timestamp"])[:10]
-        except Exception as exc:
-            errors.append(f"wikipedia_summary_partial({title}): {exc}")
 
         added_sections = False
         if deep_sections and max_sections_per_article > 1:
@@ -453,15 +592,21 @@ def _fetch_wikipedia_sources(
                     + urllib.parse.urlencode({
                         "action": "query",
                         "format": "json",
-                        "prop": "extracts",
+                        "prop": "extracts|revisions",
                         "explaintext": "1",
+                        "rvprop": "timestamp",
                         "titles": title,
                     })
                 )
-                ext_data = _http_get_json_polite(ext_url, timeout=timeout)
+                ext_data = _http_get_json_polite(
+                    ext_url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+                )
                 pages = (ext_data.get("query") or {}).get("pages") or {}
                 for p_obj in pages.values():
-                    raw_full = str(p_obj.get("extract") or "").strip()[:56000]
+                    revs = p_obj.get("revisions") or []
+                    if revs and revs[0].get("timestamp"):
+                        pub_date = str(revs[0]["timestamp"])[:10]
+                    raw_full = str(p_obj.get("extract") or "").strip()[:80000]
                     sec_list = _split_wikipedia_sections(raw_full, max_sections=max_sections_per_article)
                     for sec_name, sec_body in sec_list:
                         anchor = urllib.parse.quote(sec_name.replace(" ", "_"))
@@ -500,11 +645,222 @@ def _fetch_wikipedia_sources(
                 "source_type": "encyclopedia_reference",
                 "source_tier": "secondary",
                 "reliability": "high_secondary",
-                "source_provider": "wikipedia_rest_api",
+                "source_provider": "wikipedia_search_api",
             })
             ev_counter += 1
 
     return sources, errors
+
+
+def _fetch_wikisource_sources(
+    topic: str,
+    *,
+    max_docs: int = 2,
+    timeout: int = 14,
+    start_index: int = 220,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Retrieve public-domain primary texts from English Wikisource."""
+    today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
+    sources: list[dict[str, Any]] = []
+    errors: list[str] = []
+    try:
+        search_url = (
+            "https://en.wikisource.org/w/api.php?"
+            + urllib.parse.urlencode({
+                "action": "query",
+                "format": "json",
+                "list": "search",
+                "srlimit": str(max(1, min(4, max_docs))),
+                "srsearch": clean_topic,
+            })
+        )
+        data = _http_get_json_polite(
+            search_url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+        )
+        hits = (data.get("query") or {}).get("search") or []
+    except Exception as exc:
+        return [], [f"wikisource_unavailable: {exc}"]
+
+    for hit in hits[:max_docs]:
+        title = str(hit.get("title") or "").strip()
+        if not title or title.lower().startswith(("author:", "portal:", "index:")):
+            continue
+        pub_date = str(hit.get("timestamp") or "")[:10] or None
+        page_url = f"https://en.wikisource.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
+        try:
+            ext_url = (
+                "https://en.wikisource.org/w/api.php?"
+                + urllib.parse.urlencode({
+                    "action": "query",
+                    "format": "json",
+                    "prop": "extracts",
+                    "explaintext": "1",
+                    "exchars": "4000",
+                    "titles": title,
+                })
+            )
+            ext_data = _http_get_json_polite(
+                ext_url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+            )
+            pages = (ext_data.get("query") or {}).get("pages") or {}
+            for p_obj in pages.values():
+                body = " ".join(str(p_obj.get("extract") or "").split()).strip()
+                if len(body.split()) < 35:
+                    continue
+                sources.append({
+                    "id": f"EV-{start_index + len(sources):03d}",
+                    "title": f"{title} (Wikisource)",
+                    "section_title": "Primary Text",
+                    "url": page_url,
+                    "excerpt": body[:3200],
+                    "retrieval_date": today,
+                    "publication_date": pub_date,
+                    "claim_status": "fact",
+                    "source_type": "historical_archive",
+                    "source_tier": "primary",
+                    "reliability": "primary_archive",
+                    "source_provider": "wikisource_public_domain",
+                })
+        except Exception as exc:
+            errors.append(f"wikisource_extract_partial({title}): {exc}")
+    return sources, errors
+
+
+def _parse_jats_fulltext_sections(xml_bytes: bytes, *, max_sections: int = 5) -> list[tuple[str, str]]:
+    """Parse Europe PMC Open Access JATS XML into clean (section_title, section_text) tuples."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except Exception:
+        return []
+    sections: list[tuple[str, str]] = []
+    for sec in root.findall(".//body//sec"):
+        title_el = sec.find("title")
+        sec_title = " ".join("".join(title_el.itertext()).split()).strip() if title_el is not None else "Section"
+        if sec_title.lower() in _IGNORED_WIKI_SECTIONS:
+            continue
+        paras = []
+        for p_el in sec.findall("p"):
+            txt = " ".join("".join(p_el.itertext()).split()).strip()
+            if len(txt.split()) >= 12:
+                paras.append(txt)
+        body = " ".join(paras).strip()
+        if len(body.split()) < 20:
+            continue
+        sections.append((sec_title, body[:2800]))
+        if len(sections) >= max_sections:
+            break
+    return sections
+
+
+def _fetch_europepmc_sources(
+    topic: str,
+    *,
+    max_items: int = 3,
+    fetch_fulltext_xml: bool = True,
+    timeout: int = 14,
+    start_index: int = 110,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Query free Europe PMC public repository + Open Access JATS full-text XML."""
+    today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
+    sources: list[dict[str, Any]] = []
+    errors: list[str] = []
+    skipped = 0
+    try:
+        query = f"({clean_topic}) AND OPEN_ACCESS:Y" if fetch_fulltext_xml else clean_topic
+        url = (
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
+            + urllib.parse.urlencode({
+                "query": query,
+                "resultType": "core",
+                "format": "json",
+                "pageSize": str(max(2, min(6, max_items * 2))),
+            })
+        )
+        data = _http_get_json_polite(
+            url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+        )
+        items = ((data.get("resultList") or {}).get("result")) or []
+    except Exception as exc:
+        return [], [f"europepmc_unavailable: {exc}"], 0
+
+    ft_fetched = 0
+    for item in items:
+        if len(sources) >= max_items * 3:
+            break
+        title = str(item.get("title") or "").strip().rstrip(".")
+        abstract = " ".join(re.sub(r"<[^>]+>", " ", str(item.get("abstractText") or "")).split()).strip()
+        doi = str(item.get("doi") or "").strip()
+        pmcid = str(item.get("pmcid") or "").strip()
+        pmid = str(item.get("pmid") or "").strip()
+        src_url = (
+            f"https://europepmc.org/article/PMC/{pmcid}"
+            if pmcid
+            else (f"https://doi.org/{doi}" if doi else (f"https://europepmc.org/article/MED/{pmid}" if pmid else ""))
+        )
+        if not title or not src_url:
+            continue
+        pub_date = str(item.get("firstPublicationDate") or item.get("pubYear") or "")[:10] or None
+        journal = str(item.get("journalTitle") or "").strip()
+
+        got_fulltext = False
+        if fetch_fulltext_xml and pmcid and ft_fetched < 2:
+            try:
+                xml_url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{urllib.parse.quote(pmcid)}/fullTextXML"
+                xml_bytes = _http_get_bytes_polite(
+                    xml_url,
+                    accept="application/xml",
+                    timeout=timeout,
+                    max_bytes=5 * 1024 * 1024,
+                    rate_limiter=rate_limiter,
+                    http_cache_dir=http_cache_dir,
+                )
+                sec_list = _parse_jats_fulltext_sections(xml_bytes, max_sections=4)
+                for sec_name, sec_body in sec_list:
+                    sources.append({
+                        "id": f"EV-{start_index + len(sources):03d}",
+                        "title": f"{title} — {sec_name}" + (f" ({journal})" if journal else ""),
+                        "section_title": sec_name,
+                        "url": src_url,
+                        "excerpt": sec_body,
+                        "retrieval_date": today,
+                        "publication_date": pub_date,
+                        "claim_status": "fact",
+                        "source_type": "scientific_fulltext",
+                        "source_tier": "primary",
+                        "reliability": "peer_reviewed",
+                        "source_provider": "europepmc_oa_fulltext_xml",
+                    })
+                    got_fulltext = True
+                if got_fulltext:
+                    ft_fetched += 1
+            except Exception as exc:
+                errors.append(f"europepmc_fulltext_partial({pmcid}): {exc}")
+
+        if not got_fulltext:
+            if len(abstract.split()) < 18:
+                skipped += 1
+                continue
+            sources.append({
+                "id": f"EV-{start_index + len(sources):03d}",
+                "title": f"{title} ({journal})" if journal else title,
+                "section_title": "Abstract",
+                "url": src_url,
+                "excerpt": abstract[:1800],
+                "retrieval_date": today,
+                "publication_date": pub_date,
+                "claim_status": "fact",
+                "source_type": "scientific_publication",
+                "source_tier": "primary",
+                "reliability": "peer_reviewed",
+                "source_provider": "europepmc_public_api",
+            })
+    return sources, errors, skipped
 
 
 def _fetch_crossref_sources(
@@ -513,6 +869,8 @@ def _fetch_crossref_sources(
     max_items: int = 3,
     timeout: int = 12,
     start_index: int = 50,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], int]:
     """Query free public Crossref scholarly metadata API (zero API key, zero billing)."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
@@ -529,7 +887,9 @@ def _fetch_crossref_sources(
                 "select": "DOI,title,published-print,published-online,created,container-title,abstract,URL",
             })
         )
-        data = _http_get_json_polite(url, timeout=timeout)
+        data = _http_get_json_polite(
+            url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+        )
         items = (data.get("message") or {}).get("items") or []
     except Exception as exc:
         return [], [f"crossref_unavailable: {exc}"], 0
@@ -560,6 +920,7 @@ def _fetch_crossref_sources(
         sources.append({
             "id": f"EV-{start_index + len(sources):03d}",
             "title": f"{title} ({journal})" if journal else title,
+            "section_title": "Abstract",
             "url": src_url,
             "excerpt": abstract[:1800],
             "retrieval_date": today,
@@ -595,8 +956,10 @@ def _fetch_openalex_sources(
     max_items: int = 3,
     timeout: int = 12,
     start_index: int = 80,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], int]:
-    """Query free OpenAlex scholarly works API (no API key required)."""
+    """Query free OpenAlex scholarly works API including open-access full-text links."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
     clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
     sources: list[dict[str, Any]] = []
@@ -607,11 +970,13 @@ def _fetch_openalex_sources(
             "https://api.openalex.org/works?"
             + urllib.parse.urlencode({
                 "search": clean_topic,
-                "per-page": str(max(2, min(6, max_items * 2))),
-                "select": "id,doi,title,publication_date,abstract_inverted_index,primary_location",
+                "per-page": str(max(2, min(8, max_items * 2))),
+                "select": "id,doi,title,publication_date,abstract_inverted_index,primary_location,open_access,best_oa_location",
             })
         )
-        data = _http_get_json_polite(url, timeout=timeout)
+        data = _http_get_json_polite(
+            url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+        )
         items = data.get("results") or []
     except Exception as exc:
         return [], [f"openalex_unavailable: {exc}"], 0
@@ -620,8 +985,10 @@ def _fetch_openalex_sources(
         if len(sources) >= max_items:
             break
         title = str(item.get("title") or "").strip()
+        oa_loc = item.get("best_oa_location") or {}
+        oa_url = str(oa_loc.get("landing_page_url") or oa_loc.get("pdf_url") or "").strip()
         doi = str(item.get("doi") or "").strip()
-        src_url = doi or str(item.get("id") or "").strip()
+        src_url = oa_url or doi or str(item.get("id") or "").strip()
         if not title or not src_url.startswith("http"):
             continue
         abstract = _reconstruct_openalex_abstract(item.get("abstract_inverted_index"))
@@ -633,7 +1000,9 @@ def _fetch_openalex_sources(
         sources.append({
             "id": f"EV-{start_index + len(sources):03d}",
             "title": f"{title} ({venue})" if venue else title,
+            "section_title": "Open-Access Study",
             "url": src_url,
+            "oa_license": str(oa_loc.get("license") or ""),
             "excerpt": abstract[:1800],
             "retrieval_date": today,
             "publication_date": pub_date,
@@ -646,73 +1015,36 @@ def _fetch_openalex_sources(
     return sources, errors, skipped_missing_abstract
 
 
-def _fetch_europepmc_sources(
-    topic: str,
-    *,
-    max_items: int = 2,
-    timeout: int = 12,
-    start_index: int = 110,
-) -> tuple[list[dict[str, Any]], list[str], int]:
-    """Query free Europe PMC public biomedical/scientific repository."""
-    today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
-    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
-    sources: list[dict[str, Any]] = []
-    errors: list[str] = []
-    skipped = 0
-    try:
-        url = (
-            "https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
-            + urllib.parse.urlencode({
-                "query": clean_topic,
-                "resultType": "core",
-                "format": "json",
-                "pageSize": str(max(2, min(5, max_items * 2))),
-            })
-        )
-        data = _http_get_json_polite(url, timeout=timeout)
-        items = ((data.get("resultList") or {}).get("result")) or []
-    except Exception as exc:
-        return [], [f"europepmc_unavailable: {exc}"], 0
-
-    for item in items:
-        if len(sources) >= max_items:
-            break
-        title = str(item.get("title") or "").strip().rstrip(".")
-        abstract = " ".join(re.sub(r"<[^>]+>", " ", str(item.get("abstractText") or "")).split()).strip()
-        if len(abstract.split()) < 18:
-            skipped += 1
+def _clean_ocr_fulltext(raw_text: str, topic: str, *, max_chars: int = 2400) -> str:
+    """Extract clean, topic-relevant prose paragraphs from a public-domain Archive.org text file."""
+    t_toks = _significant_tokens(topic)
+    paras = [p.strip() for p in re.split(r"\n{2,}", raw_text or "") if len(p.strip().split()) >= 20]
+    scored: list[tuple[int, str]] = []
+    for p in paras[:160]:
+        clean_p = " ".join(p.split())
+        # Reject OCR garbage with high non-alpha ratio
+        alpha_ratio = sum(ch.isalpha() or ch.isspace() for ch in clean_p) / max(1, len(clean_p))
+        if alpha_ratio < 0.85:
             continue
-        doi = str(item.get("doi") or "").strip()
-        pmid = str(item.get("pmid") or "").strip()
-        src_url = f"https://doi.org/{doi}" if doi else (f"https://europepmc.org/article/MED/{pmid}" if pmid else "")
-        if not title or not src_url:
-            continue
-        pub_date = str(item.get("firstPublicationDate") or item.get("pubYear") or "")[:10] or None
-        journal = str(item.get("journalTitle") or "").strip()
-        sources.append({
-            "id": f"EV-{start_index + len(sources):03d}",
-            "title": f"{title} ({journal})" if journal else title,
-            "url": src_url,
-            "excerpt": abstract[:1800],
-            "retrieval_date": today,
-            "publication_date": pub_date,
-            "claim_status": "fact",
-            "source_type": "scientific_publication",
-            "source_tier": "primary",
-            "reliability": "peer_reviewed",
-            "source_provider": "europepmc_public_api",
-        })
-    return sources, errors, skipped
+        hits = len(t_toks & _significant_tokens(clean_p))
+        if hits >= 1:
+            scored.append((hits, clean_p))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    out = " ".join(p for _, p in scored[:4])
+    return out[:max_chars]
 
 
 def _fetch_internet_archive_sources(
     topic: str,
     *,
     max_items: int = 3,
-    timeout: int = 12,
+    fetch_fulltext: bool = True,
+    timeout: int = 14,
     start_index: int = 140,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Query Internet Archive public metadata search for primary historical/institutional records."""
+    """Query Internet Archive publicly accessible texts (respecting access-restricted-item:false)."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
     clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
     sources: list[dict[str, Any]] = []
@@ -721,43 +1053,85 @@ def _fetch_internet_archive_sources(
         url = (
             "https://archive.org/advancedsearch.php?"
             + urllib.parse.urlencode({
-                "q": f'title:("{clean_topic}") AND mediatype:(texts)',
+                "q": f'title:("{clean_topic}") AND mediatype:(texts) AND NOT access-restricted-item:true',
                 "fl[]": ["identifier", "title", "date", "description", "creator"],
                 "rows": str(max(2, min(6, max_items * 2))),
                 "output": "json",
             }, doseq=True)
         )
-        data = _http_get_json_polite(url, timeout=timeout)
+        data = _http_get_json_polite(
+            url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+        )
         docs = ((data.get("response") or {}).get("docs")) or []
     except Exception as exc:
         return [], [f"internet_archive_unavailable: {exc}"]
 
+    ft_fetched = 0
     for doc in docs:
         if len(sources) >= max_items:
             break
         ident = str(doc.get("identifier") or "").strip()
         title = str(doc.get("title") or "").strip()
         raw_desc = doc.get("description")
-        if isinstance(raw_desc, list):
-            desc = " ".join(str(x) for x in raw_desc)
-        else:
-            desc = str(raw_desc or "")
+        desc = " ".join(str(x) for x in raw_desc) if isinstance(raw_desc, list) else str(raw_desc or "")
         desc = " ".join(re.sub(r"<[^>]+>", " ", desc).split()).strip()
-        if not ident or not title or len(desc.split()) < 16:
+        if not ident or not title:
             continue
         pub_date = str(doc.get("date") or "")[:10] or None
+        excerpt = desc[:1400]
+        prov = "internet_archive_api"
+
+        # Try fetching public djvu.txt full text on top 1 item when permitted
+        if fetch_fulltext and ft_fetched < 1:
+            try:
+                meta_url = f"https://archive.org/metadata/{urllib.parse.quote(ident)}/files"
+                meta_data = _http_get_json_polite(
+                    meta_url, timeout=min(10, timeout), rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+                )
+                files = meta_data.get("result") or []
+                txt_name = next(
+                    (
+                        str(f.get("name"))
+                        for f in files
+                        if isinstance(f, dict)
+                        and str(f.get("name") or "").endswith("_djvu.txt")
+                        and str(f.get("private") or "").lower() != "true"
+                    ),
+                    None,
+                )
+                if txt_name:
+                    dl_url = f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(txt_name)}"
+                    raw_bytes = _http_get_bytes_polite(
+                        dl_url,
+                        accept="text/plain",
+                        timeout=min(12, timeout),
+                        max_bytes=512 * 1024,
+                        rate_limiter=rate_limiter,
+                        http_cache_dir=http_cache_dir,
+                    )
+                    cleaned_ft = _clean_ocr_fulltext(raw_bytes.decode("utf-8", errors="ignore"), topic)
+                    if len(cleaned_ft.split()) >= 40:
+                        excerpt = cleaned_ft
+                        prov = "internet_archive_fulltext"
+                        ft_fetched += 1
+            except Exception:
+                pass
+
+        if len(excerpt.split()) < 16:
+            continue
         sources.append({
             "id": f"EV-{start_index + len(sources):03d}",
             "title": title,
+            "section_title": "Archival Text",
             "url": f"https://archive.org/details/{urllib.parse.quote(ident)}",
-            "excerpt": desc[:1400],
+            "excerpt": excerpt,
             "retrieval_date": today,
             "publication_date": pub_date,
             "claim_status": "fact",
             "source_type": "historical_archive",
             "source_tier": "primary",
             "reliability": "primary_archive",
-            "source_provider": "internet_archive_api",
+            "source_provider": prov,
         })
     return sources, errors
 
@@ -768,6 +1142,8 @@ def _fetch_wikimedia_archival_hints(
     max_items: int = 3,
     timeout: int = 12,
     start_index: int = 180,
+    rate_limiter: PerHostRateLimiter | None = None,
+    http_cache_dir: Path | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Query Wikimedia Commons public API for verified archival/institutional media records."""
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
@@ -788,7 +1164,9 @@ def _fetch_wikimedia_archival_hints(
                 "iiprop": "url|extmetadata|timestamp",
             })
         )
-        data = _http_get_json_polite(url, timeout=timeout)
+        data = _http_get_json_polite(
+            url, timeout=timeout, rate_limiter=rate_limiter, http_cache_dir=http_cache_dir
+        )
         pages = (data.get("query") or {}).get("pages") or {}
     except Exception as exc:
         return [], [f"wikimedia_commons_unavailable: {exc}"]
@@ -840,22 +1218,24 @@ def gather_public_research(
     include_crossref: bool = True,
     include_openalex: bool = True,
     include_europepmc: bool = True,
+    include_wikisource: bool = True,
     include_internet_archive: bool = True,
     include_commons: bool = True,
     research_cache_dir: Path | None = None,
     timeout: int = 18,
 ) -> dict[str, Any]:
-    """Gather verified deep public research with adaptive depth, local caching, and network-failure honesty.
-
-    Never invents citations, URLs, dates, or statistics when offline or when a source fails.
+    """Gather verified deep public research with persistent per-host rate limiting,
+    per-URL HTTP caching (resumable retrieval), and strict network-failure honesty.
     """
     today = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y-%m-%d")
     dur = max(30.0, float(target_duration_sec))
+    cache_root = Path(research_cache_dir) if research_cache_dir is not None else None
+    http_cache_dir = (cache_root / "_http_cache") if cache_root is not None else None
+    limiter = PerHostRateLimiter(cache_root / "_host_rate_limits.json") if cache_root is not None else _GLOBAL_RATE_LIMITER
 
-    # Offline mode: check verified local research cache first; never fabricate if missing
     if not allow_network:
-        if research_cache_dir is not None:
-            cp = _cache_file_for_topic(Path(research_cache_dir), topic)
+        if cache_root is not None:
+            cp = _cache_file_for_topic(cache_root, topic)
             if cp.exists():
                 try:
                     cached = json.loads(cp.read_text(encoding="utf-8"))
@@ -881,15 +1261,17 @@ def gather_public_research(
             "errors": ["Network research disabled (offline mode) and no verified cached research found."],
         }
 
-    # Adaptive retrieval budget scaled to target duration
+    # Adaptive retrieval budget scaled to target duration (30s to 60m)
     if dur <= 90.0:
-        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 2, 3, 2, 1, 1, 2
+        wiki_n, sec_n, cr_n, oa_n, epmc_n, ws_n, ia_n, cm_n = 2, 3, 2, 1, 1, 0, 1, 2
     elif dur <= 360.0:
-        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 3, 6, 2, 2, 2, 3
+        wiki_n, sec_n, cr_n, oa_n, epmc_n, ws_n, ia_n, cm_n = 3, 6, 2, 2, 2, 1, 2, 3
     elif dur <= 900.0:
-        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 5, 10, 3, 3, 3, 4
+        wiki_n, sec_n, cr_n, oa_n, epmc_n, ws_n, ia_n, cm_n = 5, 10, 3, 3, 2, 2, 2, 4
+    elif dur <= 1800.0:
+        wiki_n, sec_n, cr_n, oa_n, epmc_n, ws_n, ia_n, cm_n = 8, 12, 4, 4, 3, 2, 3, 4
     else:
-        wiki_n, sec_n, cr_n, oa_n, ia_n, cm_n = 7, 14, 4, 4, 4, 5
+        wiki_n, sec_n, cr_n, oa_n, epmc_n, ws_n, ia_n, cm_n = 10, 14, 5, 5, 4, 3, 4, 5
 
     if max_wiki_articles is not None:
         wiki_n = max(1, int(max_wiki_articles))
@@ -905,50 +1287,86 @@ def gather_public_research(
         max_sections_per_article=sec_n,
         deep_sections=True,
         timeout=timeout,
+        rate_limiter=limiter,
+        http_cache_dir=http_cache_dir,
     )
     all_sources.extend(wiki_sources)
     errors.extend(wiki_errs)
 
     if include_crossref:
-        time.sleep(0.10)
         cr_sources, cr_errs, cr_skip = _fetch_crossref_sources(
-            topic, max_items=cr_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
+            topic,
+            max_items=cr_n,
+            timeout=min(12, timeout),
+            start_index=len(all_sources) + 1,
+            rate_limiter=limiter,
+            http_cache_dir=http_cache_dir,
         )
         all_sources.extend(cr_sources)
         errors.extend(cr_errs)
         skipped_missing_abstract += cr_skip
 
     if include_openalex:
-        time.sleep(0.10)
         oa_sources, oa_errs, oa_skip = _fetch_openalex_sources(
-            topic, max_items=oa_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
+            topic,
+            max_items=oa_n,
+            timeout=min(12, timeout),
+            start_index=len(all_sources) + 1,
+            rate_limiter=limiter,
+            http_cache_dir=http_cache_dir,
         )
         all_sources.extend(oa_sources)
         errors.extend(oa_errs)
         skipped_missing_abstract += oa_skip
 
     cat_l = (category or "").strip().lower()
-    if include_europepmc and cat_l in ("biology", "medicine", "science", "health", "astronomy", "chemistry"):
-        time.sleep(0.10)
+    if include_europepmc and (cat_l in ("biology", "medicine", "science", "health", "astronomy", "chemistry", "technology", "engineering") or dur >= 600.0):
         epmc_sources, epmc_errs, epmc_skip = _fetch_europepmc_sources(
-            topic, max_items=2, timeout=min(12, timeout), start_index=len(all_sources) + 1
+            topic,
+            max_items=epmc_n,
+            fetch_fulltext_xml=(dur >= 300.0),
+            timeout=min(14, timeout),
+            start_index=len(all_sources) + 1,
+            rate_limiter=limiter,
+            http_cache_dir=http_cache_dir,
         )
         all_sources.extend(epmc_sources)
         errors.extend(epmc_errs)
         skipped_missing_abstract += epmc_skip
 
+    if include_wikisource and ws_n > 0 and (cat_l in ("history", "biography", "geography", "economics", "law") or dur >= 600.0):
+        ws_sources, ws_errs = _fetch_wikisource_sources(
+            topic,
+            max_docs=ws_n,
+            timeout=min(14, timeout),
+            start_index=len(all_sources) + 1,
+            rate_limiter=limiter,
+            http_cache_dir=http_cache_dir,
+        )
+        all_sources.extend(ws_sources)
+        errors.extend(ws_errs)
+
     if include_internet_archive and dur >= 120.0:
-        time.sleep(0.10)
         ia_sources, ia_errs = _fetch_internet_archive_sources(
-            topic, max_items=ia_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
+            topic,
+            max_items=ia_n,
+            fetch_fulltext=(dur >= 600.0),
+            timeout=min(14, timeout),
+            start_index=len(all_sources) + 1,
+            rate_limiter=limiter,
+            http_cache_dir=http_cache_dir,
         )
         all_sources.extend(ia_sources)
         errors.extend(ia_errs)
 
     if include_commons:
-        time.sleep(0.10)
         cm_sources, cm_errs = _fetch_wikimedia_archival_hints(
-            topic, max_items=cm_n, timeout=min(12, timeout), start_index=len(all_sources) + 1
+            topic,
+            max_items=cm_n,
+            timeout=min(12, timeout),
+            start_index=len(all_sources) + 1,
+            rate_limiter=limiter,
+            http_cache_dir=http_cache_dir,
         )
         archival_media.extend(cm_sources)
         errors.extend(cm_errs)
@@ -973,10 +1391,10 @@ def gather_public_research(
         "errors": errors,
     }
 
-    if research_cache_dir is not None and all_sources:
+    if cache_root is not None and all_sources:
         try:
-            Path(research_cache_dir).mkdir(parents=True, exist_ok=True)
-            cp = _cache_file_for_topic(Path(research_cache_dir), topic)
+            cache_root.mkdir(parents=True, exist_ok=True)
+            cp = _cache_file_for_topic(cache_root, topic)
             cp.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         except Exception:
             pass
@@ -1011,7 +1429,7 @@ def _source_authority_score(source: dict[str, Any]) -> float:
     rel = str(source.get("reliability") or "").lower()
     stype = str(source.get("source_type") or "").lower()
     host = _source_host(str(source.get("url") or ""))
-    if rel == "peer_reviewed" or stype == "scientific_publication":
+    if rel == "peer_reviewed" or stype in ("scientific_publication", "scientific_fulltext"):
         base = 0.94
     elif rel == "primary_archive" or stype in ("historical_archive", "government_publication", "institutional_dataset"):
         base = 0.90
@@ -1019,7 +1437,7 @@ def _source_authority_score(source: dict[str, Any]) -> float:
         base = 0.78
     else:
         base = 0.55
-    if host.endswith((".gov", ".edu", ".ac.uk", "doi.org", "archive.org", "worldbank.org", "who.int", "nasa.gov")):
+    if host.endswith((".gov", ".edu", ".ac.uk", "doi.org", "archive.org", "europepmc.org", "wikisource.org")):
         base = min(0.98, base + 0.05)
     return round(base, 3)
 
@@ -1077,7 +1495,7 @@ def _split_clean_sentences(text: str) -> list[str]:
         s_clean = " ".join(s.split()).strip()
         if len(s_clean.split()) < 6:
             continue
-        if s_clean.lower().startswith("live wikipedia search unavailable"):
+        if s_clean.lower().startswith(("live wikipedia search unavailable", "see also:", "main article:")):
             continue
         if not s_clean.endswith((".", "!", "?")):
             s_clean += "."
@@ -1168,13 +1586,16 @@ def build_evidence_graph(
     archival_media_records: list[dict[str, Any]] | None = None,
     category: str = "",
     target_duration_sec: float | None = None,
-    max_claims: int = 180,
+    max_claims: int | None = None,
 ) -> dict[str, Any]:
-    """Build a strengthened `uim.evidence_graph.v1` with corroboration, syndication filtering,
-    primary/secondary distinction, pub-vs-event date validation, contradiction severity, and
-    honest narrative-dimension evidence coverage.
+    """Build strengthened `uim.evidence_graph.v1` with syndication filtering, independent
+    corroboration, primary/secondary distinction, pub-vs-event date validation, contradiction
+    severity, and honest narrative-dimension evidence coverage.
     """
     structure = select_narrative_structure(topic, category=category)
+    dur_for_cap = float(target_duration_sec) if (target_duration_sec and target_duration_sec > 0) else 180.0
+    claim_cap = max_claims if max_claims is not None else max(180, int(dur_for_cap * 0.45))
+
     valid_sources = [
         s for s in (sources or [])
         if isinstance(s, dict)
@@ -1183,7 +1604,6 @@ def build_evidence_graph(
         and str(s.get("excerpt") or "").strip()
     ]
 
-    # 1. Source-level validation: syndication/mirror detection, primary vs secondary, authority & relevance
     enriched_sources: list[dict[str, Any]] = []
     seen_shingles: list[tuple[str, str, set[tuple[str, ...]], set[int]]] = []
     syndicated_count = 0
@@ -1199,13 +1619,12 @@ def build_evidence_graph(
         excerpt = str(src.get("excerpt") or "").strip()
         host = _source_host(src_url)
         shingles = _word_shingles(excerpt, n=5)
-
         src_years = set(_extract_years(excerpt))
+
         is_syndicated = False
         syndicated_from = None
-        for prev_id, prev_host, prev_shingles, prev_years in seen_shingles:
+        for prev_id, _prev_host, prev_shingles, prev_years in seen_shingles:
             sim = _shingle_jaccard(shingles, prev_shingles)
-            # Never treat sources with conflicting years as syndicated copies!
             years_conflict = bool(src_years and prev_years and src_years != prev_years)
             if sim >= 0.55 and not years_conflict:
                 is_syndicated = True
@@ -1234,14 +1653,25 @@ def build_evidence_graph(
             "excerpt": excerpt,
         })
 
-    # 2. Extract atomic claims with pub-date vs event-date distinction
     claims: list[dict[str, Any]] = []
     seen_norm: set[str] = set()
-    per_src_cap = 10 if (target_duration_sec or 180.0) >= 420.0 else 6
+    per_src_cap = 14 if dur_for_cap >= 900.0 else (10 if dur_for_cap >= 420.0 else 6)
 
-    for src in enriched_sources:
+    # Interleave primary sources with secondary sections so primary evidence is never starved by claim_cap
+    _pri_srcs = [s for s in enriched_sources if s["source_tier"] == "primary" and not s["is_syndicated_duplicate"]]
+    _sec_srcs = [s for s in enriched_sources if s["source_tier"] != "primary" and not s["is_syndicated_duplicate"]]
+    ordered_sources: list[dict[str, Any]] = []
+    pi, si = 0, 0
+    while pi < len(_pri_srcs) or si < len(_sec_srcs):
+        for _ in range(3):
+            if si < len(_sec_srcs):
+                ordered_sources.append(_sec_srcs[si])
+                si += 1
+        if pi < len(_pri_srcs):
+            ordered_sources.append(_pri_srcs[pi])
+            pi += 1
+    for src in ordered_sources:
         if src["is_syndicated_duplicate"]:
-            # Never double-count syndicated copies as new independent claims
             continue
         sents = _split_clean_sentences(src["excerpt"])
         pub_date = src["publication_date"]
@@ -1299,24 +1729,26 @@ def build_evidence_graph(
                 "evidence_sufficiency": "moderate" if src["source_tier"] == "secondary" else "strong",
                 "conflicting_evidence": [],
             })
-            if len(claims) >= max_claims:
+            if len(claims) >= claim_cap:
                 break
-        if len(claims) >= max_claims:
+        if len(claims) >= claim_cap:
             break
 
-    # 3. Cross-source corroboration AND contradiction severity analysis
-    for i in range(len(claims)):
-        for j in range(i + 1, len(claims)):
-            c1, c2 = claims[i], claims[j]
+    # Cross-source corroboration & contradiction severity (bounded O(N^2) cap on first 220 claims for speed)
+    pair_limit = min(len(claims), 220)
+    tok_cache = [_significant_tokens(c["claim_text"]) for c in claims[:pair_limit]]
+    for i in range(pair_limit):
+        c1 = claims[i]
+        tok1 = tok_cache[i]
+        y1 = [int(y) for y in c1["event_dates"]]
+        for j in range(i + 1, pair_limit):
+            c2 = claims[j]
             if c1["source_url"] == c2["source_url"]:
                 continue
-            tok1 = _significant_tokens(c1["claim_text"])
-            tok2 = _significant_tokens(c2["claim_text"])
-            overlap = tok1 & tok2
+            overlap = tok1 & tok_cache[j]
             if len(overlap) < 3:
                 continue
 
-            y1 = [int(y) for y in c1["event_dates"]]
             y2 = [int(y) for y in c2["event_dates"]]
             date_diff = min((abs(a - b) for a in y1 for b in y2), default=0) if (y1 and y2 and set(y1) != set(y2)) else 0
             date_conflict = bool(y1 and y2 and set(y1) != set(y2) and date_diff >= 1)
@@ -1329,7 +1761,7 @@ def build_evidence_graph(
                 ctype = "date_discrepancy" if date_conflict else "interpretive_conflict"
                 severity = "high" if (date_diff >= 30 or polarity_conflict) else ("medium" if date_diff >= 3 else "low")
                 summary = (
-                    f"Sources cite differing event years ({y1} vs {y2}, gap={date_diff}y) on {sorted(overlap)[:4]}."
+                    f"Sources cite differing event years ({', '.join(str(y) for y in y1)} versus {', '.join(str(y) for y in y2)}, a {date_diff}-year gap) regarding {', '.join(sorted(overlap)[:3])}."
                     if date_conflict
                     else f"Sources present competing interpretations on {sorted(overlap)[:4]}."
                 )
@@ -1357,7 +1789,6 @@ def build_evidence_graph(
                     cx["uncertainty"] = "high" if severity == "high" else "moderate"
                     cx["confidence"] = min(cx["confidence"], 0.55 if severity == "high" else 0.62)
             else:
-                # Independent corroboration ONLY across genuinely distinct hosts/providers!
                 if c1["source_host"] and c2["source_host"] and c1["source_host"] != c2["source_host"]:
                     if c2["source_url"] not in c1["corroborating_sources"]:
                         c1["corroborating_sources"].append(c2["source_url"])
@@ -1408,7 +1839,6 @@ def build_evidence_graph(
     ) // 2
     pub_warnings = sum(1 for c in claims if c.get("publication_date_warning"))
 
-    # 4. Honest narrative-dimension + duration-sufficiency evidence_coverage_ratio
     non_dup_sources = [s for s in enriched_sources if not s["is_syndicated_duplicate"]]
     primary_sources = [s for s in non_dup_sources if s["source_tier"] == "primary"]
     source_attribution_ratio = round(len(supported) / max(1, len(claims)), 3)
@@ -1426,7 +1856,6 @@ def build_evidence_graph(
     else:
         duration_sufficiency = round(min(1.0, len(supported) / 6.0), 3) if supported else 0.0
 
-    # Composite honest coverage: NEVER 1.0 just because every extracted claim had a URL!
     if not supported:
         honest_coverage = 0.0
     else:
@@ -1438,6 +1867,9 @@ def build_evidence_graph(
             3,
         )
 
+    distinct_hosts = sorted({s["host"] for s in non_dup_sources if s.get("host")})
+    distinct_providers = sorted({s["source_provider"] for s in non_dup_sources if s.get("source_provider")})
+
     return {
         "schema": EVIDENCE_GRAPH_SCHEMA,
         "topic": topic,
@@ -1447,6 +1879,8 @@ def build_evidence_graph(
         "syndicated_duplicates_filtered": syndicated_count,
         "primary_sources_count": len(primary_sources),
         "secondary_sources_count": len(non_dup_sources) - len(primary_sources),
+        "distinct_hosts": distinct_hosts,
+        "distinct_providers": distinct_providers,
         "archival_media_count": len(archival_media_records or []),
         "sources": [
             {
@@ -1505,6 +1939,43 @@ def _is_near_duplicate(sentence: str, used_shingles: list[set[tuple[str, ...]]],
     return False
 
 
+def _natural_chapter_bridge(
+    *,
+    chapter_index: int,
+    total_chapters: int,
+    act_key: str,
+    section_title: str,
+    used_bridges: set[str],
+) -> str:
+    """Return a concise, non-formulaic editorial bridge (or empty string to lead directly with fact)."""
+    # Opening chapter leads directly with the strongest concrete verified fact — zero meta-opener!
+    if chapter_index == 0:
+        return ""
+    if chapter_index == total_chapters - 1:
+        cand = "Those developments left consequences that outlasted the immediate moment."
+        if cand not in used_bridges:
+            used_bridges.add(cand)
+            return cand
+        return ""
+    by_act = {
+        "catalyst": "Yet stability rarely held for long.",
+        "crisis": "Under mounting pressure, the underlying fractures widened.",
+        "mechanism": "Beneath the surface lay a concrete physical process.",
+        "operation": "In practice, the system depended on precise coordination.",
+        "transmission": "Once the initial shock hit, the disruption spread rapidly.",
+        "policy": "Confronted with mounting losses, institutions were forced to respond.",
+        "corridors": "Geography dictated where movement and leverage concentrated.",
+        "challenges": "Progress met resistance at several critical junctures.",
+        "evidence": "Direct measurements helped separate theory from observation.",
+        "limits": "Even with decades of inquiry, key boundaries remain.",
+    }
+    cand = by_act.get(act_key, "")
+    if cand and cand not in used_bridges:
+        used_bridges.add(cand)
+        return cand
+    return ""
+
+
 def build_researched_documentary_script(
     *,
     topic: str,
@@ -1512,12 +1983,14 @@ def build_researched_documentary_script(
     evidence_graph: dict[str, Any],
     category: str = "",
     network_status: str = "live_verified",
+    allocate_by_supported_duration: bool = False,
 ) -> dict[str, Any]:
-    """Generate a coherent, non-repetitive, duration-honest documentary script (30s to 60m).
+    """Generate a professional, non-repetitive, duration-honest documentary script (30s to 60m).
 
-    - Allocates unique, deduplicated verified claims across chapters (zero recycled facts/intros).
-    - Never pads runtime with filler or invented claims; if evidence cannot fill the requested
-      duration, emits only supported material plus an explicit duration shortfall diagnosis.
+    - Eliminates all formulaic AI transitions ("Verified records anchor...", "Turning to...", etc.).
+    - Allocates chapters according to SUPPORTED duration when research depth is insufficient
+      (eliminating thin 18-word placeholder trailing chapters!).
+    - Never pads runtime with filler or fabricated facts.
     """
     structure = select_narrative_structure(topic, category=category)
     acts = structure["acts"]
@@ -1525,7 +1998,7 @@ def build_researched_documentary_script(
     supported_claims = [c for c in all_claims if c.get("claim_classification") != "unsupported"]
     unsupported_claims = [c for c in all_claims if c.get("claim_classification") == "unsupported"]
 
-    n_ch = max(1, len(chapter_specs))
+    requested_chapters = max(1, len(chapter_specs))
     target_total_words = sum(int(ch.get("target_words") or 60) for ch in chapter_specs)
     target_total_sec = sum(float(ch.get("target_duration_sec") or 30.0) for ch in chapter_specs)
 
@@ -1539,17 +2012,48 @@ def build_researched_documentary_script(
         global_shingles.append(_word_shingles(txt, n=5))
         unique_claims.append(clm)
 
-    # Sequential word-budgeted allocation (never recycles claims across chapters!)
+    # Supported-duration chapter allocation: never emit thin 18-word placeholder tail chapters!
+    total_avail_words = sum(len(str(c.get("claim_text") or "").split()) for c in unique_claims)
+    avail_sec = (total_avail_words / MEASURED_DEFAULT_WPM) * 60.0
+
+    if not allocate_by_supported_duration:
+        active_specs = list(chapter_specs)
+    elif not unique_claims:
+        # Offline / zero-evidence case: keep 1 honest diagnostic chapter (no padded multi-chapter filler)
+        active_specs = [chapter_specs[0]]
+    elif avail_sec < target_total_sec * 0.80:
+        # Allocate chapters strictly for the actually supported duration (min ~110 words per chapter for >=180s)
+        supported_specs = compute_adaptive_chapter_structure(max(30.0, avail_sec))
+        # Ensure we don't allocate more chapters than we can fill with substantive evidence (~100w+ each when possible)
+        max_substantive_ch = max(1, min(len(supported_specs), len(unique_claims) // 3 or 1))
+        if max_substantive_ch < len(supported_specs):
+            per_s = max(30.0, avail_sec) / max_substantive_ch
+            per_w = max(40, int(round(total_avail_words / max_substantive_ch)))
+            active_specs = [
+                {
+                    **supported_specs[i],
+                    "target_duration_sec": round(per_s, 2),
+                    "target_words": per_w,
+                }
+                for i in range(max_substantive_ch)
+            ]
+        else:
+            active_specs = supported_specs
+    else:
+        active_specs = list(chapter_specs)
+
+    n_ch = len(active_specs)
     chapters_out: list[dict[str, Any]] = []
     claim_cursor = 0
     used_claim_ids: set[str] = set()
-    used_openings: set[str] = set()
+    used_bridges: set[str] = set()
     used_conflict_notes: set[str] = set()
+    used_titles: set[str] = set()
     total_words = 0
     supported_chapters = 0
     insufficient_chapters = 0
 
-    for idx, ch in enumerate(chapter_specs):
+    for idx, ch in enumerate(active_specs):
         act_key, act_title, _act_goal = acts[idx % len(acts)]
         target_w = int(ch.get("target_words") or 60)
         max_w = int(round(target_w * 1.12))
@@ -1561,10 +2065,8 @@ def build_researched_documentary_script(
         ch_section_titles: list[str] = []
         ch_unsupported = 0
 
-        # Allocate claims sequentially up to this chapter's word budget
         allocated: list[dict[str, Any]] = []
         alloc_words = 0
-        # Reserve at least 1 claim for remaining chapters if enough claims remain
         remaining_chapters = n_ch - idx - 1
         while claim_cursor < len(unique_claims):
             remaining_claims = len(unique_claims) - claim_cursor
@@ -1582,30 +2084,28 @@ def build_researched_documentary_script(
             supported_chapters += 1
             for clm in allocated:
                 sec_t = str(clm.get("section_title") or "").strip()
-                if sec_t and sec_t != "Overview" and sec_t not in ch_section_titles:
+                if sec_t and sec_t not in ("Overview", "Abstract", "Open-Access Study") and sec_t not in ch_section_titles:
                     ch_section_titles.append(sec_t)
 
-            # Ground chapter title in actual section theme or domain act (unique per chapter)
             if idx == 0:
                 title = f"{topic}: {act_title}"
             elif ch_section_titles:
                 title = f"{act_title} — {ch_section_titles[0]}"
             else:
                 title = act_title
+            if title in used_titles:
+                title = f"{title} ({idx + 1})"
+            used_titles.add(title)
 
-            # Unique, non-recycled transition sentence (strictly <= 12 words, never boilerplate)
-            if idx == 0:
-                lead = f"Verified records anchor how {topic} first took shape."
-            elif idx == n_ch - 1:
-                lead = f"The documented record also clarifies the lasting consequences of {topic}."
-            elif ch_section_titles:
-                lead = f"Turning to {ch_section_titles[0].lower()}, further evidence deepens the picture."
-            else:
-                lead = f"Next, {act_title.lower()} reveals another documented dimension."
-
-            if lead not in used_openings:
-                narration_parts.append(lead)
-                used_openings.add(lead)
+            bridge = _natural_chapter_bridge(
+                chapter_index=idx,
+                total_chapters=n_ch,
+                act_key=act_key,
+                section_title=ch_section_titles[0] if ch_section_titles else "",
+                used_bridges=used_bridges,
+            )
+            if bridge:
+                narration_parts.append(bridge)
 
             for clm in allocated:
                 sent = str(clm.get("claim_text") or "").strip()
@@ -1614,9 +2114,9 @@ def build_researched_documentary_script(
                 lower_ok = first_word in {"The", "A", "An", "Some", "In", "By", "During", "After", "Before", "It", "They", "This", "These", "Many", "Most"}
                 body_sent = (sent[0].lower() + sent[1:]) if (lower_ok and len(sent) > 2) else sent
                 if cls == "disputed_interpretation" and not any(m in sent.lower() for m in _DISPUTE_MARKERS):
-                    sent = f"Sources differ on this point: {body_sent}"
+                    sent = f"Historians and researchers disagree on this point: {body_sent}"
                 elif cls == "hypothesis" and not any(m in sent.lower() for m in _HYPOTHESIS_MARKERS):
-                    sent = f"Researchers hypothesize that {body_sent}"
+                    sent = f"One working hypothesis holds that {body_sent}"
 
                 narration_parts.append(sent)
                 cid = str(clm.get("claim_id") or "")
@@ -1639,22 +2139,21 @@ def build_researched_documentary_script(
             fresh_conflicts = [cn for cn in conflict_notes if cn not in used_conflict_notes]
             if fresh_conflicts:
                 used_conflict_notes.add(fresh_conflicts[0])
-                narration_parts.append(f"Retrieved sources diverge here: {fresh_conflicts[0]}")
+                narration_parts.append(f"Retrieved accounts diverge here: {fresh_conflicts[0]}")
             ch_status = "supported"
         else:
-            # Honest insufficient-evidence chapter — NEVER invent facts or pad!
             insufficient_chapters += 1
             ch_unsupported = 1
             title = f"{act_title} (Insufficient Evidence)"
             if network_status in ("offline_disabled", "network_unavailable"):
                 narration_parts.append(
-                    f"Offline limitation: no verified external records were retrieved for the {act_title.lower()} chapter of {topic}. "
-                    f"No facts, dates, or statistics are invented to fill this runtime."
+                    f"Offline mode: no verified external records were retrieved for {topic}. "
+                    f"No facts, dates, or statistics are invented to fill the requested runtime."
                 )
             else:
                 narration_parts.append(
-                    f"Research depth limit: retrieved public sources did not yield additional unique verified claims for {act_title.lower()} on {topic}, "
-                    f"so this segment is intentionally left unpadded."
+                    f"Retrieved public sources did not yield additional verified claims for {act_title.lower()} on {topic}, "
+                    f"so this segment remains unpadded."
                 )
             if unsupported_claims:
                 ch_claim_ids.append(str(unsupported_claims[0].get("claim_id") or "CLM-001"))
@@ -1686,13 +2185,11 @@ def build_researched_documentary_script(
             ],
         })
 
-    # Repetition audit across all emitted sentences
     all_emitted_sents: list[str] = []
     for c in chapters_out:
         all_emitted_sents.extend(_split_clean_sentences(c["narration"]))
     dup_sents = len(all_emitted_sents) - len({s.lower() for s in all_emitted_sents})
 
-    # Supported-only word count & duration (do NOT count "insufficient evidence" notices as documentary runtime!)
     supported_words = sum(c["word_count"] for c in chapters_out if c["status"] == "supported")
     supported_est_sec = round((supported_words / MEASURED_DEFAULT_WPM) * 60.0, 2)
     est_total_sec = round((total_words / MEASURED_DEFAULT_WPM) * 60.0, 2)
@@ -1711,15 +2208,15 @@ def build_researched_documentary_script(
     elif network_status == "offline_cached":
         duration_status = "offline_cache_insufficient"
         shortfall_reason = (
-            f"Cached offline research supports ~{supported_est_sec:.1f}s ({supported_words} words), "
+            f"Cached offline research supports ~{supported_est_sec:.1f}s ({supported_words} words across {len(chapters_out)} chapters), "
             f"falling {duration_shortfall_sec:.1f}s short of the {target_total_sec:.0f}s target."
         )
     else:
         duration_status = "live_source_depth_insufficient"
         shortfall_reason = (
-            f"Retrieved public sources yield {supported_words} unique verified words (~{supported_est_sec:.1f}s at 132 WPM), "
+            f"Retrieved public sources yield {supported_words} unique verified words (~{supported_est_sec:.1f}s across {len(chapters_out)} chapters at 132 WPM), "
             f"short of the {target_total_sec:.0f}s target by {duration_shortfall_sec:.1f}s. "
-            f"Additional primary/archival sources are required rather than padding."
+            f"Chapters were capped to supported duration rather than emitting thin placeholder chapters."
         )
 
     graph_summary = evidence_graph.get("summary") or {}
@@ -1736,7 +2233,7 @@ def build_researched_documentary_script(
         for c in chapters_out
     ]
 
-    return {
+    result = {
         "topic": topic,
         "category": category,
         "narrative_structure": structure["structure_name"],
@@ -1748,6 +2245,8 @@ def build_researched_documentary_script(
             "estimated_duration_sec": est_total_sec,
             "supported_estimated_duration_sec": supported_est_sec,
             "target_duration_sec": round(target_total_sec, 2),
+            "requested_chapters": requested_chapters,
+            "allocated_chapters": len(chapters_out),
             "duration_shortfall_sec": duration_shortfall_sec,
             "duration_supported": duration_supported,
             "duration_status": duration_status,
@@ -1764,6 +2263,111 @@ def build_researched_documentary_script(
             "chapter_word_distribution": chapter_word_distribution,
         },
     }
+    result["quality_evaluation"] = evaluate_documentary_quality(result, evidence_graph)
+    return result
+
+
+def evaluate_documentary_quality(
+    script_result: dict[str, Any],
+    evidence_graph: dict[str, Any],
+) -> dict[str, Any]:
+    """Automated 9-dimension editorial & research quality evaluation."""
+    chapters = list(script_result.get("chapters") or [])
+    metrics = dict(script_result.get("metrics") or {})
+    full_text = " ".join(str(c.get("narration") or "") for c in chapters)
+    full_low = full_text.lower()
+
+    # 1. Formulaic transitions
+    ch_openings_low = [str(c.get("narration") or "").lower()[:90] for c in chapters]
+    formulaic_hits = [
+        ph for ph in _FORMULAIC_PHRASES
+        if (any(op.startswith(ph) for op in ch_openings_low) if ph == "turning to " else (ph in full_low))
+    ]
+
+    # 2. Repeated narrative openings (first 4 words of each chapter)
+    openings = [" ".join(str(c.get("narration") or "").lower().split()[:4]) for c in chapters if c.get("narration")]
+    repeated_openings = len(openings) - len(set(openings))
+
+    # 3. Unsupported dramatic claims
+    excerpts_low = " ".join(str(c.get("evidence_excerpt") or "").lower() for c in (evidence_graph.get("claims") or []))
+    sensational_hits = [ph for ph in _SENSATIONAL_PHRASES if ph in full_low and ph not in excerpts_low]
+
+    # 4. Repeated information
+    dup_sents = int(metrics.get("duplicate_sentences") or 0)
+
+    # 5. Weak chapter progression (thin supported chapters < 55 words on >=180s runs or duplicate titles)
+    target_sec = float(metrics.get("target_duration_sec") or 0.0)
+    thin_chapters = [
+        c["chapter_id"]
+        for c in chapters
+        if c.get("status") == "supported" and target_sec >= 180.0 and int(c.get("word_count") or 0) < 55
+    ]
+    titles = [str(c.get("title") or "") for c in chapters]
+    dup_titles = len(titles) - len(set(titles))
+
+    # 6. Source diversity
+    distinct_hosts = list(evidence_graph.get("distinct_hosts") or [])
+    distinct_providers = list(evidence_graph.get("distinct_providers") or [])
+    primary_cnt = int(evidence_graph.get("primary_sources_count") or 0)
+    total_src = int(evidence_graph.get("sources_count") or 0)
+
+    # 7. Evidence depth
+    eg_sum = evidence_graph.get("summary") or {}
+    supported_claims = int(eg_sum.get("supported_claims") or 0)
+
+    # 8. Narration readability (zero IPA, zero [1] wiki refs, zero ==== markup)
+    has_ipa = bool(re.search(r"\[[^\]]*[ˈˌɑɒæəɛɜɪɔʊʌθðʃʒŋɲɾɹɫ][^\]]*\]", full_text))
+    has_wiki_markup = bool(re.search(r"={2,6}\s*[^=\n]+?\s*={2,6}|\[\d+\]", full_text))
+    sents = _split_clean_sentences(full_text)
+    avg_sent_len = round(sum(len(s.split()) for s in sents) / max(1, len(sents)), 1) if sents else 0.0
+
+    # 9. Duration accuracy
+    passed = (
+        len(formulaic_hits) == 0
+        and repeated_openings == 0
+        and len(sensational_hits) == 0
+        and dup_sents == 0
+        and len(thin_chapters) == 0
+        and dup_titles == 0
+        and not has_ipa
+        and not has_wiki_markup
+    )
+
+    return {
+        "editorial_gate_passed": passed,
+        "formulaic_transitions": {"count": len(formulaic_hits), "matches": formulaic_hits},
+        "repeated_openings_count": repeated_openings,
+        "unsupported_dramatic_claims": {"count": len(sensational_hits), "matches": sensational_hits},
+        "repeated_information_count": dup_sents,
+        "weak_chapter_progression": {
+            "thin_supported_chapters": thin_chapters,
+            "duplicate_titles_count": dup_titles,
+        },
+        "source_diversity": {
+            "distinct_hosts_count": len(distinct_hosts),
+            "distinct_hosts": distinct_hosts,
+            "distinct_providers": distinct_providers,
+            "primary_sources_count": primary_cnt,
+            "total_unique_sources": total_src,
+        },
+        "evidence_depth": {
+            "supported_claims": supported_claims,
+            "corroborated_or_primary_claims": int(eg_sum.get("corroborated_or_primary_claims") or 0),
+            "evidence_coverage_ratio": float(eg_sum.get("evidence_coverage_ratio") or 0.0),
+        },
+        "narration_readability": {
+            "has_ipa_artifacts": has_ipa,
+            "has_wiki_markup_artifacts": has_wiki_markup,
+            "average_sentence_words": avg_sent_len,
+        },
+        "duration_accuracy": {
+            "target_duration_sec": float(metrics.get("target_duration_sec") or 0.0),
+            "supported_estimated_duration_sec": float(metrics.get("supported_estimated_duration_sec") or 0.0),
+            "duration_shortfall_sec": float(metrics.get("duration_shortfall_sec") or 0.0),
+            "duration_supported": bool(metrics.get("duration_supported")),
+            "duration_status": str(metrics.get("duration_status") or ""),
+        },
+    }
 
 
 def classify_visual_evidence(
@@ -1774,17 +2378,13 @@ def classify_visual_evidence(
     supporting_claims: list[dict[str, Any]],
     source_is_sourced_map: bool = False,
 ) -> dict[str, Any]:
-    """Classify shot visual evidence into one of 4 honest provenance classes.
-
-    Never allows AI/procedural reconstructions or conceptual diagrams to be labeled
-    as `genuine_archival`.
-    """
+    """Classify shot visual evidence into one of 4 honest provenance classes."""
     has_supported_claim = any(
         str(c.get("claim_classification") or "") != "unsupported"
         for c in (supporting_claims or [])
     )
     has_scientific_source = any(
-        str(c.get("source_type") or "") in ("scientific_publication", "institutional_record", "institutional_dataset")
+        str(c.get("source_type") or "") in ("scientific_publication", "scientific_fulltext", "institutional_record", "institutional_dataset")
         for c in (supporting_claims or [])
     )
 
