@@ -390,6 +390,7 @@ def build_executable_scene_plan(
     episode: dict[str, Any],
     *,
     run_preflight: bool = True,
+    creative_memory: Any | None = None,
 ) -> dict[str, Any]:
     """Generate a complete, executable scene-level documentary plan.
 
@@ -643,6 +644,22 @@ def build_executable_scene_plan(
         },
         "preflight_report": None,
     }
+
+    # Wire Phase 3.10 continuity_planner + Phase 4 VisualBriefDirector + TransitionDirector
+    from ..cinematic.transition_director import TransitionDirector, audit_episode_transitions
+    from ..visual_intelligence.continuity_planner import plan_shot_continuity
+    from ..visual_intelligence.visual_brief_director import VisualBriefDirector
+
+    for ch in plan["chapters"]:
+        ch_shots = ch.get("shots") or []
+        actions = [s.get("visual_action") or {} for s in ch_shots]
+        cont_records = plan_shot_continuity(actions, beats=beats_by_chapter.get(ch["chapter_id"], []))
+        for sh, crecord in zip(ch_shots, cont_records):
+            sh["continuity"] = crecord
+
+    VisualBriefDirector(memory=creative_memory).attach_episode_briefs(plan)
+    TransitionDirector().attach_episode_transitions(plan)
+    plan["transition_audit"] = audit_episode_transitions(plan)
 
     if run_preflight:
         # Honest shadow-mode preflight evaluation — never alters or forces verdicts

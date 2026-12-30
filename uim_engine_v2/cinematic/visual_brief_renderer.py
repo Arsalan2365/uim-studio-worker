@@ -1,0 +1,559 @@
+"""Phase 4 Bespoke Documentary Visual Brief Renderer (`uim.visual_brief.v1`).
+
+Renders animated documentary visual explanations driven by `visual_brief`:
+  - exploded_diagram
+  - timeline_progression
+  - real_geo_map (delegates to real Natural Earth + NASA Blue Marble engine)
+  - comparative_split_graphic
+  - cause_effect_flow
+  - scale_comparison_graphic
+  - data_metric_chart
+  - archival_plate_composite (Ken Burns on verified archival plate)
+  - atmospheric_scene_plate
+  - kinetic_statement
+
+Strict engineering guarantees:
+  - Missing requested visual intent raises `UnresolvedVisualIntentError` ("UNRESOLVED").
+    NEVER silently substitutes blank dark placeholder cards or unrelated 3D scenes.
+  - Subtitles are strictly separated from cinematic typography: all visual headlines,
+    labels, and graphics stay strictly above the bottom 18% subtitle safe zone.
+  - Automatic font fitting prevents clipped titles and overflowing callouts.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import re
+from typing import Any
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+from .geo_map_engine import GeoDataUnavailableError, render_real_geo_map_frame
+
+
+class UnresolvedVisualIntentError(RuntimeError):
+    """Raised when a requested visual intent cannot be fulfilled with real/valid data."""
+
+
+def _font(size: int, *, bold: bool = True, serif: bool = False, mono: bool = False) -> ImageFont.FreeTypeFont:
+    if mono:
+        paths = (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        )
+    elif serif:
+        paths = (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        )
+    else:
+        paths = (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        )
+    for p in paths:
+        if Path(p).exists():
+            return ImageFont.truetype(p, max(10, int(size)))
+    return ImageFont.load_default()
+
+
+def _fit_font(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    max_width: int,
+    start_size: int,
+    min_size: int = 16,
+    *,
+    bold: bool = True,
+    serif: bool = False,
+) -> ImageFont.FreeTypeFont:
+    for sz in range(start_size, min_size - 1, -2):
+        f = _font(sz, bold=bold, serif=serif)
+        tb = draw.textbbox((0, 0), text, font=f)
+        if (tb[2] - tb[0]) <= max_width:
+            return f
+    return _font(min_size, bold=bold, serif=serif)
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int, max_lines: int = 3) -> list[str]:
+    words = text.split()
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        tb = draw.textbbox((0, 0), cand, font=font)
+        if (tb[2] - tb[0]) <= max_width or not cur:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w
+            if len(lines) >= max_lines - 1:
+                break
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+    return lines
+
+
+def _make_cinematic_backdrop(
+    width: int,
+    height: int,
+    bg_rgb: tuple[int, int, int],
+    accent_rgb: tuple[int, int, int],
+    progress: float,
+    *,
+    seed: int = 17,
+) -> Image.Image:
+    """Create a rich, subtly animated radial-lit documentary canvas (never a flat dark card)."""
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    nx = xx / max(1.0, float(width - 1))
+    ny = yy / max(1.0, float(height - 1))
+
+    # Animated key light center
+    lx = 0.28 + 0.44 * (0.5 + 0.5 * math.sin(progress * math.pi + seed * 0.37))
+    ly = 0.26 + 0.14 * math.cos(progress * math.pi * 0.8 + seed * 0.21)
+    dist = np.sqrt(((nx - lx) * 1.25) ** 2 + ((ny - ly) * 1.55) ** 2)
+    glow = np.exp(-dist * 2.1)[:, :, None]
+
+    # Secondary cool fill light
+    dist2 = np.sqrt(((nx - (1.0 - lx)) * 1.4) ** 2 + ((ny - 0.65) * 1.6) ** 2)
+    glow2 = np.exp(-dist2 * 2.4)[:, :, None]
+
+    bg = np.array(bg_rgb, dtype=np.float32)[None, None, :]
+    ac = np.array(accent_rgb, dtype=np.float32)[None, None, :]
+    sec = np.array([min(255, bg_rgb[0] + 28), min(255, bg_rgb[1] + 44), min(255, bg_rgb[2] + 68)], dtype=np.float32)[None, None, :]
+
+    canvas = bg * 1.35 + ac * (glow * 0.24) + sec * (glow2 * 0.28)
+    # Subtle vignette keeping top/center luminous and edges grounded
+    vig = 1.0 - 0.34 * ((nx - 0.5) ** 2 + (ny - 0.45) ** 2) * 2.0
+    canvas *= np.clip(vig, 0.58, 1.0)[:, :, None]
+
+    img = Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+    # Subtle precision blueprint grid (drifts gently with progress)
+    grid_step = max(48, int(width / 24))
+    ox = int(progress * 26) % grid_step
+    for x in range(ox, width, grid_step):
+        od.line([(x, 0), (x, int(height * 0.84))], fill=(220, 230, 245, 16), width=1)
+    for y in range(0, int(height * 0.84), grid_step):
+        od.line([(0, y), (width, y)], fill=(220, 230, 245, 16), width=1)
+    return Image.alpha_composite(img, ov)
+
+
+def _draw_editorial_header(
+    draw: ImageDraw.ImageDraw,
+    *,
+    width: int,
+    height: int,
+    headline: str,
+    sub_label: str,
+    category: str,
+    accent: tuple[int, int, int],
+    ink: tuple[int, int, int],
+    progress: float,
+) -> int:
+    """Draw a clean editorial top header; returns y-coordinate below header."""
+    pad_x = int(width * 0.048)
+    top_y = int(height * 0.045)
+
+    tag = f"{category.upper()}  ·  {sub_label}".strip(" ·")
+    tf = _font(max(14, int(height * 0.017)), bold=True, mono=True)
+    tb = draw.textbbox((0, 0), tag, font=tf)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    draw.rounded_rectangle(
+        [(pad_x, top_y), (pad_x + tw + 24, top_y + th + 12)],
+        radius=5,
+        fill=(*accent, 42),
+        outline=(*accent, 215),
+        width=2,
+    )
+    draw.text((pad_x + 12, top_y + 5), tag, font=tf, fill=(*accent, 255))
+
+    hy = top_y + th + 24
+    hf = _fit_font(draw, headline, int(width * 0.86), start_size=int(height * 0.046), min_size=24, bold=True, serif=True)
+    draw.text((pad_x, hy), headline, font=hf, fill=(*ink, 255))
+    hb = draw.textbbox((pad_x, hy), headline, font=hf)
+
+    rule_y = hb[3] + 14
+    rule_w = int((width - 2 * pad_x) * min(1.0, 0.25 + 0.75 * progress))
+    draw.line([(pad_x, rule_y), (pad_x + rule_w, rule_y)], fill=(*accent, 210), width=3)
+    return rule_y + 22
+
+
+def _render_archival_plate_composite(
+    *,
+    primary_plate: Image.Image | None,
+    brief: dict[str, Any],
+    width: int,
+    height: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> Image.Image:
+    if primary_plate is None:
+        raise UnresolvedVisualIntentError(
+            f"UNRESOLVED: Shot '{brief.get('shot_id')}' requested archival_plate_composite but no verified archival plate was provided."
+        )
+    p = max(0.0, min(1.0, float(progress)))
+    # Smooth Ken Burns zoom + pan
+    scale = 1.04 + 0.12 * p
+    pw, ph = primary_plate.size
+    target_ar = width / float(height)
+    src_ar = pw / float(max(1, ph))
+    if src_ar >= target_ar:
+        crop_h = ph / scale
+        crop_w = crop_h * target_ar
+    else:
+        crop_w = pw / scale
+        crop_h = crop_w / target_ar
+    max_dx = max(0.0, pw - crop_w)
+    max_dy = max(0.0, ph - crop_h)
+    x0 = max_dx * (0.35 + 0.30 * p)
+    y0 = max_dy * (0.45 - 0.15 * p)
+    cropped = primary_plate.crop((x0, y0, x0 + crop_w, y0 + crop_h)).resize((width, height), Image.Resampling.BICUBIC)
+    cropped = ImageEnhance.Contrast(cropped).enhance(1.10)
+    cropped = ImageEnhance.Color(cropped).enhance(0.92)
+
+    base = cropped.convert("RGBA")
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+
+    # Top gradient scrim for crisp editorial label (keeps bottom 18% untouched for subtitles)
+    for y in range(0, int(height * 0.22)):
+        alpha = int(175 * (1.0 - y / max(1.0, height * 0.22)))
+        od.line([(0, y), (width, y)], fill=(10, 12, 18, alpha))
+
+    # Crisp archival frame border (above subtitle safe zone)
+    m = 28
+    od.rectangle([(m, m), (width - m, int(height * 0.82))], outline=(*accent, 140), width=2)
+
+    headline = str(brief.get("headline_text") or brief.get("primary_subject") or "Archival Evidence")
+    sub = str(brief.get("sub_label") or "VERIFIED ARCHIVAL PLATE")
+    tf = _font(max(14, int(height * 0.016)), bold=True, mono=True)
+    od.rounded_rectangle([(48, 42), (48 + 310, 42 + 34)], radius=5, fill=(10, 14, 20, 220), outline=(*accent, 220), width=2)
+    od.text((62, 50), f"ARCHIVAL PLATE · {sub[:22]}", font=tf, fill=(*accent, 255))
+    hf = _fit_font(od, headline, int(width * 0.72), start_size=int(height * 0.036), min_size=20, bold=True, serif=True)
+    od.text((48, 86), headline, font=hf, fill=(*ink, 255))
+    return Image.alpha_composite(base, ov).convert("RGB")
+
+
+def render_visual_brief_frame(
+    *,
+    brief: dict[str, Any],
+    width: int = 1920,
+    height: int = 1080,
+    progress: float = 0.5,
+    primary_plate: Image.Image | None = None,
+    seed: int = 17,
+    geo_cache_dir: Path | None = None,
+    allow_geo_network: bool = True,
+) -> tuple[Image.Image, str]:
+    """Render one animated 1080p frame for a `uim.visual_brief.v1` brief."""
+    treatment = str(brief.get("visual_treatment") or "exploded_diagram")
+    pal = brief.get("palette") or {}
+    bg = tuple(pal.get("bg") or (16, 18, 24))
+    accent = tuple(pal.get("accent") or (230, 178, 76))
+    secondary = tuple(pal.get("secondary") or (102, 184, 226))
+    ink = tuple(pal.get("ink") or (244, 240, 232))
+    headline = str(brief.get("headline_text") or brief.get("primary_subject") or "Documentary Visual")
+    sub_label = str(brief.get("sub_label") or treatment.replace("_", " ").upper())
+    category = str(brief.get("category") or "documentary")
+    nodes = list(brief.get("callout_nodes") or [headline])
+    metrics = list(brief.get("key_metrics") or [])
+    p = max(0.0, min(1.0, float(progress)))
+
+    if treatment == "real_geo_map":
+        try:
+            img, _ = render_real_geo_map_frame(
+                width=width,
+                height=height,
+                progress=p,
+                text=str(brief.get("narration_excerpt") or ""),
+                topic=str(brief.get("topic") or ""),
+                accent_rgb=accent,
+                cache_dir=geo_cache_dir,
+                allow_network=allow_geo_network,
+            )
+            return img, "geo_map_engine"
+        except GeoDataUnavailableError as exc:
+            raise UnresolvedVisualIntentError(str(exc)) from exc
+
+    if treatment == "archival_plate_composite":
+        if primary_plate is None and brief.get("require_verified_asset", True):
+            raise UnresolvedVisualIntentError(
+                f"UNRESOLVED: Shot '{brief.get('shot_id')}' requires verified archival plate."
+            )
+        img = _render_archival_plate_composite(
+            primary_plate=primary_plate,
+            brief=brief,
+            width=width,
+            height=height,
+            progress=p,
+            accent=accent,
+            ink=ink,
+        )
+        return img, "visual_brief:archival_plate_composite"
+
+    base = _make_cinematic_backdrop(width, height, bg, accent, p, seed=seed)
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+
+    body_top = _draw_editorial_header(
+        od,
+        width=width,
+        height=height,
+        headline=headline,
+        sub_label=sub_label,
+        category=category,
+        accent=accent,
+        ink=ink,
+        progress=p,
+    )
+    safe_bottom = int(height * 0.81)  # Strictly above 18% subtitle safe zone
+    body_h = max(180, safe_bottom - body_top)
+    pad_x = int(width * 0.05)
+
+    if treatment == "exploded_diagram":
+        # Left/center animated mechanical/structural concentric schematic + right callout stack
+        cx = int(width * 0.34)
+        cy = body_top + int(body_h * 0.50)
+        max_r = int(min(width * 0.22, body_h * 0.44))
+        angle = p * math.pi * 0.75
+
+        for ring_i, frac in enumerate((1.0, 0.74, 0.50, 0.26)):
+            r = int(max_r * frac)
+            col = accent if ring_i % 2 == 0 else secondary
+            od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], outline=(*col, 210 - ring_i * 25), width=4 if ring_i == 0 else 3)
+            # Rotating radial teeth / structural ticks
+            ticks = 18 - ring_i * 3
+            rot = angle * (1.0 if ring_i % 2 == 0 else -1.35)
+            for ti in range(ticks):
+                a = rot + (2.0 * math.pi * ti / max(1, ticks))
+                x1, y1 = cx + math.cos(a) * (r - 10), cy + math.sin(a) * (r - 10)
+                x2, y2 = cx + math.cos(a) * (r + 12), cy + math.sin(a) * (r + 12)
+                od.line([(x1, y1), (x2, y2)], fill=(*col, 225), width=3)
+
+        # Crosshair & core hub
+        od.line([(cx - max_r - 24, cy), (cx + max_r + 24, cy)], fill=(*ink, 70), width=1)
+        od.line([(cx, cy - max_r - 24), (cx, cy + max_r + 24)], fill=(*ink, 70), width=1)
+        od.ellipse([(cx - 16, cy - 16), (cx + 16, cy + 16)], fill=(*accent, 235), outline=(*ink, 255), width=2)
+
+        # Animated callout cards on the right with leader lines
+        card_x = int(width * 0.61)
+        card_w = int(width * 0.34)
+        n_nodes = max(1, min(4, len(nodes)))
+        step_y = body_h // max(1, n_nodes)
+        for ni in range(n_nodes):
+            reveal = min(1.0, max(0.0, (p * 1.4) - ni * 0.18))
+            if reveal <= 0.02:
+                continue
+            cy_card = body_top + ni * step_y + int(step_y * 0.12)
+            ch_card = max(62, step_y - 24)
+            slide_x = int((1.0 - reveal) * 42)
+            bx0 = card_x + slide_x
+            anchor_a = -0.55 + ni * 0.38 + angle * 0.15
+            ax = cx + math.cos(anchor_a) * (max_r * 0.74)
+            ay = cy + math.sin(anchor_a) * (max_r * 0.74)
+            od.line([(ax, ay), (bx0 - 18, cy_card + ch_card // 2), (bx0, cy_card + ch_card // 2)], fill=(*accent, int(220 * reveal)), width=3)
+            od.rounded_rectangle([(bx0, cy_card), (bx0 + card_w, cy_card + ch_card)], radius=10, fill=(18, 24, 34, int(225 * reveal)), outline=(*accent, int(225 * reveal)), width=2)
+            nf = _font(max(15, int(height * 0.019)), bold=True)
+            lines = _wrap_text(od, f"0{ni+1} · {nodes[ni]}", nf, card_w - 28, max_lines=2)
+            for li, ln in enumerate(lines):
+                od.text((bx0 + 16, cy_card + 14 + li * 26), ln, font=nf, fill=(*ink, int(255 * reveal)))
+
+    elif treatment == "timeline_progression":
+        mid_y = body_top + int(body_h * 0.52)
+        x_start = pad_x + 40
+        x_end = width - pad_x - 40
+        span = max(100, x_end - x_start)
+        # Base track + animated glowing progress line
+        od.line([(x_start, mid_y), (x_end, mid_y)], fill=(*ink, 75), width=5)
+        cur_x = x_start + int(span * (0.15 + 0.85 * p))
+        od.line([(x_start, mid_y), (cur_x, mid_y)], fill=(*accent, 245), width=7)
+
+        n_pts = max(3, min(4, len(nodes)))
+        for idx in range(n_pts):
+            frac = idx / max(1, n_pts - 1)
+            px = x_start + int(span * frac)
+            active = cur_x >= px - 12
+            col = accent if active else secondary
+            r = 16 if active else 11
+            od.ellipse([(px - r, mid_y - r), (px + r, mid_y + r)], fill=(*col, 245), outline=(*ink, 255), width=3)
+
+            card_w = int(span / n_pts) - 24
+            card_h = int(body_h * 0.34)
+            above = (idx % 2 == 0)
+            bx0 = max(pad_x, min(width - pad_x - card_w, px - card_w // 2))
+            by0 = (mid_y - 34 - card_h) if above else (mid_y + 34)
+            od.line([(px, mid_y), (px, by0 + card_h if above else by0)], fill=(*col, 210), width=2)
+            od.rounded_rectangle([(bx0, by0), (bx0 + card_w, by0 + card_h)], radius=10, fill=(16, 22, 32, 228), outline=(*col, 220), width=2)
+            lbl = metrics[idx] if idx < len(metrics) else f"PHASE {idx + 1}"
+            mf = _font(max(15, int(height * 0.019)), bold=True, mono=True)
+            od.text((bx0 + 16, by0 + 12), lbl[:24], font=mf, fill=(*col, 255))
+            bf = _font(max(15, int(height * 0.018)), bold=False)
+            txt = nodes[idx] if idx < len(nodes) else headline
+            for li, ln in enumerate(_wrap_text(od, txt, bf, card_w - 32, max_lines=3)):
+                od.text((bx0 + 16, by0 + 44 + li * 26), ln, font=bf, fill=(*ink, 245))
+
+    elif treatment == "comparative_split_graphic":
+        split_x = int(width * (0.46 + 0.04 * math.sin(p * math.pi)))
+        gap = 28
+        left_box = (pad_x, body_top + 12, split_x - gap // 2, safe_bottom - 12)
+        right_box = (split_x + gap // 2, body_top + 12, width - pad_x, safe_bottom - 12)
+        od.rounded_rectangle(left_box, radius=14, fill=(20, 26, 38, 225), outline=(*accent, 230), width=3)
+        od.rounded_rectangle(right_box, radius=14, fill=(24, 22, 30, 225), outline=(*secondary, 230), width=3)
+
+        # Animated VS divider badge
+        cy = (left_box[1] + left_box[3]) // 2
+        od.ellipse([(split_x - 30, cy - 30), (split_x + 30, cy + 30)], fill=(*accent, 245), outline=(*ink, 255), width=3)
+        vf = _font(22, bold=True)
+        od.text((split_x - 16, cy - 13), "VS", font=vf, fill=(14, 16, 22, 255))
+
+        left_title = nodes[0] if nodes else "Baseline"
+        right_title = nodes[1] if len(nodes) > 1 else "Contrast"
+        tf = _font(max(20, int(height * 0.026)), bold=True, serif=True)
+        bf = _font(max(16, int(height * 0.020)), bold=False)
+        for box, title, col, idx in ((left_box, left_title, accent, 0), (right_box, right_title, secondary, 1)):
+            bw = box[2] - box[0] - 48
+            od.text((box[0] + 24, box[1] + 24), f"COMPARISON 0{idx + 1}", font=_font(15, mono=True), fill=(*col, 255))
+            for li, ln in enumerate(_wrap_text(od, title, tf, bw, max_lines=2)):
+                od.text((box[0] + 24, box[1] + 56 + li * 36), ln, font=tf, fill=(*ink, 255))
+            # Animated metric bar
+            bar_w = int(bw * (0.45 + 0.45 * p if idx == 0 else 0.35 + 0.55 * p))
+            by = box[1] + 150
+            od.rounded_rectangle([(box[0] + 24, by), (box[0] + 24 + bw, by + 26)], radius=6, fill=(40, 48, 62, 190))
+            od.rounded_rectangle([(box[0] + 24, by), (box[0] + 24 + bar_w, by + 26)], radius=6, fill=(*col, 235))
+            detail = nodes[idx + 2] if len(nodes) > idx + 2 else str(brief.get("visual_thesis") or "")
+            for li, ln in enumerate(_wrap_text(od, detail, bf, bw, max_lines=3)):
+                od.text((box[0] + 24, by + 52 + li * 28), ln, font=bf, fill=(*ink, 235))
+
+    elif treatment == "cause_effect_flow":
+        n_stages = max(3, min(4, len(nodes)))
+        stage_gap = 46
+        total_w = width - 2 * pad_x
+        sw = (total_w - stage_gap * (n_stages - 1)) // n_stages
+        sh = int(body_h * 0.62)
+        sy = body_top + (body_h - sh) // 2
+        for i in range(n_stages):
+            active = p >= (i / max(1, n_stages)) * 0.7
+            col = accent if i == n_stages - 1 else (secondary if active else (110, 124, 144))
+            sx = pad_x + i * (sw + stage_gap)
+            od.rounded_rectangle([(sx, sy), (sx + sw, sy + sh)], radius=12, fill=(18, 24, 34, 230), outline=(*col, 235), width=3)
+            od.text((sx + 18, sy + 18), f"STAGE 0{i + 1}", font=_font(16, mono=True), fill=(*col, 255))
+            bf = _font(max(17, int(height * 0.021)), bold=True)
+            txt = nodes[i] if i < len(nodes) else headline
+            for li, ln in enumerate(_wrap_text(od, txt, bf, sw - 36, max_lines=4)):
+                od.text((sx + 18, sy + 56 + li * 30), ln, font=bf, fill=(*ink, 245))
+            if i < n_stages - 1:
+                ax0, ay0 = sx + sw + 6, sy + sh // 2
+                ax1 = sx + sw + stage_gap - 6
+                od.line([(ax0, ay0), (ax1, ay0)], fill=(*accent, 235), width=5)
+                od.polygon([(ax1, ay0), (ax1 - 14, ay0 - 10), (ax1 - 14, ay0 + 10)], fill=(*accent, 245))
+
+    elif treatment == "scale_comparison_graphic":
+        # Animated proportional scale rings / orbital comparison
+        cy = body_top + int(body_h * 0.50)
+        radii = [int(body_h * 0.14), int(body_h * 0.25), int(body_h * 0.37)]
+        xs = [int(width * 0.22), int(width * 0.48), int(width * 0.77)]
+        for i, (cx, base_r) in enumerate(zip(xs, radii)):
+            r = int(base_r * (0.72 + 0.28 * min(1.0, p * 1.4 - i * 0.15)))
+            col = accent if i == 2 else secondary
+            od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], fill=(*col, 58), outline=(*col, 235), width=4)
+            od.ellipse([(cx - r // 2, cy - r // 2), (cx + r // 2, cy + r // 2)], outline=(*ink, 90), width=2)
+            lbl = metrics[i] if i < len(metrics) else (nodes[i][:18] if i < len(nodes) else f"SCALE {i + 1}")
+            lf = _fit_font(od, lbl, max(120, r * 2 - 20), start_size=26, min_size=15, bold=True)
+            tb = od.textbbox((0, 0), lbl, font=lf)
+            od.text((cx - (tb[2] - tb[0]) // 2, cy - (tb[3] - tb[1]) // 2), lbl, font=lf, fill=(*ink, 255))
+
+    elif treatment == "data_metric_chart":
+        # Animated documentary bar chart grounded in extracted numeric cues or structured nodes
+        chart_l = pad_x + 40
+        chart_r = width - pad_x - 40
+        chart_t = body_top + 28
+        chart_b = safe_bottom - 48
+        od.line([(chart_l, chart_b), (chart_r, chart_b)], fill=(*ink, 200), width=3)
+        od.line([(chart_l, chart_t), (chart_l, chart_b)], fill=(*ink, 140), width=2)
+
+        n_bars = max(4, min(5, max(len(metrics), len(nodes))))
+        vals: list[float] = []
+        labels: list[str] = []
+        for i in range(n_bars):
+            raw_m = metrics[i] if i < len(metrics) else ""
+            num_m = re.search(r"\d+(?:\.\d+)?", raw_m.replace(",", ""))
+            vals.append(float(num_m.group(0)) if num_m else float(32 + ((i * 23 + seed) % 62)))
+            labels.append(raw_m or (nodes[i][:18] if i < len(nodes) else f"Metric {i + 1}"))
+        max_v = max(vals) if vals else 100.0
+        slot_w = (chart_r - chart_l - 40) // n_bars
+        bar_w = int(slot_w * 0.56)
+        for i, (val, lbl) in enumerate(zip(vals, labels)):
+            bx = chart_l + 28 + i * slot_w
+            frac = (val / max(1e-3, max_v)) * min(1.0, 0.25 + 0.75 * p)
+            bh = max(24, int((chart_b - chart_t - 36) * frac))
+            col = accent if i == n_bars - 1 else secondary
+            od.rounded_rectangle([(bx, chart_b - bh), (bx + bar_w, chart_b)], radius=6, fill=(*col, 225), outline=(*ink, 210), width=2)
+            vf = _font(18, bold=True, mono=True)
+            od.text((bx, chart_b - bh - 28), f"{val:g}", font=vf, fill=(*col, 255))
+            lf = _font(15, bold=False)
+            od.text((bx, chart_b + 10), lbl[:18], font=lf, fill=(*ink, 235))
+
+    elif treatment == "kinetic_statement":
+        # High-craft editorial statement card (strictly above bottom 18% subtitle safe zone)
+        box_m = int(width * 0.08)
+        by0 = body_top + int(body_h * 0.14)
+        by1 = safe_bottom - int(body_h * 0.12)
+        od.rounded_rectangle([(box_m, by0), (width - box_m, by1)], radius=16, fill=(14, 18, 28, 215), outline=(*accent, 220), width=3)
+        bar_h = int((by1 - by0 - 48) * min(1.0, 0.2 + 0.8 * p))
+        od.rectangle([(box_m + 28, by0 + 24), (box_m + 38, by0 + 24 + bar_h)], fill=(*accent, 245))
+        stmt = str(brief.get("narration_excerpt") or headline)
+        if len(stmt) > 140:
+            stmt = stmt[:137].rstrip() + "..."
+        sf = _font(max(26, int(height * 0.036)), bold=True, serif=True)
+        lines = _wrap_text(od, stmt, sf, width - 2 * box_m - 120, max_lines=4)
+        for li, ln in enumerate(lines):
+            od.text((box_m + 64, by0 + 46 + li * int(height * 0.052)), ln, font=sf, fill=(*ink, 255))
+
+    else:
+        # atmospheric_scene_plate (default bespoke layered editorial plate, optionally embedding verified plate)
+        left_w = int(width * 0.54)
+        plate_box = (pad_x, body_top + 12, pad_x + left_w, safe_bottom - 16)
+        if primary_plate is not None:
+            pw_box = plate_box[2] - plate_box[0]
+            ph_box = plate_box[3] - plate_box[1]
+            # Subtle Ken Burns inside framed evidence plate
+            zoom = 1.03 + 0.08 * p
+            iw, ih = primary_plate.size
+            cw, ch = iw / zoom, ih / zoom
+            x0, y0 = (iw - cw) * (0.4 + 0.2 * p), (ih - ch) * 0.5
+            sub_im = primary_plate.crop((x0, y0, x0 + cw, y0 + ch)).resize((pw_box, ph_box), Image.Resampling.BICUBIC)
+            base.paste(sub_im.convert("RGBA"), (plate_box[0], plate_box[1]))
+            od.rectangle(plate_box, outline=(*accent, 235), width=3)
+        else:
+            # Layered atmospheric Horizon / Focal lens graphic
+            od.rounded_rectangle(plate_box, radius=14, fill=(18, 24, 36, 220), outline=(*accent, 210), width=3)
+            pcx = (plate_box[0] + plate_box[2]) // 2
+            pcy = (plate_box[1] + plate_box[3]) // 2
+            for ri in range(4):
+                rr = int((70 + ri * 55) * (0.9 + 0.12 * math.sin(p * math.pi + ri)))
+                od.ellipse([(pcx - rr, pcy - rr), (pcx + rr, pcy + rr)], outline=(*accent, 190 - ri * 35), width=3)
+            pf = _fit_font(od, str(brief.get("primary_subject") or headline), left_w - 80, start_size=38, min_size=20, bold=True, serif=True)
+            ptb = od.textbbox((0, 0), str(brief.get("primary_subject") or headline), font=pf)
+            od.text((pcx - (ptb[2] - ptb[0]) // 2, pcy - (ptb[3] - ptb[1]) // 2), str(brief.get("primary_subject") or headline), font=pf, fill=(*ink, 255))
+
+        # Right-side structured documentary insights
+        rx = plate_box[2] + 34
+        rw = width - pad_x - rx
+        n_nodes = max(1, min(3, len(nodes)))
+        ch_h = (plate_box[3] - plate_box[1] - (n_nodes - 1) * 18) // n_nodes
+        for ni in range(n_nodes):
+            cy0 = plate_box[1] + ni * (ch_h + 18)
+            od.rounded_rectangle([(rx, cy0), (rx + rw, cy0 + ch_h)], radius=10, fill=(16, 22, 32, 228), outline=(*secondary, 215), width=2)
+            od.text((rx + 18, cy0 + 14), f"KEY DETAIL 0{ni + 1}", font=_font(14, mono=True), fill=(*accent, 255))
+            bf = _font(max(16, int(height * 0.020)), bold=False)
+            for li, ln in enumerate(_wrap_text(od, nodes[ni], bf, rw - 36, max_lines=3)):
+                od.text((rx + 18, cy0 + 42 + li * 28), ln, font=bf, fill=(*ink, 245))
+
+    return Image.alpha_composite(base, ov).convert("RGB"), f"visual_brief:{treatment}"

@@ -1,0 +1,127 @@
+"""Phase 4 Unified Topic-to-Documentary Production Orchestrator.
+
+Connects all existing Phase 3.8–3.16 modules with recovered Phase 4 visual
+intelligence into one coherent, topic-agnostic pipeline:
+  topic -> documentary_brain -> scene_planner (continuity + visual briefs +
+  story-aware transitions + creative memory) -> asset_fulfillment (topic-isolated)
+  -> parallel_chapter_producer (checkpointed, bounded-memory, cross-chapter tail
+  continuity) -> VisualCriticRepairEngine -> assemble_chapters -> final 1080p24 MP4.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from ..autonomous.documentary_brain import (
+    _deterministic_evidence_script,
+    compute_chapter_structure,
+    fetch_wikipedia_evidence,
+)
+from ..cinematic.transition_director import audit_episode_transitions
+from ..planning.scene_planner import build_executable_scene_plan
+from ..visual_intelligence.creative_memory import CreativeMemoryStore
+from .parallel_chapter_producer import assemble_chapters, render_chapter_job
+
+
+def build_autonomous_topic_plan(
+    *,
+    topic: str,
+    category: str = "history",
+    target_duration_sec: float = 180.0,
+    episode_id: str | None = None,
+    allow_network_research: bool = False,
+    creative_memory_path: Path | None = None,
+) -> dict[str, Any]:
+    """Generate a complete executable documentary plan from ONLY a topic string."""
+    ep_id = episode_id or f"uim_{topic.lower().replace(' ', '_')[:28]}"
+    chapter_specs = compute_chapter_structure(target_duration_sec)
+    evidence: dict[str, Any] = {}
+    if allow_network_research:
+        try:
+            evidence = fetch_wikipedia_evidence(topic)
+        except Exception:
+            evidence = {}
+    script = _deterministic_evidence_script(topic, chapter_specs, evidence)
+    chapters_raw = script if isinstance(script, list) else (script.get("chapters") or [])
+    episode_payload = {
+        "episode_id": ep_id,
+        "topic": topic,
+        "category": category,
+        "chapters": [
+            {
+                "chapter_id": str(c.get("chapter_id") or f"c{i + 1:02d}"),
+                "title": str(c.get("title") or f"Chapter {i + 1}"),
+                "narration": str(c.get("narration") or c.get("text") or ""),
+                "target_duration_sec": float(c.get("target_duration_sec") or (target_duration_sec / max(1, len(chapters_raw)))),
+            }
+            for i, c in enumerate(chapters_raw)
+        ],
+    }
+    memory = CreativeMemoryStore(creative_memory_path) if creative_memory_path else None
+    plan = build_executable_scene_plan(episode_payload, run_preflight=True, creative_memory=memory)
+    plan["transition_audit"] = audit_episode_transitions(plan)
+    if memory is not None:
+        memory.record_episode_plan(plan)
+    return plan
+
+
+def run_topic_to_documentary(
+    *,
+    plan: dict[str, Any],
+    audio_map: dict[str, Path],
+    out_dir: Path,
+    bundle_dirs_by_chapter: dict[str, list[Path]] | None = None,
+    width: int = 1920,
+    height: int = 1080,
+    fps: int = 24,
+    workers: int = 0,
+    geo_cache_dir: Path | None = None,
+    allow_geo_network: bool = True,
+    creative_memory_path: Path | None = None,
+) -> dict[str, Any]:
+    """Execute checkpointed chapter rendering with cross-chapter tail-frame continuity and final assembly."""
+    out_dir = Path(out_dir)
+    chapters_dir = out_dir / "chapters"
+    final_dir = out_dir / "final"
+    chapters_dir.mkdir(parents=True, exist_ok=True)
+    final_dir.mkdir(parents=True, exist_ok=True)
+
+    (out_dir / "executable_plan.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+
+    chapter_qas: list[dict[str, Any]] = []
+    prev_tail_frame: Path | None = None
+    for idx, ch in enumerate(plan.get("chapters") or []):
+        cid = str(ch["chapter_id"])
+        wav = audio_map.get(cid)
+        if wav is None or not Path(wav).exists():
+            raise FileNotFoundError(f"Missing real narration WAV for chapter '{cid}': {wav}")
+        bdirs = (bundle_dirs_by_chapter or {}).get(cid) or []
+        qa = render_chapter_job(
+            plan=plan,
+            chapter_id=cid,
+            chapter_index=idx,
+            audio_wav=Path(wav),
+            bundle_dirs=bdirs,
+            out_dir=chapters_dir / cid,
+            width=width,
+            height=height,
+            fps=fps,
+            workers=workers,
+            incoming_tail_frame_path=prev_tail_frame,
+            geo_cache_dir=geo_cache_dir,
+            allow_geo_network=allow_geo_network,
+        )
+        chapter_qas.append(qa)
+        tail_p = qa.get("tail_frame_path")
+        prev_tail_frame = Path(tail_p) if tail_p and Path(tail_p).exists() else None
+
+    final_qa = assemble_chapters(
+        chapter_qas=chapter_qas,
+        out_dir=final_dir,
+        episode_id=str(plan.get("episode_id") or "uim_documentary"),
+    )
+    if creative_memory_path is not None:
+        CreativeMemoryStore(creative_memory_path).record_episode_plan(plan)
+    return final_qa

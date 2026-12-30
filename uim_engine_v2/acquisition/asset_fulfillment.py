@@ -69,14 +69,15 @@ def load_verified_local_bundle(bundle_dir: Path) -> tuple[list[dict[str, Any]], 
     return verified, failures
 
 
-def _score_asset_match(asset: dict[str, Any], shot: dict[str, Any]) -> int:
-    text = f"{shot.get('description', '')} {shot.get('narrative_purpose', '')} {shot.get('primary_asset') or ''}".lower()
+def _score_asset_match(asset: dict[str, Any], shot: dict[str, Any], topic_context: str = "") -> int:
+    text = f"{topic_context} {shot.get('description', '')} {shot.get('narrative_purpose', '')} {shot.get('primary_asset') or ''}".lower()
     hay = f"{asset.get('file', '')} {asset.get('title', '')} {asset.get('subject_relevance', '')} {asset.get('asset_type', '')}".lower()
     score = 0
     if shot.get("primary_asset") and Path(str(shot["primary_asset"])).name == asset.get("file"):
         score += 10
+    stop = {"this", "that", "with", "from", "into", "over", "then", "than", "were", "have", "been", "their", "about", "which", "where", "there", "these", "those", "explain", "archival", "footage", "narrative", "beat", "show", "space", "history", "science", "historical", "photo", "image", "documentary", "ancient", "modern", "system", "world", "media"}
     for tok in set(w.strip(".,;:!?()[]'\"") for w in text.split()):
-        if len(tok) >= 4 and tok in hay:
+        if len(tok) >= 4 and tok not in stop and tok in hay:
             score += 1
     return score
 
@@ -120,11 +121,13 @@ def fulfill_plan_assets(
     unfulfilled_archival = 0
     used_files: dict[str, int] = {}
 
-    def _pick_best(candidates: list[dict[str, Any]], shot: dict[str, Any]) -> dict[str, Any]:
+    topic_ctx = str(plan.get("topic") or "")
+    def _pick_best(candidates: list[dict[str, Any]], shot: dict[str, Any], ch_title: str = "") -> dict[str, Any]:
+        ctx = f"{topic_ctx} {ch_title}".strip()
         return max(
             candidates,
             key=lambda a: (
-                _score_asset_match(a, shot) - used_files.get(str(a.get("file") or ""), 0) * 3,
+                _score_asset_match(a, shot, ctx) - used_files.get(str(a.get("file") or ""), 0) * 3,
                 -used_files.get(str(a.get("file") or ""), 0),
             ),
         )
@@ -139,9 +142,10 @@ def fulfill_plan_assets(
             if src_type in ("procedural_simulation", "ai_reconstruction", "editorial_graphic"):
                 # Still attach an optional verified reference plate if helpful for hybrid compositing
                 best_ref = None
+                ch_title = str(ch.get("title") or "")
                 if verified_pool:
-                    best_cand = _pick_best(verified_pool, sh)
-                    if _score_asset_match(best_cand, sh) > 0:
+                    best_cand = _pick_best(verified_pool, sh, ch_title)
+                    if _score_asset_match(best_cand, sh, f"{topic_ctx} {ch_title}") >= 1:
                         best_ref = best_cand
                         fn = str(best_ref.get("file") or "")
                         used_files[fn] = used_files.get(fn, 0) + 1
@@ -159,10 +163,11 @@ def fulfill_plan_assets(
                 procedural_count += 1
                 continue
 
-            # Archival / verified map must match a verified real source — never fabricate
+            # Archival / verified map must pass strict topic relevance — never silently substitute unrelated assets
+            ch_title = str(ch.get("title") or "")
             if verified_pool:
-                best = _pick_best(verified_pool, sh)
-                if _score_asset_match(best, sh) > 0 or tech == "archival_footage":
+                best = _pick_best(verified_pool, sh, ch_title)
+                if _score_asset_match(best, sh, f"{topic_ctx} {ch_title}") >= 1:
                     fn = str(best.get("file") or "")
                     used_files[fn] = used_files.get(fn, 0) + 1
                     by_shot[sid] = {

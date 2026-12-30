@@ -1,0 +1,109 @@
+"""Phase 4 Persistent Creative Memory Store (`uim.creative_memory.v1`).
+
+Records visual concepts, treatments, transitions, QA failures, and successful
+shot repairs across episodes on persistent storage so the studio avoids lazy
+visual repetition and learns from past visual defects.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from typing import Any
+
+
+class CreativeMemoryStore:
+    """JSON-backed persistent creative memory store."""
+
+    SCHEMA = "uim.creative_memory.v1"
+
+    def __init__(self, store_path: Path | None = None) -> None:
+        if store_path is None:
+            store_path = Path(__file__).resolve().parents[3] / "creative_memory.json"
+        self.store_path = Path(store_path)
+        self.data = self._load()
+
+    def _default(self) -> dict[str, Any]:
+        return {
+            "schema": self.SCHEMA,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "episodes": [],
+            "treatment_counts": {},
+            "transition_counts": {},
+            "qa_failures": [],
+            "successful_repairs": [],
+        }
+
+    def _load(self) -> dict[str, Any]:
+        if self.store_path.exists():
+            try:
+                raw = json.loads(self.store_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and raw.get("schema") == self.SCHEMA:
+                    return raw
+            except Exception:
+                pass
+        return self._default()
+
+    def save(self) -> Path:
+        self.store_path.parent.mkdir(parents=True, exist_ok=True)
+        self.data["updated_at"] = datetime.now(timezone.utc).isoformat()
+        tmp = self.store_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(self.store_path)
+        return self.store_path
+
+    def overused_treatments(self, threshold_ratio: float = 0.35) -> set[str]:
+        counts = self.data.get("treatment_counts") or {}
+        total = sum(int(v) for v in counts.values())
+        if total < 6:
+            return set()
+        return {k for k, v in counts.items() if (int(v) / total) >= threshold_ratio}
+
+    def record_episode_plan(self, plan: dict[str, Any]) -> None:
+        t_counts = self.data.setdefault("treatment_counts", {})
+        tr_counts = self.data.setdefault("transition_counts", {})
+        treatments_used: list[str] = []
+        for ch in plan.get("chapters") or []:
+            for sh in ch.get("shots") or []:
+                vb = sh.get("visual_brief") or {}
+                tr_name = str(vb.get("visual_treatment") or sh.get("treatment") or "")
+                if tr_name:
+                    t_counts[tr_name] = int(t_counts.get(tr_name, 0)) + 1
+                    treatments_used.append(tr_name)
+                trans = str((sh.get("transition") or {}).get("type") or "")
+                if trans:
+                    tr_counts[trans] = int(tr_counts.get(trans, 0)) + 1
+        self.data.setdefault("episodes", []).append({
+            "episode_id": str(plan.get("episode_id") or ""),
+            "topic": str(plan.get("topic") or ""),
+            "category": str(plan.get("category") or ""),
+            "shot_count": len(treatments_used),
+            "distinct_treatments": sorted(set(treatments_used)),
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        })
+        self.save()
+
+    def record_qa_repair(
+        self,
+        *,
+        episode_id: str,
+        shot_id: str,
+        defects: list[str],
+        old_treatment: str,
+        new_treatment: str,
+        resolved: bool,
+    ) -> None:
+        entry = {
+            "episode_id": episode_id,
+            "shot_id": shot_id,
+            "defects": list(defects),
+            "old_treatment": old_treatment,
+            "new_treatment": new_treatment,
+            "resolved": bool(resolved),
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.data.setdefault("qa_failures", []).append(entry)
+        if resolved:
+            self.data.setdefault("successful_repairs", []).append(entry)
+        self.save()

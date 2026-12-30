@@ -213,6 +213,10 @@ def dispatch_executable_shot_frame(
     secondary_plates: list[Image.Image] | None = None,
     badge_override: str | None = None,
     seed: int = 17,
+    geo_cache_dir: Path | None = None,
+    allow_geo_network: bool = True,
+    strict_unresolved: bool = False,
+    internal_3d_scale: float = 1.0,
 ) -> tuple[Image.Image, str, str]:
     """Phase 3.15 dispatcher routing a `uim.executable_scene_plan.v1` shot to existing renderers.
 
@@ -244,18 +248,22 @@ def dispatch_executable_shot_frame(
                 f"[threejs_isolated=true] threejs_scene_id='{scene_id_3d}' kept isolated; "
                 "rendered via CPU Phase 3.11 backend (zero rebuilt renderers)."
             )
+        scale = max(0.35, min(1.0, float(internal_3d_scale)))
+        rw = max(320, int(round(width * scale)))
+        rh = max(180, int(round(height * scale)))
+
+        def _finish_3d(im: Image.Image) -> Image.Image:
+            rgb = im.convert("RGB")
+            return rgb.resize((width, height), Image.Resampling.LANCZOS) if rgb.size != (width, height) else rgb
+
         if technique == "physical_simulation":
-            img = render_science_wave_field_3d(width=width, height=height, progress=progress, seed=seed)
-            return img.convert("RGB"), "phase311_science_wave_field_3d", note
+            return _finish_3d(render_science_wave_field_3d(width=rw, height=rh, progress=progress, seed=seed)), "phase311_science_wave_field_3d", note
         if scene_id_3d == "engineering" or "gear" in str(shot.get("description") or "").lower():
-            img = render_engineering_gear_3d(width=width, height=height, progress=progress, seed=seed)
-            return img.convert("RGB"), "phase311_engineering_gear_3d", note
+            return _finish_3d(render_engineering_gear_3d(width=rw, height=rh, progress=progress, seed=seed)), "phase311_engineering_gear_3d", note
         if scene_id_3d == "space" or "orbit" in str(shot.get("description") or "").lower():
-            img = render_space_planet_3d(width=width, height=height, progress=progress, seed=seed)
-            return img.convert("RGB"), "phase311_space_planet_3d", note
+            return _finish_3d(render_space_planet_3d(width=rw, height=rh, progress=progress, seed=seed)), "phase311_space_planet_3d", note
         if scene_id_3d == "science":
-            img = render_science_wave_field_3d(width=width, height=height, progress=progress, seed=seed)
-            return img.convert("RGB"), "phase311_science_wave_field_3d", note
+            return _finish_3d(render_science_wave_field_3d(width=rw, height=rh, progress=progress, seed=seed)), "phase311_science_wave_field_3d", note
         if primary_plate is not None:
             img = render_hybrid_cinematic_scene(
                 primary_plate,
@@ -268,7 +276,40 @@ def dispatch_executable_shot_frame(
             )
             return img.convert("RGB"), "phase311_hybrid_cinematic", note
 
-    # Archival, map, editorial_2d, and typography route directly to existing editorial renderer
+    # Phase 4 Visual Brief & Real Geographic Cartography Routing
+    visual_brief = shot.get("visual_brief")
+    if visual_brief:
+        from ..cinematic.visual_brief_renderer import UnresolvedVisualIntentError, render_visual_brief_frame
+        vb = dict(visual_brief)
+        if not strict_unresolved and vb.get("visual_treatment") == "archival_plate_composite" and primary_plate is None:
+            vb["require_verified_asset"] = False
+            vb["visual_treatment"] = "atmospheric_scene_plate"
+        img, vb_backend = render_visual_brief_frame(
+            brief=vb,
+            width=width,
+            height=height,
+            progress=progress,
+            primary_plate=primary_plate,
+            seed=seed,
+            geo_cache_dir=geo_cache_dir,
+            allow_geo_network=allow_geo_network,
+        )
+        return img.convert("RGB"), vb_backend, ""
+
+    if technique == "map":
+        from ..cinematic.geo_map_engine import render_real_geo_map_frame
+        img, _ = render_real_geo_map_frame(
+            width=width,
+            height=height,
+            progress=progress,
+            text=str(shot.get("description") or ""),
+            topic=str(shot.get("title") or shot.get("chapter_id") or ""),
+            cache_dir=geo_cache_dir,
+            allow_network=allow_geo_network,
+        )
+        return img.convert("RGB"), "geo_map_engine", ""
+
+    # Legacy fallback when no visual_brief is attached (preserves Phase 3.15/3.16 compatibility)
     badge = badge_override or (
         "VERIFIED ARCHIVE"
         if prov.get("source_type") == "archival_real"

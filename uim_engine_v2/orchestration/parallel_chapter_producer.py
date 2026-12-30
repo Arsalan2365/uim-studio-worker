@@ -120,7 +120,7 @@ def detect_optimal_workers(
 
 def _render_frame_worker(args: tuple[Any, ...]) -> tuple[int, bytes, str, str, float, Image.Image | None]:
     """Top-level picklable worker rendering one deterministic shot frame."""
-    fi, prog, shot, color_system, width, height, plate_path, seed, capture_keyframe = args
+    fi, prog, shot, color_system, width, height, plate_path, seed, capture_keyframe, geo_cache_dir, allow_geo_network, internal_3d_scale = args
     prim_img = None
     if plate_path and Path(plate_path).exists():
         prim_img = Image.open(plate_path).convert("RGB")
@@ -132,6 +132,9 @@ def _render_frame_worker(args: tuple[Any, ...]) -> tuple[int, bytes, str, str, f
         height=height,
         primary_plate=prim_img,
         seed=seed,
+        geo_cache_dir=Path(geo_cache_dir) if geo_cache_dir else None,
+        allow_geo_network=bool(allow_geo_network),
+        internal_3d_scale=float(internal_3d_scale),
     )
     arr = np.asarray(img, dtype=np.uint8)
     kf = img.copy() if capture_keyframe else None
@@ -151,6 +154,11 @@ def render_chapter_job(
     fps: int = 24,
     max_retries: int = 2,
     workers: int = 0,
+    incoming_tail_frame_path: Path | None = None,
+    geo_cache_dir: Path | None = None,
+    allow_geo_network: bool = True,
+    internal_3d_scale: float = 1.0,
+    enable_transitions: bool = True,
 ) -> dict[str, Any]:
     """Render one independent chapter locked to its real narration WAV with checkpointing."""
     out_dir = Path(out_dir)
@@ -227,12 +235,19 @@ def render_chapter_job(
             proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
             assert proc.stdin is not None
 
+            from ..cinematic.transition_director import render_transition_frame
+
             loaded_plates: dict[str, Image.Image] = {}
             keyframes: list[tuple[str, Image.Image]] = []
             dispatch_log: list[dict[str, Any]] = []
             total_frames = 0
             black_frames = 0
             deltas: list[float] = []
+            prev_shot_tail_img: Image.Image | None = None
+            if incoming_tail_frame_path and Path(incoming_tail_frame_path).exists():
+                prev_shot_tail_img = Image.open(incoming_tail_frame_path).convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+            last_rendered_img: Image.Image | None = None
+            transitions_rendered: list[dict[str, Any]] = []
 
             target_total_frames = max(2, int(round(wav_dur * fps)))
             frames_budget_left = target_total_frames
@@ -262,6 +277,15 @@ def render_chapter_job(
                     shot_seed = 101 + chapter_index * 31 + si * 7
                     mid_fi = n_frames // 2
 
+                    trans_meta = sh.get("transition") or {}
+                    trans_type = str(trans_meta.get("type") or "cross_dissolve")
+                    trans_dir = str(trans_meta.get("direction") or "left_to_right")
+                    trans_dur = float(trans_meta.get("duration_sec") or 0.0)
+                    trans_frames = int(round(trans_dur * fps)) if (enable_transitions and prev_shot_tail_img is not None and trans_type != "hard_cut") else 0
+                    trans_frames = min(trans_frames, max(0, n_frames // 3))
+                    if trans_frames > 0:
+                        transitions_rendered.append({"shot_id": sid, "type": trans_type, "frames": trans_frames})
+
                     # Use parallel worker pool for heavy CPU 3D/sim shots (fast 2D shots stay in-process to avoid IPC overhead)
                     is_heavy = sh.get("visual_technique") in ("scene_3d", "physical_simulation")
                     if pool is not None and is_heavy and n_frames >= 4:
@@ -269,19 +293,46 @@ def render_chapter_job(
                         for start_fi in range(0, n_frames, chunk_size):
                             end_fi = min(n_frames, start_fi + chunk_size)
                             tasks = [
-                                (fi, fi / max(1, n_frames - 1), sh, color_system, width, height, lp, shot_seed, fi == mid_fi)
+                                (
+                                    fi,
+                                    fi / max(1, n_frames - 1),
+                                    sh,
+                                    color_system,
+                                    width,
+                                    height,
+                                    lp,
+                                    shot_seed,
+                                    fi == mid_fi or fi == n_frames - 1 or fi < trans_frames,
+                                    str(geo_cache_dir) if geo_cache_dir else "",
+                                    allow_geo_network,
+                                    internal_3d_scale,
+                                )
                                 for fi in range(start_fi, end_fi)
                             ]
                             for fi, raw_bytes, b_used, d_note, f_mean, kf in pool.map(_render_frame_worker, tasks):
                                 backend_used, dispatch_note = b_used, d_note
+                                if trans_frames > 0 and fi < trans_frames and prev_shot_tail_img is not None and kf is not None:
+                                    blended = render_transition_frame(
+                                        prev_shot_tail_img,
+                                        kf,
+                                        transition_type=trans_type,
+                                        progress=(fi + 1) / float(trans_frames + 1),
+                                        direction=trans_dir,
+                                    )
+                                    arr = np.asarray(blended, dtype=np.uint8)
+                                    raw_bytes = arr.tobytes()
+                                    f_mean = float(arr.mean())
+                                else:
+                                    arr = np.frombuffer(raw_bytes, dtype=np.uint8).reshape((height, width, 3))
                                 if f_mean < 4.0:
                                     black_frames += 1
-                                arr = np.frombuffer(raw_bytes, dtype=np.uint8).reshape((height, width, 3))
                                 if prev_arr is not None:
                                     deltas.append(float(np.abs(arr.astype(np.int16) - prev_arr.astype(np.int16)).mean()))
                                 prev_arr = arr.copy()
-                                if kf is not None:
+                                if fi == mid_fi and kf is not None:
                                     keyframes.append((f"{sid} ({backend_used})", kf))
+                                if fi == n_frames - 1 and kf is not None:
+                                    last_rendered_img = kf
                                 proc.stdin.write(raw_bytes)
                                 total_frames += 1
                     else:
@@ -295,7 +346,18 @@ def render_chapter_job(
                                 height=height,
                                 primary_plate=prim_img,
                                 seed=shot_seed,
+                                geo_cache_dir=geo_cache_dir,
+                                allow_geo_network=allow_geo_network,
+                                internal_3d_scale=internal_3d_scale,
                             )
+                            if trans_frames > 0 and fi < trans_frames and prev_shot_tail_img is not None:
+                                img = render_transition_frame(
+                                    prev_shot_tail_img,
+                                    img,
+                                    transition_type=trans_type,
+                                    progress=(fi + 1) / float(trans_frames + 1),
+                                    direction=trans_dir,
+                                )
                             arr = np.asarray(img, dtype=np.uint8)
                             if float(arr.mean()) < 4.0:
                                 black_frames += 1
@@ -304,8 +366,11 @@ def render_chapter_job(
                             prev_arr = arr
                             if fi == mid_fi:
                                 keyframes.append((f"{sid} ({backend_used})", img.copy()))
+                            if fi == n_frames - 1:
+                                last_rendered_img = img.copy()
                             proc.stdin.write(arr.tobytes())
                             total_frames += 1
+                    prev_shot_tail_img = last_rendered_img
 
                     dispatch_log.append({
                         "shot_id": sid,
@@ -324,6 +389,10 @@ def render_chapter_job(
             rc = proc.wait()
             if rc != 0:
                 raise RuntimeError(f"FFmpeg exited with code {rc}")
+
+            tail_path = out_dir / f"{chapter_id}_tail.png"
+            if last_rendered_img is not None:
+                last_rendered_img.save(tail_path)
 
             # Contact sheet per chapter
             cs_path = out_dir / f"{chapter_id}_contact_sheet.png"
@@ -361,6 +430,8 @@ def render_chapter_job(
                 "audio_duration_sec": round(wav_dur, 3),
                 "srt_path": str(srt_path),
                 "contact_sheet_path": str(cs_path),
+                "tail_frame_path": str(tail_path) if last_rendered_img is not None else None,
+                "transitions_rendered": transitions_rendered,
                 "frames_written": total_frames,
                 "black_frames": black_frames,
                 "mean_frame_delta": round(sum(deltas) / max(1, len(deltas)), 3),
@@ -426,8 +497,33 @@ def assemble_chapters(
     drift = abs(v_dur - a_dur)
     loudness = _probe_loudness(final_mp4)
 
+    # Merge episode-wide SRT subtitles with cumulative chapter offsets
+    merged_srt = out_dir / f"{episode_id}_final.srt"
+    merged_lines: list[str] = []
+    cue_num = 1
+    offset_sec = 0.0
+    for q in ordered:
+        ch_srt = Path(q.get("srt_path") or "")
+        if ch_srt.exists():
+            blocks = [b.strip() for b in ch_srt.read_text(encoding="utf-8").split("\n\n") if b.strip()]
+            for blk in blocks:
+                blines = blk.splitlines()
+                if len(blines) >= 3 and "-->" in blines[1]:
+                    parts = blines[1].split("-->")
+                    def _parse_ts(ts: str) -> float:
+                        hms, ms = ts.strip().replace(".", ",").split(",")
+                        hh, mm, ss = [int(x) for x in hms.split(":")]
+                        return hh * 3600.0 + mm * 60.0 + ss + int(ms) / 1000.0
+                    t0_s = _parse_ts(parts[0]) + offset_sec
+                    t1_s = _parse_ts(parts[1]) + offset_sec
+                    merged_lines.extend([str(cue_num), f"{_fmt_srt_time(t0_s)} --> {_fmt_srt_time(t1_s)}", *blines[2:], ""])
+                    cue_num += 1
+        offset_sec += float(q.get("audio_duration_sec") or (q.get("streams") or {}).get("video_dur") or 0.0)
+    merged_srt.write_text("\n".join(merged_lines), encoding="utf-8")
+
     qa = {
         "schema": "uim.phase316_final_assembly_qa.v1",
+        "merged_srt_path": str(merged_srt),
         "episode_id": episode_id,
         "status": "PASS" if (streams.get("has_video") and streams.get("has_audio") and drift < 0.5) else "FAIL",
         "final_mp4_path": str(final_mp4),
