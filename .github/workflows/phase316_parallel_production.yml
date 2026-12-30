@@ -16,6 +16,9 @@ on:
         required: true
         default: "narration_wavs"
 
+permissions:
+  contents: read
+
 jobs:
   plan-and-test:
     name: "1. Regression Tests & Export Plan"
@@ -25,8 +28,8 @@ jobs:
       chapters_json: ${{ steps.export.outputs.chapters_json }}
       episode_id: ${{ steps.export.outputs.episode_id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Install Python deps
@@ -42,7 +45,7 @@ jobs:
           EP_ID=$(python3 -c 'import json; print(json.load(open("out_plan/executable_scene_plan.json"))["episode_id"])')
           echo "chapters_json=${CHAPS}" >> "$GITHUB_OUTPUT"
           echo "episode_id=${EP_ID}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: phase316-plan
           path: out_plan/executable_scene_plan.json
@@ -59,15 +62,15 @@ jobs:
       matrix:
         chapter: ${{ fromJSON(needs.plan-and-test.outputs.chapters_json) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Install FFmpeg & Python deps
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           pip install -r requirements.txt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: phase316-plan
           path: out_plan
@@ -81,7 +84,7 @@ jobs:
             --bundle-dir "${{ github.event.inputs.bundle_dir }}" \
             --out-dir "out_chapters/${{ matrix.chapter.chapter_id }}" \
             --width 1920 --height 1080 --fps 24
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: "phase316-chapter-${{ matrix.chapter.chapter_id }}"
           path: "out_chapters/${{ matrix.chapter.chapter_id }}/"
@@ -93,15 +96,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Install FFmpeg & Python deps
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           pip install -r requirements.txt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: "phase316-chapter-*"
           path: all_chapters
@@ -112,7 +115,7 @@ jobs:
             --chapters-dir all_chapters \
             --episode-id "${{ needs.plan-and-test.outputs.episode_id }}" \
             --out-dir out_final
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: phase316-final-mp4
           path: out_final/

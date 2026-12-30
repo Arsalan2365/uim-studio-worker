@@ -10,6 +10,9 @@ on:
       - ".github/workflows/uim_v2_poc_render.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   render-v2-poc:
     runs-on: ubuntu-latest
@@ -18,7 +21,7 @@ jobs:
       image: ghcr.io/arsalan2365/uim-vintage:latest
     steps:
       - name: Checkout v2/dev
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: v2/dev
 
@@ -145,7 +148,7 @@ jobs:
           PY
 
       - name: Upload temporary Charon audio artifact (3-day retention)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: uim-v2-poc-audio
           path: |
@@ -191,7 +194,7 @@ jobs:
           echo "SHEET_OK ${DUR}"
 
       - name: Upload V2 Milestone 2.3 Remotion POC artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: uim-v2-remotion-poc-m23
           path: |

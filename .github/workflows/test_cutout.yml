@@ -167,7 +167,7 @@ jobs:
           ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,duration,nb_frames -of default=noprint_wrappers=1 /tmp/cutout_smoke/curie_cutout_test_8s.mp4
 
       - name: Upload 8s MP4 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: curie-cutout-test-8s
           path: /tmp/cutout_smoke/curie_cutout_test_8s.mp4

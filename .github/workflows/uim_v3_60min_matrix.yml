@@ -28,6 +28,9 @@ on:
         default: "false"
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -36,9 +39,9 @@ jobs:
       chapters: ${{ steps.build_plan.outputs.chapters }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Install Python deps
@@ -60,7 +63,7 @@ jobs:
           CHAPTERS=$(cat /tmp/uim_60min_work/chapters_json.txt)
           echo "chapters=${CHAPTERS}" >> "$GITHUB_OUTPUT"
       - name: Upload blueprint & ledger state
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: uim-60min-blueprint
           path: |
@@ -80,9 +83,9 @@ jobs:
         chapter_id: ${{ fromJSON(needs.plan.outputs.chapters) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Install FFmpeg, fonts & Playwright Chromium
@@ -92,7 +95,7 @@ jobs:
           pip install -q pillow numpy requests google-genai playwright
           python -m playwright install --with-deps chromium
       - name: Download blueprint & ledger
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: uim-60min-blueprint
           path: /tmp/uim_60min_work
@@ -112,7 +115,7 @@ jobs:
             --chapter-id "${{ matrix.chapter_id }}" \
             $RESUME_FLAG
       - name: Upload chapter artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: chapter-${{ matrix.chapter_id }}
           path: |
@@ -126,9 +129,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Install FFmpeg & deps
@@ -136,12 +139,12 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
           pip install -q pillow numpy requests google-api-python-client google-auth
       - name: Download blueprint
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: uim-60min-blueprint
           path: /tmp/uim_60min_work
       - name: Download all chapter artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: chapter-*
           path: /tmp/uim_60min_work/chapters_in
@@ -159,7 +162,7 @@ jobs:
             --chapters-in /tmp/uim_60min_work/chapters_in \
             --out-mp4 /tmp/uim_60min_work/final_out/uim_60min_final.mp4
       - name: Upload final 60-min video + publish pack
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: uim-60min-final
           path: |

@@ -19,6 +19,9 @@ on:
         required: true
         default: "300"
 
+permissions:
+  contents: read
+
 jobs:
   plan:
     name: "1. Autonomous Plan (Centralized API)"
@@ -29,8 +32,7 @@ jobs:
     outputs:
       chapter_ids: ${{ steps.extract.outputs.chapter_ids }}
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Run unit tests (Phase 3.8.x + Phase 3.9.x)
         run: |
           python3 -m unittest \
@@ -62,7 +64,7 @@ jobs:
           echo "Chapter matrix: ${IDS}"
 
       - name: Upload canonical plan bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: phase39-plan-bundle
           path: out_plan/
@@ -81,10 +83,9 @@ jobs:
       matrix:
         chapter_id: ${{ fromJSON(needs.plan.outputs.chapter_ids) }}
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Download canonical plan bundle
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: phase39-plan-bundle
           path: out_plan/
@@ -98,7 +99,7 @@ jobs:
             --width 1920 --height 1080 --fps 24
 
       - name: Upload chapter MP4 and QA receipt
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: phase39-chapter-${{ matrix.chapter_id }}
           path: out_ch_${{ matrix.chapter_id }}/
@@ -112,16 +113,15 @@ jobs:
     container:
       image: ghcr.io/arsalan2365/uim-vintage:latest
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Download canonical plan bundle
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: phase39-plan-bundle
           path: out_plan/
 
       - name: Download all rendered chapters
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: phase39-chapter-*
           path: out_chapters/
@@ -140,7 +140,7 @@ jobs:
 
       - name: Upload final documentary, contact sheet & QA reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: phase39-final-documentary
           path: |

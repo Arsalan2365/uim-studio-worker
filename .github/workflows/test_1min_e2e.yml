@@ -3,6 +3,9 @@ name: Test 1-Min Multi-Beat Cutout + Voice E2E
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   e2e-1min:
     runs-on: ubuntu-latest
@@ -451,7 +454,7 @@ jobs:
           PY
 
       - name: Upload 1-min MP4 + camera_ledger.json + probe sheet artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: uim-1min-e2e-bundle
           path: |

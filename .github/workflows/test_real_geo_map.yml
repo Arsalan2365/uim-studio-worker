@@ -3,15 +3,17 @@ name: UIM Real Geo Map Test
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   render-geo-map:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
 
@@ -22,7 +24,7 @@ jobs:
         run: python3 uim_v2/04_real_geo_map.py --cache-dir /tmp/geo_cache --out real_geo_map_showcase.jpg
 
       - name: Upload showcase artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: real-geo-map-showcase
           path: real_geo_map_showcase.jpg

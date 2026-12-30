@@ -111,7 +111,7 @@ jobs:
         chapter: ${{ fromJson(needs.plan_matrix.outputs.chapters) }}
     steps:
       - name: Cache deps and models
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cache/pip
@@ -136,7 +136,7 @@ jobs:
           [ -s "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx" -o "$HOME/.cache/uim_kokoro/kokoro-v1.0.onnx"
           [ -s "$HOME/.cache/uim_kokoro/voices-v1.0.bin" ] || curl -sL "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin" -o "$HOME/.cache/uim_kokoro/voices-v1.0.bin"
       - name: Cache rembg models
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /opt/uim_models/rembg
           key: uim-rembg-v1-isnet-birefnet-u2netp
