@@ -275,6 +275,51 @@ class TestPhase4UnifiedStudio(unittest.TestCase):
         top_band = arr[:80, :, :]
         self.assertGreater(int(top_band.max()), 150)
 
+    def test_wrap_text_auxiliary_cleanup_and_preservation(self) -> None:
+        from PIL import Image, ImageDraw
+        from uim_engine_v2.cinematic.visual_brief_renderer import _DANGLING_TRAILING_WORDS, _font, _wrap_text
+
+        img = Image.new("RGB", (1920, 1080), (0, 0, 0))
+        draw = ImageDraw.Draw(img)
+
+        # 1. Truncated callout across multiple resolutions must fill lines properly and never end in dangling aux/prep
+        phrases = [
+            "01 · The Antikythera mechanism is an ancient Greek hand-powered orrery built to predict eclipses",
+            "mRNA ribosomes synthesize SARS-CoV-2 spike glycoproteins along the endoplasmic reticulum membrane",
+            "The 1815 stratospheric eruption of Mount Tambora triggered the Year Without a Summer across Europe",
+            "James Webb Space Telescope infrared detectors were calibrated while orbiting Lagrange Point L2",
+        ]
+        for width in (640, 1280, 1920):
+            f = _font(max(14, int(width * 0.015)), bold=True)
+            box_w = int(width * 0.30)
+            for phrase in phrases:
+                lines = _wrap_text(draw, phrase, f, box_w, max_lines=2)
+                self.assertTrue(1 <= len(lines) <= 2, f"bad line count for {width}px: {lines}")
+                last_word = lines[-1].split()[-1].lower().strip(".,;:-")
+                self.assertNotIn(
+                    last_word,
+                    _DANGLING_TRAILING_WORDS,
+                    f"dangling ending {last_word!r} in {lines!r} at {width}px",
+                )
+
+        # 2. Exact line-fill regression for max_lines=2 (must not stop after 1 word on line 2)
+        f_med = _font(20, bold=True)
+        lines_2 = _wrap_text(
+            draw,
+            "01 · The Antikythera mechanism is an ancient Greek hand-powered orrery",
+            f_med,
+            390,
+            max_lines=2,
+        )
+        self.assertEqual(len(lines_2), 2)
+        self.assertGreaterEqual(len(lines_2[1].split()), 2)
+
+        # 3. Non-truncated valid sentences ending with auxiliaries must keep their ending words intact
+        f_small = _font(16, bold=True)
+        for intact in ("What it actually is", "Where the fleet was", "How stable they are"):
+            out = _wrap_text(draw, intact, f_small, 900, max_lines=2)
+            self.assertEqual(" ".join(out), intact)
+
 
 if __name__ == "__main__":
     unittest.main()

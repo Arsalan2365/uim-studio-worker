@@ -78,33 +78,66 @@ def _fit_font(
     return _font(min_size, bold=bold, serif=serif)
 
 
-def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int, max_lines: int = 3) -> list[str]:
+_DANGLING_TRAILING_WORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with",
+    "from", "into", "onto", "over", "under", "as", "is", "are", "was",
+    "were", "be", "been", "being", "and", "or", "but", "nor", "that",
+    "which", "who", "whom", "whose", "why", "how", "where", "when",
+    "while", "its", "their", "this", "these", "those", "has", "have",
+    "had", "can", "could", "will", "would", "shall", "should", "may",
+    "might", "not",
+})
+
+
+def _wrap_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    max_width: int,
+    max_lines: int = 3,
+) -> list[str]:
     words = text.split()
+    if not words or max_lines <= 0:
+        return []
     lines: list[str] = []
     cur = ""
-    for w in words:
+    consumed = 0
+    for idx, w in enumerate(words):
         cand = f"{cur} {w}".strip()
         tb = draw.textbbox((0, 0), cand, font=font)
         if (tb[2] - tb[0]) <= max_width or not cur:
             cur = cand
+            consumed = idx + 1
         else:
-            lines.append(cur)
-            cur = w
             if len(lines) >= max_lines - 1:
                 break
+            lines.append(cur)
+            cur = w
+            consumed = idx + 1
     if cur:
         lines.append(cur)
     if len(lines) > max_lines:
         lines = lines[:max_lines]
-    if lines:
-        dangling = {"a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from", "and", "or", "is", "are", "was", "were"}
-        last_words = lines[-1].split()
-        while len(last_words) > 1 and last_words[-1].lower().strip(".,;:") in dangling:
-            last_words.pop()
-        if len(last_words) == 1 and last_words[0].lower().strip(".,;:") in dangling and len(lines) > 1:
-            lines.pop()
-        else:
-            lines[-1] = " ".join(last_words)
+        truncated = True
+    else:
+        truncated = consumed < len(words)
+
+    # Strip dangling trailing articles/prepositions/auxiliaries ONLY when wrapping
+    # actually truncated the source text. Complete phrases that fit within max_lines
+    # keep their valid ending words intact (e.g. "what it is").
+    if truncated and lines:
+        while lines:
+            last_words = lines[-1].split()
+            while last_words and last_words[-1].lower().strip(".,;:-") in _DANGLING_TRAILING_WORDS:
+                last_words.pop()
+            if last_words:
+                lines[-1] = " ".join(last_words).rstrip(" ,;:-")
+                break
+            if len(lines) > 1:
+                lines.pop()
+            else:
+                lines[-1] = words[0]
+                break
     return lines
 
 
