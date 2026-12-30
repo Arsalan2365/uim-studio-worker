@@ -928,6 +928,256 @@ def _draw_cartographic_atlas_motif(
     od.text((x0 + 18, bot - 26), badge, font=bf, fill=(*accent, 245))
 
 
+
+
+def _draw_tectonic_plate_boundary_motif(
+    od: ImageDraw.ImageDraw,
+    left_x: int,
+    right_x: int,
+    cy: int,
+    body_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated lithospheric subduction / convergence boundary with mantle convection and seismic focus."""
+    w = max(240, right_x - left_x)
+    h = max(220, int(body_h * 0.78))
+    y_top = cy - h // 2
+    y_bot = cy + h // 2
+    shift = int((p - 0.5) * 24)
+
+    # Lower glowing asthenosphere mantle band
+    mantle_y = cy + int(h * 0.10)
+    od.rounded_rectangle([(left_x, mantle_y), (right_x, y_bot)], radius=10, fill=(58, 26, 22, 210), outline=(*accent, 140), width=2)
+
+    # Animated mantle convection arcs
+    for ci, cx_frac in enumerate((0.28, 0.72)):
+        ccx = left_x + int(w * cx_frac)
+        ccy = mantle_y + int((y_bot - mantle_y) * 0.55)
+        rx_c = int(w * 0.16)
+        ry_c = max(22, int((y_bot - mantle_y) * 0.34))
+        od.ellipse([(ccx - rx_c, ccy - ry_c), (ccx + rx_c, ccy + ry_c)], outline=(*accent, 165), width=2)
+        ang = p * math.pi * 2.0 * (1 if ci == 0 else -1)
+        px = ccx + math.cos(ang) * rx_c
+        py = ccy + math.sin(ang) * ry_c
+        od.ellipse([(px - 6, py - 6), (px + 6, py + 6)], fill=(*accent, 245))
+
+    # Left subducting oceanic lithosphere diving downward
+    trench_x = left_x + int(w * 0.48) + shift // 2
+    crust_y = cy - int(h * 0.08)
+    ocean_poly = [
+        (left_x, crust_y),
+        (trench_x, crust_y),
+        (trench_x + int(w * 0.22), y_bot - 14),
+        (trench_x + int(w * 0.14), y_bot - 6),
+        (trench_x - 16, crust_y + 38),
+        (left_x, crust_y + 38),
+    ]
+    od.polygon(ocean_poly, fill=(36, 62, 86, 235), outline=(*secondary, 230))
+
+    # Right overriding continental lithosphere with uplifted mountain ridge
+    cont_poly = [
+        (trench_x + 8, crust_y - 4),
+        (trench_x + int(w * 0.14), crust_y - int(h * 0.24)),
+        (trench_x + int(w * 0.24), crust_y - int(h * 0.14)),
+        (right_x, crust_y - int(h * 0.10)),
+        (right_x, crust_y + 52),
+        (trench_x + 18, crust_y + 44),
+    ]
+    od.polygon(cont_poly, fill=(48, 56, 68, 240), outline=(*ink, 220))
+
+    # Animated seismic focus pulses along subduction interface
+    fx = trench_x + int(w * 0.08)
+    fy = crust_y + int(h * 0.22)
+    for ri in range(3):
+        frac = (p + ri * 0.33) % 1.0
+        rr = 10 + int(frac * 54)
+        alpha = max(35, int(235 * (1.0 - frac)))
+        od.ellipse([(fx - rr, fy - rr), (fx + rr, fy + rr)], outline=(*accent, alpha), width=2)
+    od.ellipse([(fx - 6, fy - 6), (fx + 6, fy + 6)], fill=(*accent, 255))
+
+    # Convergence velocity arrows
+    ay = crust_y - int(h * 0.28)
+    od.line([(left_x + 28, ay), (trench_x - 36, ay)], fill=(*secondary, 230), width=3)
+    od.polygon([(trench_x - 24, ay), (trench_x - 40, ay - 7), (trench_x - 40, ay + 7)], fill=(*secondary, 240))
+    od.line([(right_x - 28, ay), (trench_x + 48, ay)], fill=(*accent, 230), width=3)
+    od.polygon([(trench_x + 36, ay), (trench_x + 52, ay - 7), (trench_x + 52, ay + 7)], fill=(*accent, 240))
+
+    lf = _font(13, bold=True, mono=True)
+    od.text((left_x + 12, crust_y + 10), "OCEANIC PLATE", font=lf, fill=(*ink, 230))
+    od.text((right_x - 165, crust_y + 14), "CONTINENTAL CRUST", font=lf, fill=(*ink, 230))
+    od.text((left_x + 14, y_bot - 26), "ASTHENOSPHERE CONVECTION", font=lf, fill=(*accent, 220))
+
+
+def _draw_radiant_energy_conversion_motif(
+    od: ImageDraw.ImageDraw,
+    left_x: int,
+    right_x: int,
+    cy: int,
+    body_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated radiant/photon energy capture into layered conversion chamber and output carriers."""
+    w = max(240, right_x - left_x)
+    h = max(220, int(body_h * 0.76))
+    cx = (left_x + right_x) // 2
+
+    # Central reaction / chloroplast / conversion chamber (layered thylakoid-like stacks)
+    ch_w = int(w * 0.42)
+    ch_h = int(h * 0.56)
+    ch_box = (cx - ch_w // 2, cy - ch_h // 2, cx + ch_w // 2, cy + ch_h // 2)
+    od.rounded_rectangle(ch_box, radius=28, fill=(20, 48, 42, 230), outline=(*secondary, 230), width=3)
+
+    # Stacked internal reaction membranes
+    for si in range(4):
+        sy = ch_box[1] + 24 + si * ((ch_h - 48) // 3)
+        od.rounded_rectangle([(ch_box[0] + 24, sy - 10), (ch_box[2] - 24, sy + 10)], radius=8, fill=(32, 82, 68, 225), outline=(*accent, 190), width=2)
+        pulse_x = ch_box[0] + 30 + int(((p + si * 0.22) % 1.0) * max(20, ch_w - 60))
+        od.ellipse([(pulse_x - 6, sy - 6), (pulse_x + 6, sy + 6)], fill=(*accent, 250))
+
+    # Incoming photon wave rays from top-left
+    for ri in range(3):
+        ry0 = cy - h // 2 + 12 + ri * 24
+        pts = []
+        for k in range(18):
+            t = k / 17.0
+            px = left_x + 12 + t * (ch_box[0] - left_x - 16)
+            py = ry0 + t * (cy - ry0 - 18 + ri * 18) + math.sin(t * 14.0 - p * 12.0 + ri) * 7.0
+            pts.append((px, py))
+        od.line(pts, fill=(*accent, 235), width=3)
+
+    # Outgoing energy / molecular carrier streams to right
+    for oi, (oy_off, lbl) in enumerate([(-int(h * 0.20), "ENERGY OUTPUT"), (int(h * 0.20), "STORED CARRIERS")]):
+        oy = cy + oy_off
+        od.line([(ch_box[2] + 8, oy), (right_x - 18, oy)], fill=(*secondary, 220), width=3)
+        dot_x = ch_box[2] + 12 + int(((p + oi * 0.45) % 1.0) * max(20, right_x - ch_box[2] - 34))
+        od.ellipse([(dot_x - 7, oy - 7), (dot_x + 7, oy + 7)], fill=(*secondary, 255))
+        od.text((ch_box[2] + 14, oy - 22), lbl, font=_font(12, bold=True, mono=True), fill=(*ink, 225))
+
+    lf = _font(13, bold=True, mono=True)
+    od.text((left_x + 10, cy - h // 2 - 4), "RADIANT INPUT", font=lf, fill=(*accent, 235))
+    od.text((ch_box[0] + 22, ch_box[3] + 10), "CONVERSION CORE", font=lf, fill=(*ink, 225))
+
+
+def _draw_mechanical_press_diffusion_motif(
+    od: ImageDraw.ImageDraw,
+    left_x: int,
+    right_x: int,
+    cy: int,
+    body_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated screw-press platen + movable-type matrix bed + expanding reproduction network."""
+    w = max(240, right_x - left_x)
+    h = max(220, int(body_h * 0.78))
+    press_x0 = left_x + 14
+    press_x1 = left_x + int(w * 0.48)
+    press_cx = (press_x0 + press_x1) // 2
+    y_top = cy - h // 2 + 12
+    y_bot = cy + h // 2 - 12
+
+    # Press frame uprights & crossbeam
+    od.rectangle([(press_x0, y_top), (press_x0 + 14, y_bot)], fill=(54, 48, 42, 240), outline=(*accent, 200), width=2)
+    od.rectangle([(press_x1 - 14, y_top), (press_x1, y_bot)], fill=(54, 48, 42, 240), outline=(*accent, 200), width=2)
+    od.rectangle([(press_x0, y_top), (press_x1, y_top + 18)], fill=(64, 56, 48, 245), outline=(*accent, 220), width=2)
+
+    # Animated platen descending onto type bed
+    stroke = int(abs(math.sin(p * math.pi)) * (h * 0.20))
+    platen_y = y_top + 56 + stroke
+    od.line([(press_cx, y_top + 18), (press_cx, platen_y)], fill=(*accent, 240), width=8)
+    od.rounded_rectangle([(press_x0 + 24, platen_y), (press_x1 - 24, platen_y + 22)], radius=5, fill=(*accent, 225), outline=(*ink, 230), width=2)
+
+    # Type matrix bed with grid cells
+    bed_y = y_bot - 56
+    od.rounded_rectangle([(press_x0 + 18, bed_y), (press_x1 - 18, bed_y + 34)], radius=6, fill=(28, 34, 46, 240), outline=(*secondary, 225), width=2)
+    for gi in range(6):
+        gx = press_x0 + 28 + gi * max(12, (press_x1 - press_x0 - 64) // 6)
+        od.rectangle([(gx, bed_y + 8), (gx + 9, bed_y + 24)], fill=(*ink, 210))
+
+    # Expanding diffusion network on the right half
+    net_cx = press_x1 + int((right_x - press_x1) * 0.52)
+    net_cy = cy
+    max_r = min(int((right_x - press_x1) * 0.42), int(h * 0.40))
+    od.ellipse([(net_cx - 14, net_cy - 14), (net_cx + 14, net_cy + 14)], fill=(*accent, 245))
+    n_nodes = 6
+    for ni in range(n_nodes):
+        ang = (ni / n_nodes) * math.pi * 2.0 + p * 0.4
+        reach = max_r * (0.45 + 0.50 * min(1.0, p * 1.3 - ni * 0.08))
+        if reach <= 10:
+            continue
+        nx = net_cx + math.cos(ang) * reach
+        ny = net_cy + math.sin(ang) * reach
+        od.line([(net_cx, net_cy), (nx, ny)], fill=(*secondary, 200), width=2)
+        od.ellipse([(nx - 8, ny - 8), (nx + 8, ny + 8)], fill=(24, 34, 48, 245), outline=(*secondary, 240), width=2)
+
+    lf = _font(12, bold=True, mono=True)
+    od.text((press_x0 + 18, y_bot - 14), "MATRIX & PLATEN", font=lf, fill=(*accent, 230))
+    od.text((press_x1 + 18, y_bot - 14), "DIFFUSION NETWORK", font=lf, fill=(*secondary, 230))
+
+
+def _draw_wave_field_radiation_motif(
+    od: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    max_r: float,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated rotating dipole magnetic field + swept radiation beam + synchronized pulse waveform."""
+    r = max(72.0, float(max_r))
+    tilt = -0.55 + math.sin(p * math.pi * 2.0) * 0.42
+
+    # Dipole magnetic field loops
+    for side in (-1, 1):
+        for scale in (0.55, 0.90):
+            pts = []
+            for k in range(25):
+                t = (k / 24.0) * math.pi
+                lx = side * math.sin(t) ** 2 * r * scale * 1.15
+                ly = math.cos(t) * r * scale * 0.95
+                rx = lx * math.cos(tilt) - ly * math.sin(tilt)
+                ry = lx * math.sin(tilt) + ly * math.cos(tilt)
+                pts.append((cx + rx, cy + ry))
+            od.line(pts, fill=(*secondary, 175), width=2)
+
+    # Swept polar emission cones
+    beam_len = r * 1.25
+    for sign in (-1, 1):
+        bx = cx + math.sin(tilt) * beam_len * sign
+        by = cy - math.cos(tilt) * beam_len * sign
+        perp_x = math.cos(tilt) * 26
+        perp_y = math.sin(tilt) * 26
+        od.polygon([(cx, cy), (bx - perp_x, by - perp_y), (bx + perp_x, by + perp_y)], fill=(*accent, 88), outline=(*accent, 210))
+
+    # Central compact emitter core
+    od.ellipse([(cx - 18, cy - 18), (cx + 18, cy + 18)], fill=(*ink, 250), outline=(*accent, 255), width=3)
+
+    # Bottom synchronized pulse waveform trace
+    wy = int(cy + r * 0.92)
+    wx0 = int(cx - r * 1.10)
+    wx1 = int(cx + r * 1.10)
+    wave_pts = []
+    for k in range(44):
+        t = k / 43.0
+        x = wx0 + t * (wx1 - wx0)
+        phase = ((t * 3.0 - p * 2.0) % 1.0)
+        spike = math.exp(-((phase - 0.5) * 16.0) ** 2) * 26.0
+        wave_pts.append((x, wy - spike))
+    od.line([(wx0, wy), (wx1, wy)], fill=(*secondary, 120), width=1)
+    od.line(wave_pts, fill=(*accent, 240), width=3)
+    od.text((wx0, wy + 8), "PERIODIC RADIATION PULSE", font=_font(12, bold=True, mono=True), fill=(*secondary, 225))
+
+
 def render_visual_brief_frame(
     *,
     brief: dict[str, Any],
@@ -1022,7 +1272,15 @@ def render_visual_brief_frame(
         left_x = pad_x + 12
         right_x = int(width * 0.56)
 
-        if motif == "hydraulic_chamber":
+        if motif == "tectonic_plate_boundary":
+            _draw_tectonic_plate_boundary_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "radiant_energy_conversion":
+            _draw_radiant_energy_conversion_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "mechanical_press_diffusion":
+            _draw_mechanical_press_diffusion_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "wave_field_radiation":
+            _draw_wave_field_radiation_motif(od, cx, cy, max_r, p, accent, secondary, ink)
+        elif motif == "hydraulic_chamber":
             _draw_hydraulic_chamber_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
         elif motif == "gravitational_collapse":
             _draw_gravitational_collapse_motif(od, cx, cy, max_r, p, accent, secondary, ink)
@@ -1223,21 +1481,38 @@ def render_visual_brief_frame(
                 od.ellipse([(px - 5, ay0 - 5), (px + 5, ay0 + 5)], fill=(*ink, 255))
 
     elif treatment == "scale_comparison_graphic":
-        # Animated proportional scale rings / orbital comparison
-        cy = body_top + int(body_h * 0.50)
-        radii = [int(body_h * 0.14), int(body_h * 0.25), int(body_h * 0.37)]
-        xs = [int(width * 0.22), int(width * 0.48), int(width * 0.77)]
+        # Animated proportional scale rings with baseline ticks, connecting rails, and circle-clamped wrapped labels
+        cy = body_top + int(body_h * 0.46)
+        radii = [int(body_h * 0.15), int(body_h * 0.25), int(body_h * 0.36)]
+        xs = [int(width * 0.22), int(width * 0.49), int(width * 0.77)]
+        base_y = min(safe_bottom - 24, cy + radii[2] + 34)
+        od.line([(xs[0] - radii[0], base_y), (xs[2] + radii[2], base_y)], fill=(*ink, 120), width=2)
+        for tx in range(xs[0] - radii[0], xs[2] + radii[2] + 1, 64):
+            od.line([(tx, base_y - 6), (tx, base_y + 6)], fill=(*secondary, 110), width=1)
+        # Connecting dashed comparison rails between rings
+        for j in range(2):
+            od.line([(xs[j] + radii[j] + 8, cy), (xs[j + 1] - radii[j + 1] - 8, cy)], fill=(*accent, 145), width=2)
+        sec_ents = list(brief.get("secondary_entities") or [])
+        _raw_pool = [shorten_semantic_phrase(x, 22) for x in (sec_ents + nodes + [str(brief.get("primary_subject") or "")]) if x]
+        fallback_pool = [x for x in _raw_pool if x.upper() not in {"MECHANISM REVEAL", "COSMIC SCALE", "QUANTITATIVE SCALE", "THESIS STATEMENT", "ARCHIVAL EVIDENCE"}]
+        default_tiers = ["Baseline", "Intermediate", "Peak Scale"]
         for i, (cx, base_r) in enumerate(zip(xs, radii)):
             r = int(base_r * (0.72 + 0.28 * min(1.0, p * 1.4 - i * 0.15)))
             col = accent if i == 2 else secondary
-            od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], fill=(*col, 58), outline=(*col, 235), width=4)
-            od.ellipse([(cx - r // 2, cy - r // 2), (cx + r // 2, cy + r // 2)], outline=(*ink, 90), width=2)
-            sec_ents = list(brief.get("secondary_entities") or [])
-            fallback_pool = [shorten_semantic_phrase(x, 22) for x in (nodes + sec_ents + [str(brief.get("primary_subject") or ""), str(brief.get("sub_label") or "")]) if x]
-            lbl = metrics[i] if i < len(metrics) else (fallback_pool[i % len(fallback_pool)] if fallback_pool else headline)
-            lf = _fit_font(od, lbl, max(120, r * 2 - 20), start_size=26, min_size=15, bold=True)
-            tb = od.textbbox((0, 0), lbl, font=lf)
-            od.text((cx - (tb[2] - tb[0]) // 2, cy - (tb[3] - tb[1]) // 2), lbl, font=lf, fill=(*ink, 255))
+            od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], fill=(*col, 62), outline=(*col, 235), width=4)
+            od.ellipse([(cx - int(r * 0.65), cy - int(r * 0.65)), (cx + int(r * 0.65), cy + int(r * 0.65))], outline=(*ink, 95), width=2)
+            od.line([(cx, cy + r), (cx, base_y)], fill=(*col, 150), width=2)
+            od.ellipse([(cx - 5, base_y - 5), (cx + 5, base_y + 5)], fill=(*col, 240))
+            lbl = metrics[i] if i < len(metrics) else (fallback_pool[i] if i < len(fallback_pool) else default_tiers[i])
+            inner_w = max(72, int(r * 1.62))
+            lf = _font(max(13, min(24, int(r * 0.24))), bold=True)
+            wrapped = _wrap_text(od, lbl, lf, inner_w, max_lines=2)
+            line_h = int(lf.size * 1.24)
+            total_h = len(wrapped) * line_h
+            for li, line in enumerate(wrapped):
+                tb = od.textbbox((0, 0), line, font=lf)
+                lw = tb[2] - tb[0]
+                od.text((cx - lw // 2, cy - total_h // 2 + li * line_h), line, font=lf, fill=(*ink, 255))
 
     elif treatment == "data_metric_chart":
         # Animated documentary bar chart grounded in extracted numeric cues or structured nodes
@@ -1324,7 +1599,15 @@ def render_visual_brief_frame(
             box_w = plate_box[2] - plate_box[0]
             box_h = plate_box[3] - plate_box[1]
             motif = str(brief.get("visual_motif") or "stratified_layers")
-            if motif == "hydraulic_chamber":
+            if motif == "tectonic_plate_boundary":
+                _draw_tectonic_plate_boundary_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "radiant_energy_conversion":
+                _draw_radiant_energy_conversion_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "mechanical_press_diffusion":
+                _draw_mechanical_press_diffusion_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "wave_field_radiation":
+                _draw_wave_field_radiation_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
+            elif motif == "hydraulic_chamber":
                 _draw_hydraulic_chamber_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
             elif motif == "gravitational_collapse":
                 _draw_gravitational_collapse_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
@@ -1379,5 +1662,18 @@ def render_visual_brief_frame(
             for li, ln in enumerate(lines):
                 od.text((rx + 20, cy_cur + 46 + li * atm_line_h), ln, font=bf, fill=(*ink, 245))
             cy_cur += ch_h + card_gap
+
+    disclosure = str(brief.get("visual_evidence_disclosure") or "").strip()
+    if disclosure and treatment != "real_geo_map":
+        df = _font(max(11, int(height * 0.012)), bold=True, mono=True)
+        db = od.textbbox((0, 0), disclosure, font=df)
+        dw = db[2] - db[0]
+        dh = db[3] - db[1]
+        bx1 = width - pad_x
+        bx0 = bx1 - dw - 20
+        by0 = int(height * 0.035)
+        by1 = by0 + dh + 12
+        od.rounded_rectangle([(bx0, by0), (bx1, by1)], radius=6, fill=(18, 24, 34, 210), outline=(*secondary, 175), width=1)
+        od.text((bx0 + 10, by0 + 5), disclosure, font=df, fill=(*secondary, 235))
 
     return Image.alpha_composite(base, ov).convert("RGB"), f"visual_brief:{treatment}"

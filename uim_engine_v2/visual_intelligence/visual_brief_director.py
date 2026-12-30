@@ -271,46 +271,64 @@ def split_semantic_clauses(text: str, *, max_clauses: int = 4, max_chars: int = 
     return out
 
 def classify_visual_motif(text: str, category: str = "", narrative_mode: str = "") -> str:
-    """Classify the shot-level visual motif strictly from shot narration and narrative mode."""
+    """Classify the shot-level visual motif strictly from the specific narration beat and narrative mode.
+
+    Never hardcodes a single motif per topic or broad category (e.g. a neutron-star beat about
+    pulsar beams gets `wave_field_radiation`, while a beat about core collapse gets
+    `gravitational_collapse`; a printing-press beat gets `mechanical_press_diffusion`, not
+    `optical_lithography_beam`).
+    """
     low = _clean_editorial_text(text).lower()
     geo_low = re.sub(r"\bsea\s+level\b", "", low)
     cat = (category or "").lower()
     mode = (narrative_mode or "").lower()
-    # Physical & scientific domain-specific mechanisms take priority over generic geographic words
-    if any(k in low for k in ("hydraulic", "lock chamber", "canal lock", "sluice", "floodgate", "water level", "gravity-fed", "buoyancy", "spillway", "dam chamber", "locks lift")):
+
+    def _has_any(haystack: str, terms: tuple[str, ...]) -> bool:
+        for term in terms:
+            if len(term) <= 4 and term.isalpha():
+                if re.search(rf"\b{re.escape(term)}\b", haystack):
+                    return True
+            elif term in haystack:
+                return True
+        return False
+
+    # 1. Beat-specific physical, geological, radiative, biological, and mechanical processes
+    if _has_any(low, ("tectonic", "lithosphere", "subduction", "mantle", "continental drift", "mid-ocean ridge", "fault line", "crustal plate", "earthquake", "seismic", "asthenosphere", "magma", "plate boundary")):
+        return "tectonic_plate_boundary"
+    if _has_any(low, ("photosynthesis", "chloroplast", "chlorophyll", "sunlight", "photon", "light energy", "carbon dioxide", "oxygen", "glucose", "photovoltaic", "solar radiation", "calvin cycle", "thylakoid", "light-dependent")):
+        return "radiant_energy_conversion"
+    if _has_any(low, ("printing press", "movable type", "gutenberg", "typesetting", "pamphlet", "woodblock", "ink roller", "platen", "broadsheet", "book production", "print shop", "manuscripts", "literacy", "reformation")):
+        return "mechanical_press_diffusion"
+    if _has_any(low, ("pulsar", "magnetar", "magnetic field", "radio pulse", "x-ray", "gamma-ray", "electromagnetic", "radiation beam", "rotation period", "spin-down", "dipole", "frequency", "spectrum", "wavelength")):
+        return "wave_field_radiation"
+    if _has_any(low, ("hydraulic", "lock chamber", "canal lock", "locks lift", "locks lower", "lane of locks", "sluice", "floodgate", "water level", "gravity-fed", "buoyancy", "spillway", "dam chamber", "gatun lake", "freshwater reservoir", "aqueduct", "water channel", "cistern", "siphon")):
         return "hydraulic_chamber"
-    if any(k in low for k in ("neutron star", "black hole", "supernova", "event horizon", "gravitational collapse", "singularity", "pulsar", "stellar core", "degenerate matter")):
+    if _has_any(low, ("gravitational collapse", "supernova", "event horizon", "singularity", "stellar core", "degenerate matter", "black hole", "neutron degeneracy", "core collapse", "chandrasekhar")):
         return "gravitational_collapse"
-    if any(k in low for k in ("lithography", "extreme ultraviolet", "euv", "photomask", "silicon wafer", "wafer", "nanometer", "2nm", "3nm", "5nm", "multilayer mirror", "laser beam", "transistor", "microchip")):
+    if _has_any(low, ("lithography", "extreme ultraviolet", "euv", "photomask", "silicon wafer", "wafer", "nanometer", "2nm", "3nm", "5nm", "multilayer mirror", "laser beam", "transistor", "microchip")):
         return "optical_lithography_beam"
-    if any(k in low for k in ("ribosome", "mrna", "rna", "dna", "codon", "polypeptide", "protein", "amino acid", "enzyme", "molecule", "helix", "cell", "synthesiz", "spike protein", "immune", "vaccine", "antibody")):
+    if _has_any(low, ("ribosome", "mrna", "rna", "dna", "codon", "polypeptide", "protein", "amino acid", "enzyme", "molecule", "helix", "cell", "cells", "synthesiz", "spike protein", "immune", "vaccine", "antibody", "transcription", "splicing")):
         return "molecular_strand"
-    if any(k in low for k in ("currency", "financial crisis", "contagion", "central bank", "foreign reserve", "inflation", "devaluation", "capital flow", "monetary", "gdp", "recession", "bailout", "tariff", "oil market", "economy", "economic")):
+    if _has_any(low, ("currency", "financial crisis", "contagion", "central bank", "foreign reserve", "inflation", "devaluation", "capital flow", "monetary", "gdp", "recession", "bailout", "tariff", "oil market", "gold standard", "exchange rate", "bretton woods", "imf", "world bank", "economy", "economic", "trade volume")):
         return "economic_flow_network"
-    if mode == "geographic_context" or any(k in geo_low for k in ("map", "island", "sea", "coast", "ocean", "aegean", "mediterranean", "route", "strait", "harbor", "peninsula", "latitude", "longitude", "miles", "kilometers", "isthmus", "chokepoint", "empire", "andes", "shipping lane")):
+    if mode == "geographic_context" or _has_any(geo_low, ("map", "island", "sea", "coast", "ocean", "aegean", "mediterranean", "route", "strait", "harbor", "peninsula", "latitude", "longitude", "isthmus", "chokepoint", "andes", "shipping lane", "territory", "corridor", "frontier")):
         return "cartographic_atlas"
-    if any(k in low for k in ("telescope", "lagrange", "l2", "sunshield", "infrared", "spacecraft", "satellite", "observatory", "jwst", "webb", "deep space", "solar orbit", "halo orbit")):
+    if _has_any(low, ("telescope", "lagrange", "l2", "sunshield", "infrared", "spacecraft", "satellite", "observatory", "jwst", "webb", "deep space", "solar orbit", "halo orbit", "orbiting")):
         return "orbital_observatory"
-    if any(k in low for k in ("olympiad", "olympic", "calendar", "eclipse", "lunar", "solar cycle", "planet", "zodiac", "constellation", "astronom", "saros", "metonic", "athletic games", "four-year cycle")):
+    if _has_any(low, ("olympiad", "olympic", "calendar", "eclipse", "lunar", "solar cycle", "planet", "zodiac", "constellation", "saros", "metonic", "four-year cycle")):
         return "astronomical_cycles"
-    if any(k in low for k in ("gear", "orrery", "clockwork", "epicyclic", "pinion", "axle", "shaft", "dial", "crank", "mechanism", "mechanical", "wheel", "bearing", "tooth", "teeth")):
-        return "interlocking_gears"
-    if any(k in low for k in ("biography", "born in", "mathematician", "pioneer", "analytical engine", "visionary", "lifelong", "notebook", "correspondence", "legacy", "inventor", "career")) or cat == "biography":
+    if cat == "biography" or _has_any(low, ("biography", "born in", "mathematician", "pioneer", "analytical engine", "visionary", "lifelong", "notebook", "correspondence", "inventor", "career", "chief engineer", "resigned", "appointed")):
         return "biographical_arc"
-    if any(k in low for k in ("wreck", "shipwreck", "salvage", "diver", "fragment", "excavat", "museum", "artifact", "manuscript", "photograph", "archival", "discovered in", "recovered", "survey")):
+    if _has_any(low, ("gear", "orrery", "clockwork", "epicyclic", "pinion", "axle", "shaft", "dial", "crank", "mechanism", "mechanical", "wheel", "bearing", "turbine", "locomotive", "piston", "boiler", "steam pressure")):
+        return "interlocking_gears"
+    if _has_any(low, ("wreck", "shipwreck", "salvage", "diver", "fragment", "excavat", "museum", "artifact", "manuscript", "photograph", "archival", "discovered in", "recovered", "survey", "chronicle", "khipu", "treaty", "charter")):
         return "archival_dossier"
-    if any(k in low for k in ("dust bowl", "drought", "migration", "volcan", "eruption", "caldera", "ash", "climate", "famine", "storm", "erosion", "soil")):
+    if _has_any(low, ("dust bowl", "drought", "migration", "volcan", "eruption", "caldera", "ash", "climate", "famine", "storm", "erosion", "soil", "glacier", "forest", "ecosystem", "coral", "reef")):
         return "environmental_terrain"
+    if any(k in low for k in ("neutron star", "stellar", "galaxy", "cosmos", "supergiant")):
+        return "gravitational_collapse"
     if mode == "archival_evidence":
         return "archival_dossier"
-    if cat in ("science", "biology"):
-        return "molecular_strand"
-    if cat in ("space", "astronomy"):
-        return "orbital_observatory"
-    if cat == "economics":
-        return "economic_flow_network"
-    if cat == "technology":
-        return "optical_lithography_beam"
     return "stratified_layers"
 
 
@@ -399,12 +417,19 @@ def extract_causal_pair(text: str) -> dict[str, str] | None:
     return None
 
 
+_SPATIAL_REL_RE = re.compile(
+    r"\b(connects?\s+[^,.;]{3,45}\s+(?:to|with)\s+[^,.;]{3,45}|across\s+[^,.;]{3,40}|beneath\s+[^,.;]{3,40}|above\s+[^,.;]{3,35}|between\s+[^,.;]{3,45}\s+and\s+[^,.;]{3,40}|inside\s+[^,.;]{3,35}|along\s+[^,.;]{3,40})\b",
+    flags=re.I,
+)
+
+
 def analyze_narrative_beat(
     text: str,
     *,
     category: str = "",
     topic: str = "",
     has_verified_plate: bool = False,
+    previously_established: list[str] | None = None,
 ) -> dict[str, Any]:
     """Extract structured narrative understanding for a single documentary narration beat."""
     clean = _strip_meta_narration_prefix(_clean_editorial_text(text))
@@ -418,7 +443,7 @@ def analyze_narrative_beat(
     causal_pair = extract_causal_pair(clean)
 
     # Classify abstract concept vs physical process vs system vs biography vs historical event
-    if any(k in low for k in ("hydraulic", "lock", "gravity", "neutron", "black hole", "mrna", "ribosome", "protein", "immune", "laser", "lithography", "wafer", "gear", "valve", "orbit", "wave", "plasma", "molecule")):
+    if any(k in low for k in ("hydraulic", "lock", "gravity", "neutron", "black hole", "mrna", "ribosome", "protein", "immune", "laser", "lithography", "wafer", "gear", "valve", "orbit", "wave", "plasma", "molecule", "tectonic", "lithosphere", "subduction", "mantle", "photosynthesis", "chloroplast", "photon", "printing press", "movable type", "pulsar", "magnetar", "magnetic field", "enzyme", "catalyst")):
         process_kind = "physical_process"
     elif any(k in low for k in ("currency", "financial", "crisis", "contagion", "bank", "inflation", "debt", "market", "trade", "capital", "economy", "economic")) or cat == "economics":
         process_kind = "economic_system"
@@ -469,17 +494,40 @@ def analyze_narrative_beat(
     else:
         takeaway = f"Understand the key evidence and significance of {primary_subj}."
 
+    spatial_rels = list(dict.fromkeys(" ".join(m.group(1).split()) for m in _SPATIAL_REL_RE.finditer(clean)))[:3]
+    quant_data = [
+        m for m in metrics
+        if not re.fullmatch(r"(?:1[0-9]{3}|20[0-2][0-9])", m.strip())
+    ]
+    prev_est = list(previously_established or [])
+    new_entities = [e for e in entities if e.lower() not in {pe.lower() for pe in prev_est}]
+    if causal_pair:
+        comm_purpose = f"Show how {causal_pair['cause']} drives {causal_pair['effect']} for {primary_subj}."
+    elif spatial_rels:
+        comm_purpose = f"Clarify the spatial relationship ({spatial_rels[0]}) for {primary_subj}."
+    elif quant_data:
+        comm_purpose = f"Make the measured scale ({', '.join(quant_data[:2])}) of {primary_subj} visually concrete."
+    elif actions:
+        comm_purpose = f"Visualize how {primary_subj} {actions[0]} in context."
+    else:
+        comm_purpose = takeaway
+
     return {
         "entities": entities,
+        "new_entities": new_entities,
         "locations": locations,
         "dates": list(dict.fromkeys(dates))[:4],
         "actions": actions,
         "causal_pair": causal_pair,
+        "spatial_relationships": spatial_rels,
+        "quantitative_data": quant_data,
         "process_kind": process_kind,
         "evidence_strength": evidence_strength,
         "is_reconstruction": is_reconstruction,
         "evidence_disclosure": evidence_disclosure,
         "viewer_takeaway": takeaway,
+        "communicative_purpose": comm_purpose,
+        "previously_established_visuals": prev_est[-8:],
     }
 
 
@@ -709,12 +757,18 @@ class VisualBriefDirector:
         used_excerpts: set[str] | None = None,
         framing_counter: dict[str, int] | None = None,
         supporting_claims: list[dict[str, Any]] | None = None,
+        recent_motifs: list[str] | None = None,
+        established_visuals: list[str] | None = None,
     ) -> dict[str, Any]:
         raw_text = str(shot.get("description") or "").strip()
         text = _clean_editorial_text(raw_text) or raw_text
         technique = str(shot.get("visual_technique") or "editorial_2d")
         narrative_understanding = analyze_narrative_beat(
-            text, category=category, topic=topic, has_verified_plate=has_verified_plate
+            text,
+            category=category,
+            topic=topic,
+            has_verified_plate=has_verified_plate,
+            previously_established=established_visuals,
         )
         mode = classify_narrative_mode(text, visual_technique=technique, category=category)
         candidates = list(_MODE_TO_TREATMENT_CANDIDATES.get(mode, ("atmospheric_scene_plate", "exploded_diagram")))
@@ -808,6 +862,22 @@ class VisualBriefDirector:
         # Episode theme is tracked separately from the shot-level visual motif!
         episode_theme = classify_visual_motif(topic, category=category)
         motif = classify_visual_motif(text, category=category, narrative_mode=mode)
+        # Prevent lazy motif repetition when a beat is actually chronological/archival/quantitative/comparative
+        motif_continuity_reason = ""
+        rm = list(recent_motifs or [])
+        if rm and rm[-1] == motif:
+            if len(rm) >= 2 and rm[-2] == motif:
+                # 2+ consecutive identical motifs: pivot to beat-appropriate secondary visual structure unless truly same mechanism
+                if mode == "chronological_shift":
+                    motif = "archival_dossier"
+                elif mode == "quantitative_scale" or narrative_understanding.get("quantitative_data"):
+                    motif = "stratified_layers"
+                elif mode == "geographic_context":
+                    motif = "cartographic_atlas"
+                else:
+                    motif_continuity_reason = f"Continued {motif} across sequential mechanism beats with distinct framing."
+            else:
+                motif_continuity_reason = f"Purposeful motif continuity on {motif} with evolved framing."
         if framing_counter is not None:
             framing_variant = framing_counter.get(chosen, 0)
             framing_counter[chosen] = framing_variant + 1
@@ -828,7 +898,10 @@ class VisualBriefDirector:
             "episode_theme": episode_theme,
             "camera_framing_variant": framing_variant,
             "excerpt_repeated": excerpt_repeated,
-            "visual_thesis": f"Illustrate '{headline}' ({mode.replace('_', ' ')}, motif={motif}) aligned with narration.",
+            "visual_thesis": str(narrative_understanding.get("communicative_purpose") or f"Illustrate '{headline}' ({mode.replace('_', ' ')}, motif={motif}) aligned with narration."),
+            "communicative_purpose": str(narrative_understanding.get("communicative_purpose") or ""),
+            "motif_continuity_reason": motif_continuity_reason,
+            "text_density_words": sum(len(n.split()) for n in callout_nodes) + len(headline.split()),
             "primary_subject": entities[0] if entities else (chapter_title or topic),
             "secondary_entities": entities[1:],
             "key_metrics": metrics,
@@ -877,6 +950,8 @@ class VisualBriefDirector:
         category = str(plan.get("category") or "history")
         plan["episode_theme"] = classify_visual_motif(topic, category=category)
         recent: list[str] = []
+        recent_motifs: list[str] = []
+        established_visuals: list[str] = []
         used_excerpts: set[str] = set()
         framing_counter: dict[str, int] = {}
         ev_claims = {
@@ -902,9 +977,15 @@ class VisualBriefDirector:
                     used_excerpts=used_excerpts,
                     framing_counter=framing_counter,
                     supporting_claims=ch_claims,
+                    recent_motifs=recent_motifs,
+                    established_visuals=established_visuals,
                 )
                 sh["visual_brief"] = brief
                 recent.append(brief["visual_treatment"])
+                recent_motifs.append(str(brief.get("visual_motif") or ""))
+                subj = str(brief.get("primary_subject") or "").strip()
+                if subj and subj not in established_visuals:
+                    established_visuals.append(subj)
                 ex_norm = " ".join(str(brief.get("narration_excerpt") or "").lower().split())[:120]
                 if ex_norm:
                     used_excerpts.add(ex_norm)

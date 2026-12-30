@@ -322,6 +322,140 @@ class VisualCriticRepairEngine:
         }
 
 
+
+
+def _sig_words(text: str) -> set[str]:
+    stop = {"the", "and", "for", "with", "from", "that", "this", "into", "over", "under", "was", "were", "are", "have", "been", "has", "had", "its", "their", "about", "which", "where", "while", "also", "more", "than"}
+    return {w for w in re.findall(r"[a-z]{4,}", (text or "").lower()) if w not in stop}
+
+
+def evaluate_visual_scene_quality(
+    shot: dict[str, Any],
+    frames: list[Image.Image],
+    *,
+    prev_shots: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Evaluate a rendered scene across all 10 documentary visual-quality criteria.
+
+    Never allows a technically valid frame to pass solely because rendering succeeded.
+    """
+    frame_eval = inspect_shot_frames(frames, intentional_static=bool(shot.get("intentional_static")))
+    editorial_defects = inspect_shot_editorial_and_continuity(shot, prev_shots=prev_shots)
+
+    vb = shot.get("visual_brief") or {}
+    nu = vb.get("narrative_understanding") or {}
+    narr = str(vb.get("narration_excerpt") or shot.get("description") or "")
+    headline = str(vb.get("headline_text") or "")
+    nodes = [str(n or "") for n in (vb.get("callout_nodes") or [])]
+    tr = str(vb.get("visual_treatment") or shot.get("treatment") or "")
+    motif = str(vb.get("visual_motif") or "")
+    metrics = frame_eval.get("metrics") or {}
+
+    # 1. Communicates narration (semantic overlap between rendered text and narration)
+    narr_toks = _sig_words(narr)
+    vis_toks = _sig_words(" ".join([headline, *nodes]))
+    rel_overlap = (len(narr_toks & vis_toks) / max(1, min(len(narr_toks), 12))) if narr_toks else 0.0
+    communicates_narration = bool(rel_overlap >= 0.30 and headline and nodes)
+
+    # 2. Action understandable
+    has_action = bool(nu.get("actions") or nu.get("process_kind") != "abstract_concept")
+    action_understandable = bool(tr != "kinetic_statement" or not has_action)
+
+    # 3. Cause and effect visible when narration expresses causality
+    cp = nu.get("causal_pair") or vb.get("causal_pair")
+    if isinstance(cp, dict) and cp.get("cause") and cp.get("effect"):
+        vis_low = " ".join([headline, *nodes]).lower()
+        c_toks = _sig_words(str(cp["cause"]))
+        e_toks = _sig_words(str(cp["effect"]))
+        c_ok = (not c_toks) or any(t in vis_low for t in c_toks)
+        e_ok = (not e_toks) or any(t in vis_low for t in e_toks)
+        cause_effect_visible = bool(c_ok and e_ok)
+    else:
+        cause_effect_visible = True
+
+    # 4. Composition supports story
+    composition_supports_story = (
+        "dark_or_blank_frame" not in frame_eval["defects"]
+        and "excessive_empty_space" not in frame_eval["defects"]
+        and "flat_low_contrast_card" not in frame_eval["defects"]
+    )
+
+    # 5. No unnecessary decoration
+    no_unnecessary_decoration = (
+        "decorative_only" not in editorial_defects
+        and not (tr == "kinetic_statement" and nu.get("process_kind") in ("physical_process", "economic_system", "geographic_spatial"))
+    )
+
+    # 6. Non-repetitive (allowing purposeful motif continuity with distinct framing)
+    has_continuity_rationale = bool(str(vb.get("motif_continuity_reason") or "").strip())
+    non_repetitive = (
+        "repeated_framing" not in editorial_defects
+        and "repetitive_transition" not in editorial_defects
+        and ("repeated_diagram_motif" not in editorial_defects or has_continuity_rationale)
+    )
+
+    # 7. Map and diagram accuracy
+    non_year_nums = [
+        m for m in (vb.get("key_metrics") or [])
+        if not re.fullmatch(r"(?:1[0-9]{3}|20[0-2][0-9])", str(m).strip())
+    ]
+    map_and_diagram_accuracy = True
+    if tr == "data_metric_chart" and len(non_year_nums) < 2:
+        map_and_diagram_accuracy = False
+    if motif == "cartographic_atlas" and tr != "real_geo_map" and not vb.get("allow_illustrative_geo_fallback"):
+        map_and_diagram_accuracy = False
+
+    # 8. Text readability
+    text_density_words = sum(len(n.split()) for n in nodes) + len(headline.split())
+    text_readability = (
+        "unsupported_label" not in editorial_defects
+        and "awkward_typography" not in editorial_defects
+        and text_density_words <= 95
+    )
+
+    # 9. Purposeful motion
+    purposeful_motion = (
+        bool(shot.get("intentional_static"))
+        or "static_freeze_detected" not in frame_eval["defects"]
+    )
+
+    # 10. Visually complete
+    visually_complete = (
+        frame_eval["status"] == "PASS"
+        and float(metrics.get("mean_edge_energy") or 0.0) >= 1.8
+    )
+
+    checks = {
+        "communicates_narration": communicates_narration,
+        "action_understandable": action_understandable,
+        "cause_effect_visible": cause_effect_visible,
+        "composition_supports_story": composition_supports_story,
+        "no_unnecessary_decoration": no_unnecessary_decoration,
+        "non_repetitive": non_repetitive,
+        "map_and_diagram_accuracy": map_and_diagram_accuracy,
+        "text_readability": text_readability,
+        "purposeful_motion": purposeful_motion,
+        "visually_complete": visually_complete,
+    }
+    passed_cnt = sum(1 for v in checks.values() if v)
+    score = round(passed_cnt / len(checks), 3)
+    all_defects = list(dict.fromkeys([
+        *frame_eval["defects"],
+        *editorial_defects,
+        *[f"failed_{k}" for k, v in checks.items() if not v],
+    ]))
+
+    return {
+        "status": "PASS" if (passed_cnt == len(checks) and not frame_eval["defects"]) else "FAIL",
+        "score": score,
+        "narration_visual_relevance": round(min(1.0, rel_overlap), 3),
+        "text_density_words": text_density_words,
+        "checks": checks,
+        "defects": all_defects,
+        "frame_metrics": metrics,
+    }
+
+
 def build_structured_defect_records(
     *,
     shot_id: str,

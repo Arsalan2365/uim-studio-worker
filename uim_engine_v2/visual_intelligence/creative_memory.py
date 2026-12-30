@@ -37,6 +37,9 @@ class CreativeMemoryStore:
             "camera_motion_counts": {},
             "framing_variant_counts": {},
             "transition_counts": {},
+            "color_lighting_counts": {},
+            "text_density_history": [],
+            "established_visuals": [],
             "used_excerpts": [],
             "used_headlines": [],
             "qa_failures": [],
@@ -106,6 +109,9 @@ class CreativeMemoryStore:
         cam_counts = self.data.setdefault("camera_motion_counts", {})
         fv_counts = self.data.setdefault("framing_variant_counts", {})
         tr_counts = self.data.setdefault("transition_counts", {})
+        cl_counts = self.data.setdefault("color_lighting_counts", {})
+        td_hist = self.data.setdefault("text_density_history", [])
+        est_vis = self.data.setdefault("established_visuals", [])
         used_ex = self.data.setdefault("used_excerpts", [])
         used_hl = self.data.setdefault("used_headlines", [])
 
@@ -148,6 +154,18 @@ class CreativeMemoryStore:
                 trans = str((sh.get("transition") or {}).get("type") or "")
                 if trans:
                     tr_counts[trans] = int(tr_counts.get(trans, 0)) + 1
+                pal = vb.get("palette") or {}
+                bg_rgb = pal.get("bg")
+                acc_rgb = pal.get("accent")
+                if bg_rgb and acc_rgb:
+                    cl_key = f"bg:{bg_rgb}|acc:{acc_rgb}"
+                    cl_counts[cl_key] = int(cl_counts.get(cl_key, 0)) + 1
+                td_w = int(vb.get("text_density_words") or 0)
+                if td_w > 0:
+                    td_hist.append(td_w)
+                subj = str(vb.get("primary_subject") or "").strip()
+                if subj and subj not in est_vis:
+                    est_vis.append(subj)
 
         if episode_theme:
             ep_theme_counts[episode_theme] = int(ep_theme_counts.get(episode_theme, 0)) + 1
@@ -155,6 +173,8 @@ class CreativeMemoryStore:
         # Bound history lists for compact persistent storage
         self.data["used_excerpts"] = used_ex[-120:]
         self.data["used_headlines"] = used_hl[-120:]
+        self.data["text_density_history"] = td_hist[-200:]
+        self.data["established_visuals"] = est_vis[-160:]
         episodes.append({
             "episode_id": ep_id,
             "topic": str(plan.get("topic") or ""),
@@ -266,9 +286,34 @@ def audit_episode_repetition(plan: dict[str, Any]) -> dict[str, Any]:
             prev_trans.append(trans)
 
     n = len(shots)
+    purposeful_continuity_count = sum(
+        1 for sh in shots if str((sh.get("visual_brief") or {}).get("motif_continuity_reason") or "").strip()
+    )
+    text_densities = [
+        int((sh.get("visual_brief") or {}).get("text_density_words") or 0)
+        for sh in shots
+    ]
+    avg_text_density = round(sum(text_densities) / max(1, len(text_densities)), 1)
+    distinct_treatments = sorted({
+        str((sh.get("visual_brief") or {}).get("visual_treatment") or sh.get("treatment") or "")
+        for sh in shots
+        if str((sh.get("visual_brief") or {}).get("visual_treatment") or sh.get("treatment") or "")
+    })
+    distinct_motions = sorted({
+        str((sh.get("visual_brief") or {}).get("camera_motion") or sh.get("motion_profile") or "")
+        for sh in shots
+        if str((sh.get("visual_brief") or {}).get("camera_motion") or sh.get("motion_profile") or "")
+    })
+
     for motif, cnt in motif_counts.items():
-        if n >= 4 and cnt >= 3 and (cnt / n) >= 0.45:
-            issues.append({"type": "repeated_diagram_motif", "shot_id": "episode", "detail": f"{motif} used {cnt}/{n} shots"})
+        # Count shots using this motif WITHOUT purposeful narrative continuity
+        unjustified = sum(
+            1 for sh in shots
+            if str((sh.get("visual_brief") or {}).get("visual_motif") or "") == motif
+            and not str((sh.get("visual_brief") or {}).get("motif_continuity_reason") or "").strip()
+        )
+        if n >= 4 and unjustified >= 3 and (unjustified / n) >= 0.45:
+            issues.append({"type": "repeated_diagram_motif", "shot_id": "episode", "detail": f"{motif} used {cnt}/{n} shots ({unjustified} without continuity rationale)"})
 
     if n >= 4 and (len(text_card_shots) / n) > 0.34:
         issues.append({"type": "excessive_text_cards", "shot_id": "episode", "detail": f"{len(text_card_shots)}/{n} kinetic_statement shots"})
@@ -279,9 +324,14 @@ def audit_episode_repetition(plan: dict[str, Any]) -> dict[str, Any]:
         "issues": issues,
         "metrics": {
             "shot_count": n,
+            "distinct_treatments": len(distinct_treatments),
+            "treatments_list": distinct_treatments,
             "distinct_layouts": len(layout_counts),
             "distinct_motifs": len(motif_counts),
+            "distinct_motions": len(distinct_motions),
             "text_card_count": len(text_card_shots),
+            "avg_text_density_words": avg_text_density,
+            "purposeful_continuity_shots": purposeful_continuity_count,
             "motif_counts": motif_counts,
         },
     }
