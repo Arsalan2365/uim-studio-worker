@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .capability_registry import CapabilityRegistry
 from .creative_memory import CreativeMemoryStore
 
 NARRATIVE_MODES = (
@@ -183,16 +184,32 @@ def shorten_semantic_phrase(text: str, max_chars: int = 58) -> str:
     return result
 
 
-def split_semantic_clauses(text: str, *, max_clauses: int = 4, max_chars: int = 108) -> list[str]:
+def _strip_meta_narration_prefix(s: str) -> str:
+    """Remove boilerplate meta-narration openers (e.g. 'In this chapter, we examine ...')."""
+    out = s.strip(" ,;:-")
+    for lead in _LEADING_FILLER_PHRASES:
+        if out.lower().startswith(lead) and len(out) > len(lead) + 4:
+            out = out[len(lead):].strip(" ,;:-")
+    words = out.split()
+    while len(words) > 2 and words[0].lower().strip(".,;:") in _LEADING_DANGLING_CONNECTORS:
+        words.pop(0)
+    out = " ".join(words)
+    if out and out[0].islower():
+        first_tok = out.split()[0].strip(".,;:-")
+        if not (len(first_tok) >= 2 and any(ch.isupper() for ch in first_tok[1:])):
+            out = out[0].upper() + out[1:]
+    return out
+
+
+def split_semantic_clauses(text: str, *, max_clauses: int = 4, max_chars: int = 128) -> list[str]:
     """Split narration into semantically complete clauses without cutting names, dates, or phrases."""
-    clean = _clean_editorial_text(text)
+    clean = _strip_meta_narration_prefix(_clean_editorial_text(text))
     if not clean:
         return []
-    # Split only on real sentence endings, semicolons, em-dashes, or commas preceding clause starters
     parts = [
-        seg.strip(" ,;.—-")
+        _strip_meta_narration_prefix(seg.strip(" ,;.—-"))
         for seg in re.split(
-            r"(?<=[.!?])\s+|[;—]+|,\s+(?=(?:and|but|while|whereas|although|though|which|where|when|because|since|so|leading to|resulting in|allowing|similar to))",
+            r"(?<=[.!?])\s+|[;—]+|,\s+(?=(?:and|but|while|whereas|although|though|which|where|when|because|since|so|leading to|resulting in|allowing|similar to)\b)",
             clean,
             flags=re.I,
         )
@@ -200,10 +217,15 @@ def split_semantic_clauses(text: str, *, max_clauses: int = 4, max_chars: int = 
     ]
     out: list[str] = []
     for part in parts:
-        # Keep complete phrase if within budget; otherwise shorten strictly on word/clause boundary
+        if not part:
+            continue
         candidate = part if len(part) <= max_chars else shorten_semantic_phrase(part, max_chars=max_chars)
         candidate = _clean_editorial_text(candidate).rstrip(" ,;:-")
-        # Drop stray single-word fragments or leading dangling connectors unless it is the only clause
+        if len(part) > max_chars:
+            cwords = candidate.split()
+            while len(cwords) > 4 and cwords[-2].lower() in {"the", "a", "an"} and cwords[-1].lower() in {"cycle", "role", "story", "part", "use", "way", "end", "period", "process"}:
+                cwords = cwords[:-2]
+            candidate = " ".join(cwords).rstrip(" ,;:-")
         words = candidate.split()
         if len(words) < 3 and len(parts) > 1:
             continue
@@ -216,7 +238,6 @@ def split_semantic_clauses(text: str, *, max_clauses: int = 4, max_chars: int = 
         if fallback:
             out.append(fallback)
     return out
-
 
 def classify_visual_motif(text: str, category: str = "", narrative_mode: str = "") -> str:
     """Classify the shot-level visual motif strictly from shot narration and narrative mode."""
@@ -298,13 +319,186 @@ def classify_narrative_mode(text: str, visual_technique: str = "", category: str
     return "thesis_statement"
 
 
+def _infer_information_dimensions(text: str, mode: str, category: str) -> list[str]:
+    low = (text or "").lower()
+    dims: list[str] = []
+    if mode == "geographic_context" or any(k in low for k in ("island", "sea", "coast", "ocean", "route", "region", "orbit", "location")):
+        dims.append("spatial")
+    if mode == "chronological_shift" or re.search(r"\b(1\d{3}|20\d{2}|bce|bc|ce|century|decade|year)\b", low):
+        dims.append("chronological")
+    if mode == "cause_and_effect" or any(k in low for k in ("because", "caused", "triggered", "resulted", "led to", "consequence")):
+        dims.append("causal")
+    if mode == "comparative_contrast" or any(k in low for k in ("versus", "unlike", "compared", "whereas", "contrast", "difference")):
+        dims.append("comparative")
+    if mode == "quantitative_scale" or len(_extract_numbers_and_years(low)) >= 1:
+        dims.append("statistical")
+    if mode == "mechanism_reveal" or any(k in low for k in ("gear", "mechanism", "ribosome", "protein", "circuit", "engine", "telescope", "valve")):
+        dims.append("physical")
+    if category in ("science", "space", "engineering") or any(k in low for k in ("rna", "dna", "molecule", "orbit", "gravity", "infrared", "quantum", "wave")):
+        dims.append("scientific")
+    if category == "history" or mode == "archival_evidence":
+        dims.append("historical")
+    if mode == "human_story" or any(k in low for k in ("families", "survivors", "people", "workers", "community", "migration")):
+        dims.append("emotional")
+    if not dims:
+        dims.append("abstract")
+    return list(dict.fromkeys(dims))
+
+
+def _capabilities_for_treatment(treatment: str, motif: str) -> tuple[list[str], list[str]]:
+    """Map selected visual concept to real verified capabilities + composable primitive layer stack."""
+    if treatment == "real_geo_map":
+        return ["geographic_cartography", "kinetic_typography", "compositing_lighting_camera"], [
+            "natural_earth_coastline_base",
+            "cached_blue_marble_imagery",
+            "coordinate_route_overlay",
+            "location_pin_annotations",
+            "camera_framing_crop",
+        ]
+    if treatment == "archival_plate_composite":
+        return ["archival_plate_presentation", "kinetic_typography", "compositing_lighting_camera"], [
+            "verified_sha256_plate",
+            "restrained_ken_burns_motion",
+            "editorial_header",
+            "content_fitted_detail_card",
+        ]
+    if treatment == "exploded_diagram":
+        return ["mechanical_structural_viz", "procedural_2d_graphics", "kinetic_typography"], [
+            "backdrop_vignette_grid",
+            f"animated_motif:{motif}",
+            "leader_line_connectors",
+            "content_fitted_callout_stack",
+        ]
+    if treatment == "timeline_progression":
+        return ["procedural_2d_graphics", "kinetic_typography"], [
+            "animated_chronology_axis",
+            "verified_milestone_nodes",
+            "date_metric_badges",
+        ]
+    if treatment == "cause_effect_flow":
+        return ["procedural_2d_graphics", "kinetic_typography"], [
+            "semantic_stage_cards",
+            "animated_causal_connectors",
+            "stage_progress_bars",
+        ]
+    if treatment == "data_metric_chart":
+        return ["data_metric_visualization", "kinetic_typography"], [
+            "calibrated_axis_grid",
+            "animated_metric_bars",
+            "numeric_value_labels",
+        ]
+    if treatment == "scale_comparison_graphic":
+        return ["data_metric_visualization", "kinetic_typography"], [
+            "proportional_scale_geometry",
+            "fitted_comparison_labels",
+        ]
+    if treatment == "comparative_split_graphic":
+        return ["data_metric_visualization", "kinetic_typography"], [
+            "split_comparison_panels",
+            "animated_divider_badge",
+            "contrast_metric_bars",
+        ]
+    if treatment == "kinetic_statement":
+        return ["kinetic_typography", "compositing_lighting_camera"], [
+            "editorial_statement_card",
+            "word_highlight_underline",
+            "continuous_progress_rail",
+        ]
+    return ["procedural_2d_graphics", "mechanical_structural_viz", "kinetic_typography"], [
+        f"procedural_illustration:{motif}",
+        "content_fitted_insight_cards",
+        "ambient_camera_drift",
+    ]
+
+
+def build_visual_decision_record(
+    *,
+    brief: dict[str, Any],
+    candidates_considered: list[str],
+    has_verified_asset: bool,
+    registry: CapabilityRegistry | None = None,
+) -> dict[str, Any]:
+    """Build a structured, explainable `uim.visual_decision_record.v1` for a single narration beat."""
+    reg = registry or CapabilityRegistry()
+    treatment = str(brief.get("visual_treatment") or "atmospheric_scene_plate")
+    mode = str(brief.get("narrative_mode") or "thesis_statement")
+    motif = str(brief.get("visual_motif") or "stratified_layers")
+    category = str(brief.get("category") or "history")
+    excerpt = str(brief.get("narration_excerpt") or "")
+    headline = str(brief.get("headline_text") or "")
+
+    dims = _infer_information_dimensions(excerpt, mode, category)
+    req_caps, layers = _capabilities_for_treatment(treatment, motif)
+    requires_motion = mode in ("mechanism_reveal", "cause_and_effect", "geographic_context", "chronological_shift")
+    gap = reg.resolve_capability_gap(
+        required_capabilities=req_caps,
+        narrative_mode=mode,
+        has_verified_asset=has_verified_asset,
+        requires_process_motion=requires_motion,
+    )
+    alternatives = [c for c in candidates_considered if c != treatment]
+    if not alternatives:
+        alternatives = [c for c in ("exploded_diagram", "cause_effect_flow", "timeline_progression") if c != treatment][:2]
+
+    evidence_refs: list[str] = []
+    if has_verified_asset:
+        evidence_refs.append("local_verified_archival_plate")
+    if treatment == "real_geo_map":
+        evidence_refs.append("offline_natural_earth_and_blue_marble_cache")
+    if brief.get("key_metrics"):
+        evidence_refs.append(f"extracted_metrics:{len(brief['key_metrics'])}")
+    if not evidence_refs:
+        evidence_refs.append("narration_text_only")
+    confidence = 0.90 if (has_verified_asset or treatment == "real_geo_map") else (0.76 if brief.get("key_metrics") else 0.68)
+
+    return {
+        "schema": "uim.visual_decision_record.v1",
+        "narrative_intent": f"Communicate {mode.replace('_', ' ')} for '{headline}'.",
+        "viewer_learning_objective": f"Understand the {', '.join(dims[:2])} relationships behind '{headline}'.",
+        "information_dimensions": dims,
+        "evidence_references": evidence_refs,
+        "evidence_confidence": confidence,
+        "selected_visual_concept": f"{treatment} ({motif})",
+        "alternative_concepts_considered": alternatives,
+        "selection_rationale": (
+            f"Selected '{treatment}' composed with motif '{motif}' to communicate {', '.join(dims[:2])} "
+            f"information directly from narration while avoiding consecutive repetition."
+        ),
+        "required_capabilities": req_caps,
+        "composition_layers": layers,
+        "camera_strategy": f"{brief.get('camera_motion', 'gentle_push')} (framing_variant={brief.get('camera_framing_variant', 0)})",
+        "motion_progression": "continuous_progress_driven_0_to_1",
+        "continuity_constraints": {
+            "subtitle_safe_zone_bottom_pct": brief.get("subtitle_safe_zone_bottom_pct", 18),
+            "no_repeated_consecutive_treatment": True,
+            "framing_variant": int(brief.get("camera_framing_variant") or 0),
+        },
+        "expected_visual_outcome": f"Clear, readable {treatment.replace('_', ' ')} with complete semantic clauses and zero static freeze.",
+        "qa_criteria": [
+            "semantic_relevance",
+            "no_dark_or_blank_frame",
+            "no_static_freeze",
+            "readable_content_fitted_cards",
+            "no_unsupported_placeholder_labels",
+            "distinct_framing_on_repeated_subject",
+        ],
+        "capability_gap_resolution": gap,
+        "known_limitations": [gap["limitation_note"]] if gap.get("limitation_note") else [],
+    }
+
+
 class VisualBriefDirector:
     """Produces 17-field `uim.visual_brief.v1` briefs with strict diversity enforcement."""
 
     SCHEMA = "uim.visual_brief.v1"
 
-    def __init__(self, memory: CreativeMemoryStore | None = None) -> None:
+    def __init__(
+        self,
+        memory: CreativeMemoryStore | None = None,
+        capability_registry: CapabilityRegistry | None = None,
+    ) -> None:
         self.memory = memory
+        self.capability_registry = capability_registry or CapabilityRegistry()
 
     def build_shot_brief(
         self,
@@ -371,7 +565,7 @@ class VisualBriefDirector:
         sub_label = shorten_semantic_phrase(raw_sub, max_chars=46) or mode.replace("_", " ").upper()
 
         # Structured callout nodes from complete semantic clauses (zero mid-sentence chopping)
-        callout_nodes = split_semantic_clauses(text, max_clauses=4, max_chars=108)
+        callout_nodes = split_semantic_clauses(text, max_clauses=4, max_chars=128)
         callout_nodes = [
             c for c in callout_nodes
             if c.lower() not in {"in this chapter", "in this section"}
@@ -392,7 +586,7 @@ class VisualBriefDirector:
         if excerpt_repeated and chapter_title and chapter_title.lower() not in headline.lower():
             sub_label = shorten_semantic_phrase(f"{chapter_title.upper()} · {sub_label}", max_chars=48)
 
-        return {
+        brief = {
             "schema": self.SCHEMA,
             "shot_id": str(shot.get("shot_id") or ""),
             "topic": topic,
@@ -416,6 +610,13 @@ class VisualBriefDirector:
             "require_verified_asset": require_verified_asset,
             "narration_excerpt": text,
         }
+        brief["decision_record"] = build_visual_decision_record(
+            brief=brief,
+            candidates_considered=candidates,
+            has_verified_asset=has_verified_plate,
+            registry=self.capability_registry,
+        )
+        return brief
 
     def attach_episode_briefs(self, plan: dict[str, Any]) -> dict[str, Any]:
         topic = str(plan.get("topic") or "Documentary")

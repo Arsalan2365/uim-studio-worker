@@ -307,3 +307,50 @@ class VisualCriticRepairEngine:
             "after": after_eval,
             "proof_path": saved_proof,
         }
+
+
+def build_structured_defect_records(
+    *,
+    shot_id: str,
+    timestamp_sec: float,
+    defects: list[str],
+    old_treatment: str,
+    new_treatment: str,
+    resolved: bool,
+) -> list[dict[str, Any]]:
+    """Build structured, auditable defect records for every detected issue."""
+    severity_map = {
+        "dark_or_blank_frame": "critical",
+        "no_frames_rendered": "critical",
+        "static_freeze_detected": "high",
+        "unsupported_label": "high",
+        "flat_low_contrast_card": "high",
+        "repeated_framing": "medium",
+        "repetitive_transition": "medium",
+        "awkward_typography": "medium",
+        "low_visual_richness": "medium",
+        "decorative_only": "high",
+    }
+    repair_map = {
+        "dark_or_blank_frame": "Rebuild composition with verified luminance backdrop and active visual elements.",
+        "static_freeze_detected": "Introduce continuous progress-driven temporal progression.",
+        "repeated_framing": "Shift camera_framing_variant and/or switch visual composition.",
+        "repetitive_transition": "Select a contrasting story-aware transition type.",
+        "unsupported_label": "Sanitize labels and drop unsupported placeholder tokens.",
+        "awkward_typography": "Reflow using complete semantic clauses and content-fitted card heights.",
+        "decorative_only": "Attach narration-connected headline and structured callout nodes.",
+    }
+    records: list[dict[str, Any]] = []
+    for d in defects:
+        records.append({
+            "scene_id": shot_id,
+            "timestamp_sec": round(float(timestamp_sec), 2),
+            "category": d,
+            "severity": severity_map.get(d, "medium"),
+            "root_cause": f"Detected '{d}' in shot '{shot_id}' using treatment '{old_treatment}'.",
+            "evidence": f"automated_critic:{d}",
+            "proposed_repair": repair_map.get(d, f"Switch treatment '{old_treatment}' -> '{new_treatment}'."),
+            "expected_result": f"Clear, readable, narration-connected visual passing '{d}' check.",
+            "post_repair_verified": bool(resolved),
+        })
+    return records

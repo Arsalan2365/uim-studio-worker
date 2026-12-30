@@ -191,3 +191,25 @@ class CreativeMemoryStore:
         if resolved:
             self.data.setdefault("successful_repairs", []).append(entry)
         self.save()
+
+
+def visual_similarity_score(brief_a: dict[str, Any], brief_b: dict[str, Any]) -> dict[str, Any]:
+    """Measure true visual similarity between two shots beyond technique name alone."""
+    dr_a = brief_a.get("decision_record") or {}
+    dr_b = brief_b.get("decision_record") or {}
+    layers_a = set(dr_a.get("composition_layers") or [])
+    layers_b = set(dr_b.get("composition_layers") or [])
+    layer_jaccard = (len(layers_a & layers_b) / len(layers_a | layers_b)) if (layers_a or layers_b) else 0.0
+
+    same_motif = 1.0 if str(brief_a.get("visual_motif") or "") == str(brief_b.get("visual_motif") or "") else 0.0
+    same_cam = 1.0 if str(brief_a.get("camera_motion") or "") == str(brief_b.get("camera_motion") or "") else 0.0
+    same_mode = 1.0 if str(brief_a.get("narrative_mode") or "") == str(brief_b.get("narrative_mode") or "") else 0.0
+    same_fv = 1.0 if int(brief_a.get("camera_framing_variant") or 0) == int(brief_b.get("camera_framing_variant") or 0) else 0.0
+
+    score = round(0.40 * layer_jaccard + 0.25 * same_motif + 0.15 * same_cam + 0.10 * same_mode + 0.10 * same_fv, 3)
+    return {
+        "similarity_score": score,
+        "visually_repetitive": score >= 0.78,
+        "same_technique": str(brief_a.get("visual_treatment") or "") == str(brief_b.get("visual_treatment") or ""),
+        "layer_overlap": round(layer_jaccard, 3),
+    }

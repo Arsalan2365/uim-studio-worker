@@ -271,6 +271,15 @@ def dispatch_executable_shot_frame(
             cache_dir=geo_cache_dir,
             allow_network=allow_geo_network,
         )
+        f_var = int((visual_brief or {}).get("camera_framing_variant") or 0)
+        if f_var > 0:
+            # Apply distinct cartographic camera framings on repeated map appearances
+            modes = ((1.30, 0.78, 0.42), (1.44, 0.22, 0.62), (1.20, 0.50, 0.26))
+            zoom, fx, fy = modes[(f_var - 1) % len(modes)]
+            cw, ch = img.width / zoom, img.height / zoom
+            dx = max(0.0, min(img.width - cw, (img.width - cw) * fx))
+            dy = max(0.0, min(img.height - ch, (img.height - ch) * fy))
+            img = img.crop((dx, dy, dx + cw, dy + ch)).resize((width, height), Image.Resampling.BICUBIC)
         return img.convert("RGB"), "geo_map_engine", ""
 
     # Precedence 2: Explicit, valid story-specific visual_brief ALWAYS overrides generic 3D waves/planets
