@@ -31,6 +31,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from .geo_map_engine import GeoDataUnavailableError, render_real_geo_map_frame
+from ..visual_intelligence.visual_brief_director import shorten_semantic_phrase
 
 
 class UnresolvedVisualIntentError(RuntimeError):
@@ -95,6 +96,15 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFon
         lines.append(cur)
     if len(lines) > max_lines:
         lines = lines[:max_lines]
+    if lines:
+        dangling = {"a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from", "and", "or", "is", "are", "was", "were"}
+        last_words = lines[-1].split()
+        while len(last_words) > 1 and last_words[-1].lower().strip(".,;:") in dangling:
+            last_words.pop()
+        if len(last_words) == 1 and last_words[0].lower().strip(".,;:") in dangling and len(lines) > 1:
+            lines.pop()
+        else:
+            lines[-1] = " ".join(last_words)
     return lines
 
 
@@ -138,8 +148,8 @@ def _make_cinematic_backdrop(
     grid_step = max(48, int(width / 24))
     ox = int(progress * 26) % grid_step
     for x in range(ox, width, grid_step):
-        od.line([(x, 0), (x, int(height * 0.84))], fill=(220, 230, 245, 16), width=1)
-    for y in range(0, int(height * 0.84), grid_step):
+        od.line([(x, 0), (x, int(height * 0.80))], fill=(220, 230, 245, 16), width=1)
+    for y in range(0, int(height * 0.80), grid_step):
         od.line([(0, y), (width, y)], fill=(220, 230, 245, 16), width=1)
     return Image.alpha_composite(img, ov)
 
@@ -161,7 +171,7 @@ def _draw_editorial_header(
     top_y = int(height * 0.045)
 
     tag = f"{category.upper()}  ·  {sub_label}".strip(" ·")
-    tf = _font(max(14, int(height * 0.017)), bold=True, mono=True)
+    tf = _font(max(10, int(height * 0.017)), bold=True, mono=True)
     tb = draw.textbbox((0, 0), tag, font=tf)
     tw, th = tb[2] - tb[0], tb[3] - tb[1]
     draw.rounded_rectangle(
@@ -173,15 +183,15 @@ def _draw_editorial_header(
     )
     draw.text((pad_x + 12, top_y + 5), tag, font=tf, fill=(*accent, 255))
 
-    hy = top_y + th + 24
-    hf = _fit_font(draw, headline, int(width * 0.86), start_size=int(height * 0.046), min_size=24, bold=True, serif=True)
+    hy = top_y + th + max(8, int(height * 0.018))
+    hf = _fit_font(draw, headline, int(width * 0.86), start_size=max(12, int(height * 0.046)), min_size=max(10, int(height * 0.022)), bold=True, serif=True)
     draw.text((pad_x, hy), headline, font=hf, fill=(*ink, 255))
     hb = draw.textbbox((pad_x, hy), headline, font=hf)
 
-    rule_y = hb[3] + 14
+    rule_y = hb[3] + max(4, int(height * 0.011))
     rule_w = int((width - 2 * pad_x) * min(1.0, 0.25 + 0.75 * progress))
-    draw.line([(pad_x, rule_y), (pad_x + rule_w, rule_y)], fill=(*accent, 210), width=3)
-    return rule_y + 22
+    draw.line([(pad_x, rule_y), (pad_x + rule_w, rule_y)], fill=(*accent, 210), width=max(1, int(height * 0.003)))
+    return rule_y + max(8, int(height * 0.016))
 
 
 def _render_archival_plate_composite(
@@ -235,7 +245,7 @@ def _render_archival_plate_composite(
     sub = str(brief.get("sub_label") or "VERIFIED ARCHIVAL PLATE")
     tf = _font(max(14, int(height * 0.016)), bold=True, mono=True)
     od.rounded_rectangle([(48, 42), (48 + 310, 42 + 34)], radius=5, fill=(10, 14, 20, 220), outline=(*accent, 220), width=2)
-    od.text((62, 50), f"ARCHIVAL PLATE · {sub[:22]}", font=tf, fill=(*accent, 255))
+    od.text((62, 50), f"ARCHIVAL PLATE · {shorten_semantic_phrase(sub, 24)}", font=tf, fill=(*accent, 255))
     hf = _fit_font(od, headline, int(width * 0.72), start_size=int(height * 0.036), min_size=20, bold=True, serif=True)
     od.text((48, 86), headline, font=hf, fill=(*ink, 255))
     return Image.alpha_composite(base, ov).convert("RGB")
@@ -313,8 +323,8 @@ def render_visual_brief_frame(
         ink=ink,
         progress=p,
     )
-    safe_bottom = int(height * 0.81)  # Strictly above 18% subtitle safe zone
-    body_h = max(180, safe_bottom - body_top)
+    safe_bottom = max(body_top + 40, int(height * 0.80))  # Strictly above 18% subtitle safe zone
+    body_h = max(40, safe_bottom - body_top)
     pad_x = int(width * 0.05)
 
     if treatment == "exploded_diagram":
@@ -393,7 +403,7 @@ def render_visual_brief_frame(
             od.rounded_rectangle([(bx0, by0), (bx0 + card_w, by0 + card_h)], radius=10, fill=(16, 22, 32, 228), outline=(*col, 220), width=2)
             lbl = metrics[idx] if idx < len(metrics) else f"PHASE {idx + 1}"
             mf = _font(max(15, int(height * 0.019)), bold=True, mono=True)
-            od.text((bx0 + 16, by0 + 12), lbl[:24], font=mf, fill=(*col, 255))
+            od.text((bx0 + 16, by0 + 12), shorten_semantic_phrase(lbl, 24), font=mf, fill=(*col, 255))
             bf = _font(max(15, int(height * 0.018)), bold=False)
             txt = nodes[idx] if idx < len(nodes) else headline
             for li, ln in enumerate(_wrap_text(od, txt, bf, card_w - 32, max_lines=3)):
@@ -402,8 +412,9 @@ def render_visual_brief_frame(
     elif treatment == "comparative_split_graphic":
         split_x = int(width * (0.46 + 0.04 * math.sin(p * math.pi)))
         gap = 28
-        left_box = (pad_x, body_top + 12, split_x - gap // 2, safe_bottom - 12)
-        right_box = (split_x + gap // 2, body_top + 12, width - pad_x, safe_bottom - 12)
+        box_b = max(body_top + 36, safe_bottom - 8)
+        left_box = (pad_x, body_top + 6, max(pad_x + 40, split_x - gap // 2), box_b)
+        right_box = (min(width - pad_x - 40, split_x + gap // 2), body_top + 6, width - pad_x, box_b)
         od.rounded_rectangle(left_box, radius=14, fill=(20, 26, 38, 225), outline=(*accent, 230), width=3)
         od.rounded_rectangle(right_box, radius=14, fill=(24, 22, 30, 225), outline=(*secondary, 230), width=3)
 
@@ -464,7 +475,7 @@ def render_visual_brief_frame(
             col = accent if i == 2 else secondary
             od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], fill=(*col, 58), outline=(*col, 235), width=4)
             od.ellipse([(cx - r // 2, cy - r // 2), (cx + r // 2, cy + r // 2)], outline=(*ink, 90), width=2)
-            lbl = metrics[i] if i < len(metrics) else (nodes[i][:18] if i < len(nodes) else f"SCALE {i + 1}")
+            lbl = metrics[i] if i < len(metrics) else (shorten_semantic_phrase(nodes[i], 20) if i < len(nodes) else f"SCALE {i + 1}")
             lf = _fit_font(od, lbl, max(120, r * 2 - 20), start_size=26, min_size=15, bold=True)
             tb = od.textbbox((0, 0), lbl, font=lf)
             od.text((cx - (tb[2] - tb[0]) // 2, cy - (tb[3] - tb[1]) // 2), lbl, font=lf, fill=(*ink, 255))
@@ -473,8 +484,8 @@ def render_visual_brief_frame(
         # Animated documentary bar chart grounded in extracted numeric cues or structured nodes
         chart_l = pad_x + 40
         chart_r = width - pad_x - 40
-        chart_t = body_top + 28
-        chart_b = safe_bottom - 48
+        chart_t = body_top + max(8, int(body_h * 0.06))
+        chart_b = max(chart_t + 28, safe_bottom - max(18, int(body_h * 0.12)))
         od.line([(chart_l, chart_b), (chart_r, chart_b)], fill=(*ink, 200), width=3)
         od.line([(chart_l, chart_t), (chart_l, chart_b)], fill=(*ink, 140), width=2)
 
@@ -485,7 +496,7 @@ def render_visual_brief_frame(
             raw_m = metrics[i] if i < len(metrics) else ""
             num_m = re.search(r"\d+(?:\.\d+)?", raw_m.replace(",", ""))
             vals.append(float(num_m.group(0)) if num_m else float(32 + ((i * 23 + seed) % 62)))
-            labels.append(raw_m or (nodes[i][:18] if i < len(nodes) else f"Metric {i + 1}"))
+            labels.append(raw_m or (shorten_semantic_phrase(nodes[i], 18) if i < len(nodes) else f"Metric {i + 1}"))
         max_v = max(vals) if vals else 100.0
         slot_w = (chart_r - chart_l - 40) // n_bars
         bar_w = int(slot_w * 0.56)
@@ -498,7 +509,7 @@ def render_visual_brief_frame(
             vf = _font(18, bold=True, mono=True)
             od.text((bx, chart_b - bh - 28), f"{val:g}", font=vf, fill=(*col, 255))
             lf = _font(15, bold=False)
-            od.text((bx, chart_b + 10), lbl[:18], font=lf, fill=(*ink, 235))
+            od.text((bx, chart_b + 10), shorten_semantic_phrase(lbl, 18), font=lf, fill=(*ink, 235))
 
     elif treatment == "kinetic_statement":
         # High-craft editorial statement card (strictly above bottom 18% subtitle safe zone)
@@ -509,8 +520,7 @@ def render_visual_brief_frame(
         bar_h = int((by1 - by0 - 48) * min(1.0, 0.2 + 0.8 * p))
         od.rectangle([(box_m + 28, by0 + 24), (box_m + 38, by0 + 24 + bar_h)], fill=(*accent, 245))
         stmt = str(brief.get("narration_excerpt") or headline)
-        if len(stmt) > 140:
-            stmt = stmt[:137].rstrip() + "..."
+        stmt = shorten_semantic_phrase(stmt, max_chars=148)
         sf = _font(max(26, int(height * 0.036)), bold=True, serif=True)
         lines = _wrap_text(od, stmt, sf, width - 2 * box_m - 120, max_lines=4)
         for li, ln in enumerate(lines):
@@ -519,7 +529,7 @@ def render_visual_brief_frame(
     else:
         # atmospheric_scene_plate (default bespoke layered editorial plate, optionally embedding verified plate)
         left_w = int(width * 0.54)
-        plate_box = (pad_x, body_top + 12, pad_x + left_w, safe_bottom - 16)
+        plate_box = (pad_x, body_top + 6, pad_x + left_w, max(body_top + 32, safe_bottom - 8))
         if primary_plate is not None:
             pw_box = plate_box[2] - plate_box[0]
             ph_box = plate_box[3] - plate_box[1]
@@ -547,9 +557,10 @@ def render_visual_brief_frame(
         rx = plate_box[2] + 34
         rw = width - pad_x - rx
         n_nodes = max(1, min(3, len(nodes)))
-        ch_h = (plate_box[3] - plate_box[1] - (n_nodes - 1) * 18) // n_nodes
+        card_gap = max(6, int(body_h * 0.025))
+        ch_h = max(24, (plate_box[3] - plate_box[1] - (n_nodes - 1) * card_gap) // n_nodes)
         for ni in range(n_nodes):
-            cy0 = plate_box[1] + ni * (ch_h + 18)
+            cy0 = plate_box[1] + ni * (ch_h + card_gap)
             od.rounded_rectangle([(rx, cy0), (rx + rw, cy0 + ch_h)], radius=10, fill=(16, 22, 32, 228), outline=(*secondary, 215), width=2)
             od.text((rx + 18, cy0 + 14), f"KEY DETAIL 0{ni + 1}", font=_font(14, mono=True), fill=(*accent, 255))
             bf = _font(max(16, int(height * 0.020)), bold=False)

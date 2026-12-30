@@ -72,12 +72,72 @@ def _extract_numbers_and_years(text: str) -> list[str]:
     return dedup[:5]
 
 
+_TRAILING_DANGLING_WORDS = {
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with",
+    "from", "into", "onto", "over", "under", "as", "is", "are", "was",
+    "were", "be", "been", "and", "or", "but", "that", "which", "who",
+    "why", "how", "where", "when", "while", "its", "their", "this", "these",
+}
+
+_LEADING_FILLER_PHRASES = (
+    "in this chapter",
+    "in this section",
+    "understanding this development helps explain",
+    "this development helps explain",
+    "we examine",
+    "its role in the story of",
+)
+
+
+def shorten_semantic_phrase(text: str, max_chars: int = 58) -> str:
+    """Shorten a phrase strictly on complete word boundaries with zero mid-word cuts."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip(" ,;:-")
+    if not clean:
+        return ""
+    # Strip verbose meta-lead-ins when shortening callouts
+    low = clean.lower()
+    for lead in _LEADING_FILLER_PHRASES:
+        if low.startswith(lead) and len(clean) > len(lead) + 8:
+            clean = clean[len(lead):].strip(" ,;:-")
+            low = clean.lower()
+    if len(clean) <= max_chars:
+        words = clean.split()
+        while len(words) > 2 and words[-1].lower().strip(".,;:") in _TRAILING_DANGLING_WORDS:
+            words.pop()
+        return " ".join(words).rstrip(" ,;:-")
+
+    words = clean.split()
+    kept: list[str] = []
+    cur_len = 0
+    for w in words:
+        add_len = len(w) + (1 if kept else 0)
+        if cur_len + add_len > max_chars:
+            if not kept:
+                # Never slice mid-word on a single long technical term
+                kept.append(w)
+            break
+        kept.append(w)
+        cur_len += add_len
+    while len(kept) > 2 and kept[-1].lower().strip(".,;:") in _TRAILING_DANGLING_WORDS:
+        kept.pop()
+    result = " ".join(kept).rstrip(" ,;:-")
+    return result
+
+
 def _extract_key_entities(text: str, fallback: str) -> list[str]:
     caps = re.findall(r"\b[A-Z][a-zA-Z0-9\-]{2,}(?:\s+[A-Z][a-zA-Z0-9\-]{2,})?\b", text)
-    stop = {"The", "This", "That", "When", "Where", "While", "After", "Before", "Because", "However", "Instead", "Across", "Inside", "During", "Within"}
+    stop = {
+        "The", "This", "That", "When", "Where", "While", "After", "Before",
+        "Because", "However", "Instead", "Across", "Inside", "During", "Within",
+        "Since", "Understanding", "Today", "Here", "There", "These", "Those",
+        "Although", "Despite", "Through", "Between", "Around", "Beyond", "How", "Why", "What",
+    }
     out: list[str] = []
     for c in caps:
-        if c not in stop and c not in out:
+        first_tok = c.split()[0]
+        if c in stop or first_tok in stop:
+            continue
+        if c not in out:
             out.append(c)
     if not out and fallback:
         out.append(fallback)
@@ -159,18 +219,31 @@ class VisualBriefDirector:
         metrics = _extract_numbers_and_years(text)
         palette = _PALETTE_BY_CATEGORY.get(category.lower(), _PALETTE_BY_CATEGORY["history"])
 
-        # Extract concise cinematic headline (strictly separate from subtitles)
-        words = [w for w in text.replace("\n", " ").split() if w]
-        headline = " ".join(entities[:2]) if entities else (chapter_title or topic)
-        if len(headline) > 42:
-            headline = headline[:39].rstrip() + "..."
-        sub_label = " · ".join(metrics[:2]) if metrics else f"{mode.replace('_', ' ').upper()}"
-        if len(sub_label) > 48:
-            sub_label = sub_label[:45].rstrip() + "..."
+        # Extract concise cinematic headline (strictly separate from subtitles, zero mid-word slicing)
+        raw_headline = " · ".join(entities[:2]) if len(entities) >= 2 and len(" · ".join(entities[:2])) <= 44 else (
+            entities[0] if entities else (chapter_title or topic)
+        )
+        headline = shorten_semantic_phrase(raw_headline, max_chars=44) or shorten_semantic_phrase(topic, max_chars=44)
+        raw_sub = " · ".join(metrics[:2]) if metrics else f"{mode.replace('_', ' ').upper()}"
+        sub_label = shorten_semantic_phrase(raw_sub, max_chars=46) or mode.replace("_", " ").upper()
 
-        # Structured callout nodes from narration clauses (never generic filler)
-        clauses = [c.strip(" ,;.") for c in re.split(r"[,;.]|\band\b|\bwhile\b|\bwhich\b", text) if len(c.strip()) >= 10]
-        callout_nodes = [c[:52] for c in clauses[:4]] or [text[:52] or topic]
+        # Structured callout nodes from complete narration clauses (zero mid-word cuts)
+        raw_clauses = [
+            c.strip(" ,;.")
+            for c in re.split(r"[.;!?]+|,\s+(?=(?:and|but|while|which|where|when|because)\b)", text)
+            if len(c.strip()) >= 12
+        ]
+        if len(raw_clauses) < 2:
+            raw_clauses = [c.strip(" ,;.") for c in re.split(r"[,;.]+", text) if len(c.strip()) >= 12]
+        callout_nodes: list[str] = []
+        for c in raw_clauses:
+            short = shorten_semantic_phrase(c, max_chars=64)
+            if short and len(short) >= 8 and short.lower() not in {"in this chapter", "in this section"} and short not in callout_nodes:
+                callout_nodes.append(short)
+            if len(callout_nodes) >= 4:
+                break
+        if not callout_nodes:
+            callout_nodes = [shorten_semantic_phrase(text or topic, max_chars=64) or topic]
 
         require_verified_asset = bool(chosen == "archival_plate_composite")
 

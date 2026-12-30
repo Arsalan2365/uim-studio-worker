@@ -543,7 +543,7 @@ def render_semantic_action_frame(
     elif title and action_type == "data_counter_scale":
         text_boxes.append(
             draw_highlight_sweep(
-                canvas, title, int(width * 0.07), int(height * 0.84),
+                canvas, title, int(width * 0.07), int(height * 0.74),
                 progress=min(1.0, p * 1.8), font_size=max(22, int(height * 0.036)),
                 text_color=subj, highlight_rgb=hook,
             )
@@ -554,7 +554,7 @@ def render_semantic_action_frame(
         text_boxes.append(
             draw_cutout_stamp(
                 canvas, str(spec["stamp_label"]),
-                int(width * 0.84), int(height * 0.84),
+                int(width * 0.84), int(height * 0.74),
                 progress=max(0.0, (p - 0.15) / 0.35),
                 accent_rgb=hook, font_size=max(14, int(height * 0.024)),
             )
@@ -567,7 +567,7 @@ def render_semantic_action_frame(
             text_boxes.append(
                 draw_focus_word_dim(
                     canvas, words, int(spec.get("focus_index", 0)) % len(words),
-                    int(width * 0.07), int(height * 0.84),
+                    int(width * 0.07), int(height * 0.74),
                     progress=min(1.0, p * 1.6), font_size=max(20, int(height * 0.034)),
                     bright_rgb=subj, accent_rgb=hook,
                 )

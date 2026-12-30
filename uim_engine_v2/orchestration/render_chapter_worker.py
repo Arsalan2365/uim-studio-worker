@@ -241,6 +241,47 @@ def dispatch_executable_shot_frame(
     requested_backend = str(p312.get("render_backend") or shot.get("render_backend") or "")
     disclosure = str(prov.get("disclosure_tag") or "")
 
+    # Precedence 1: Explicit real-map requests always route to real geographic cartography
+    visual_brief = shot.get("visual_brief")
+    has_valid_brief = isinstance(visual_brief, dict) and bool(visual_brief.get("visual_treatment"))
+    if technique == "map" or (has_valid_brief and visual_brief.get("visual_treatment") == "real_geo_map"):
+        from ..cinematic.geo_map_engine import render_real_geo_map_frame
+        vb_text = str((visual_brief or {}).get("narration_excerpt") or shot.get("description") or "")
+        vb_topic = str((visual_brief or {}).get("topic") or shot.get("title") or shot.get("chapter_id") or "")
+        pal = (visual_brief or {}).get("palette") or {}
+        accent_rgb = tuple(pal.get("accent") or (232, 184, 78))
+        img, _ = render_real_geo_map_frame(
+            width=width,
+            height=height,
+            progress=progress,
+            text=vb_text,
+            topic=vb_topic,
+            accent_rgb=accent_rgb,
+            cache_dir=geo_cache_dir,
+            allow_network=allow_geo_network,
+        )
+        return img.convert("RGB"), "geo_map_engine", ""
+
+    # Precedence 2: Explicit, valid story-specific visual_brief ALWAYS overrides generic 3D waves/planets
+    if has_valid_brief:
+        from ..cinematic.visual_brief_renderer import render_visual_brief_frame
+        vb = dict(visual_brief)
+        if not strict_unresolved and vb.get("visual_treatment") == "archival_plate_composite" and primary_plate is None:
+            vb["require_verified_asset"] = False
+            vb["visual_treatment"] = "atmospheric_scene_plate"
+        img, vb_backend = render_visual_brief_frame(
+            brief=vb,
+            width=width,
+            height=height,
+            progress=progress,
+            primary_plate=primary_plate,
+            seed=seed,
+            geo_cache_dir=geo_cache_dir,
+            allow_geo_network=allow_geo_network,
+        )
+        return img.convert("RGB"), vb_backend, ""
+
+    # Precedence 3: Generic Phase 3.11 3D renderer ONLY when no valid story-specific visual_brief exists
     if technique in ("scene_3d", "physical_simulation"):
         note = ""
         if requested_backend == "threejs":
@@ -275,39 +316,6 @@ def dispatch_executable_shot_frame(
                 seed=seed,
             )
             return img.convert("RGB"), "phase311_hybrid_cinematic", note
-
-    # Phase 4 Visual Brief & Real Geographic Cartography Routing
-    visual_brief = shot.get("visual_brief")
-    if visual_brief:
-        from ..cinematic.visual_brief_renderer import UnresolvedVisualIntentError, render_visual_brief_frame
-        vb = dict(visual_brief)
-        if not strict_unresolved and vb.get("visual_treatment") == "archival_plate_composite" and primary_plate is None:
-            vb["require_verified_asset"] = False
-            vb["visual_treatment"] = "atmospheric_scene_plate"
-        img, vb_backend = render_visual_brief_frame(
-            brief=vb,
-            width=width,
-            height=height,
-            progress=progress,
-            primary_plate=primary_plate,
-            seed=seed,
-            geo_cache_dir=geo_cache_dir,
-            allow_geo_network=allow_geo_network,
-        )
-        return img.convert("RGB"), vb_backend, ""
-
-    if technique == "map":
-        from ..cinematic.geo_map_engine import render_real_geo_map_frame
-        img, _ = render_real_geo_map_frame(
-            width=width,
-            height=height,
-            progress=progress,
-            text=str(shot.get("description") or ""),
-            topic=str(shot.get("title") or shot.get("chapter_id") or ""),
-            cache_dir=geo_cache_dir,
-            allow_network=allow_geo_network,
-        )
-        return img.convert("RGB"), "geo_map_engine", ""
 
     # Legacy fallback when no visual_brief is attached (preserves Phase 3.15/3.16 compatibility)
     badge = badge_override or (

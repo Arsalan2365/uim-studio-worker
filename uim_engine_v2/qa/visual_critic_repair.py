@@ -154,13 +154,69 @@ class VisualCriticRepairEngine:
             proof_out_path = Path(proof_out_path)
             proof_out_path.parent.mkdir(parents=True, exist_ok=True)
             tw, th = 640, 360
-            strip = Image.new("RGB", (tw * 2 + 24, th + 64), (14, 16, 22))
-            strip.paste(before_frames[len(before_frames) // 2].resize((tw, th), Image.Resampling.LANCZOS), (8, 52))
-            strip.paste(after_frames[len(after_frames) // 2].resize((tw, th), Image.Resampling.LANCZOS), (tw + 16, 52))
+            gap = 20
+            pad = 12
+            header_h = 98
+            strip_w = pad * 2 + tw * 2 + gap
+            strip_h = header_h + th + pad
+            strip = Image.new("RGB", (strip_w, strip_h), (14, 16, 22))
+            left_x = pad
+            right_x = pad + tw + gap
+            strip.paste(before_frames[len(before_frames) // 2].resize((tw, th), Image.Resampling.LANCZOS), (left_x, header_h))
+            strip.paste(after_frames[len(after_frames) // 2].resize((tw, th), Image.Resampling.LANCZOS), (right_x, header_h))
             d = ImageDraw.Draw(strip)
-            f = ImageFont.load_default()
-            d.text((12, 12), f"BEFORE ({shot.get('shot_id')}): FAIL {before_eval['defects']} | {before_eval['metrics']}", fill=(255, 120, 120), font=f)
-            d.text((tw + 20, 12), f"AFTER REPAIR ({repaired_brief['visual_treatment']}): {after_eval['status']} | {after_eval['metrics']}", fill=(120, 245, 160), font=f)
+
+            def _load_f(sz: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+                fp = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+                if Path(fp).exists():
+                    return ImageFont.truetype(fp, sz)
+                return ImageFont.load_default()
+
+            def _wrap_col(text: str, fnt: ImageFont.FreeTypeFont, max_w: int, max_lines: int = 2) -> list[str]:
+                words = str(text).split()
+                lines: list[str] = []
+                cur = ""
+                for w in words:
+                    cand = f"{cur} {w}".strip()
+                    tb = d.textbbox((0, 0), cand, font=fnt)
+                    if (tb[2] - tb[0]) <= max_w or not cur:
+                        cur = cand
+                    else:
+                        lines.append(cur)
+                        cur = w
+                        if len(lines) >= max_lines - 1:
+                            break
+                if cur:
+                    lines.append(cur)
+                return lines[:max_lines]
+
+            f_title = _load_f(16, bold=True)
+            f_meta = _load_f(13, bold=False)
+
+            # Bounded panel headers + vertical divider so columns can never collide
+            d.rounded_rectangle([(left_x, 8), (left_x + tw, header_h - 8)], radius=6, fill=(28, 18, 22), outline=(220, 95, 95), width=2)
+            d.rounded_rectangle([(right_x, 8), (right_x + tw, header_h - 8)], radius=6, fill=(16, 28, 22), outline=(90, 215, 135), width=2)
+
+            bm = before_eval.get("metrics") or {}
+            am = after_eval.get("metrics") or {}
+            b_title = f"BEFORE ({shot.get('shot_id')}) · {before_eval['status']}"
+            b_defects = "Defects: " + ", ".join(before_eval.get("defects") or ["none"])
+            b_metrics = f"luma={bm.get('mean_luma')}  std={bm.get('mean_std')}  edge={bm.get('mean_edge_energy')}  delta={bm.get('mean_frame_delta')}"
+
+            a_title = f"AFTER REPAIR ({repaired_brief['visual_treatment']}) · {after_eval['status']}"
+            a_note = f"Replaced '{old_tr}' -> '{repaired_brief['visual_treatment']}'"
+            a_metrics = f"luma={am.get('mean_luma')}  std={am.get('mean_std')}  edge={am.get('mean_edge_energy')}  delta={am.get('mean_frame_delta')}"
+
+            col_w = tw - 24
+            d.text((left_x + 12, 14), _wrap_col(b_title, f_title, col_w, 1)[0], fill=(255, 130, 130), font=f_title)
+            for li, ln in enumerate(_wrap_col(b_defects, f_meta, col_w, 2)):
+                d.text((left_x + 12, 38 + li * 16), ln, fill=(242, 200, 200), font=f_meta)
+            d.text((left_x + 12, 70), _wrap_col(b_metrics, f_meta, col_w, 1)[0], fill=(220, 215, 220), font=f_meta)
+
+            d.text((right_x + 12, 14), _wrap_col(a_title, f_title, col_w, 1)[0], fill=(120, 245, 160), font=f_title)
+            d.text((right_x + 12, 38), _wrap_col(a_note, f_meta, col_w, 1)[0], fill=(205, 240, 215), font=f_meta)
+            d.text((right_x + 12, 70), _wrap_col(a_metrics, f_meta, col_w, 1)[0], fill=(220, 235, 225), font=f_meta)
+
             strip.save(proof_out_path)
             saved_proof = str(proof_out_path)
 

@@ -196,5 +196,85 @@ class TestPhase4UnifiedStudio(unittest.TestCase):
             self.assertEqual(len(reloaded.data["episodes"]), 4)
 
 
+
+    def test_dispatcher_precedence_visual_brief_over_generic_3d(self) -> None:
+        profile = get_category_profile("science")
+        shot_with_brief = {
+            "shot_id": "s_mrna",
+            "visual_technique": "physical_simulation",
+            "description": "Ribosomes translate mRNA codons into folded spike proteins.",
+            "visual_brief": {
+                "schema": "uim.visual_brief.v1",
+                "shot_id": "s_mrna",
+                "topic": "mRNA Ribosome Synthesis",
+                "category": "science",
+                "visual_treatment": "exploded_diagram",
+                "headline_text": "mRNA Ribosome Synthesis",
+                "sub_label": "PROTEIN TRANSLATION",
+                "callout_nodes": ["Ribosome binds mRNA strand", "Codons recruit transfer RNA", "Polypeptide folds into spike protein"],
+                "key_metrics": ["3 bases", "20 amino acids"],
+                "palette": {"bg": [12, 19, 28], "accent": [78, 206, 218], "secondary": [236, 184, 86], "ink": [238, 244, 250]},
+                "narration_excerpt": "Ribosomes translate mRNA codons into folded spike proteins.",
+            },
+        }
+        img, backend, _ = dispatch_executable_shot_frame(
+            shot=shot_with_brief,
+            color_system=profile.color_system,
+            progress=0.5,
+            width=640,
+            height=360,
+        )
+        self.assertEqual(img.size, (640, 360))
+        self.assertEqual(backend, "visual_brief:exploded_diagram")
+
+        # Without visual_brief, generic 3D still executes as fallback
+        shot_no_brief = {
+            "shot_id": "s_legacy3d",
+            "visual_technique": "physical_simulation",
+            "description": "Wave interference field.",
+        }
+        _, backend_3d, _ = dispatch_executable_shot_frame(
+            shot=shot_no_brief,
+            color_system=profile.color_system,
+            progress=0.5,
+            width=320,
+            height=180,
+        )
+        self.assertEqual(backend_3d, "phase311_science_wave_field_3d")
+
+    def test_semantic_callout_shortening_no_midword_cuts(self) -> None:
+        from uim_engine_v2.visual_intelligence.visual_brief_director import shorten_semantic_phrase
+
+        samples = [
+            "In this chapter we examine the 1815 Eruption of Mount Tambora in Indonesia and its global volcanic winter",
+            "Understanding this development helps explain why primary records remain essential to separating verified history",
+            "Ribosomes translate messenger deoxyribonucleic-derived mRNA sequences into folded spike proteins",
+            "James Webb Space Telescope orbits the Sun-Earth Lagrange Point L2 at 1.5 million kilometers from Earth",
+        ]
+        for s in samples:
+            out = shorten_semantic_phrase(s, max_chars=56)
+            self.assertTrue(out)
+            # Every word in output must be a complete word from the source (zero mid-word slicing)
+            src_words = {w.strip(".,;:!?") for w in s.split()}
+            for w in out.split():
+                self.assertIn(w.strip(".,;:!?"), src_words, f"Mid-word cut detected: {w!r} in {out!r}")
+            # Must not end in a dangling article/preposition
+            self.assertNotIn(out.split()[-1].lower(), {"a", "an", "the", "of", "in", "to", "for", "why", "and"})
+
+    def test_legacy_3d_disclosure_clears_bottom_18_pct_subtitle_zone(self) -> None:
+        import numpy as np
+        from uim_engine_v2.cinematic.renderer_3d import _overlay_disclosure
+
+        blank = Image.new("RGB", (1280, 720), (0, 0, 0))
+        stamped = _overlay_disclosure(blank, "PHYSICAL MODEL VISUALIZATION", "SCIENCE")
+        arr = np.asarray(stamped, dtype=np.uint8)
+        # Bottom 18% band (y >= int(720 * 0.82) = 590) must be completely untouched (all zeros)
+        bottom_band = arr[int(720 * 0.82):, :, :]
+        self.assertEqual(int(bottom_band.max()), 0)
+        # Top header band must contain the disclosure & category pills
+        top_band = arr[:80, :, :]
+        self.assertGreater(int(top_band.max()), 150)
+
+
 if __name__ == "__main__":
     unittest.main()

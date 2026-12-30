@@ -50,10 +50,11 @@ def _overlay_disclosure(img: Image.Image, disclosure: str, category_label: str) 
 
     bb = d.textbbox((0, 0), disclosure, font=font_sm)
     tw = bb[2] - bb[0]
+    # Place disclosure pill in top-right (strictly clear of bottom 18% subtitle safe zone)
     x1 = w - 32
     x0 = max(32, x1 - tw - 26)
-    d.rounded_rectangle([x0, h - 54, x1, h - 24], radius=4, fill=(8, 10, 14, 185))
-    d.text((x0 + 13, h - 46), disclosure, fill=(224, 228, 234, 225), font=font_sm)
+    d.rounded_rectangle([x0, 26, x1, 56], radius=4, fill=(8, 10, 14, 185))
+    d.text((x0 + 13, 33), disclosure, fill=(224, 228, 234, 225), font=font_sm)
     return out.convert("RGB")
 
 
