@@ -43,19 +43,40 @@ concurrency:
 jobs:
   run_canonical_from_drive:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
     timeout-minutes: 360
     steps:
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Drive API and media system tools
+      - name: Verify pre-baked GHCR runner
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
-          python -m pip install --upgrade pip -q
-          python -m pip install -q google-api-python-client google-auth google-auth-httplib2 google-auth-oauthlib
+          set -euo pipefail
+          echo "=== Pre-baked runner ==="
+          python --version
+          ffmpeg -version | head -n 1
+          python - <<'PY'
+          import importlib
+          modules = ("googleapiclient.discovery", "google.oauth2.service_account", "numpy", "PIL", "cv2", "onnxruntime", "rembg", "playwright")
+          missing = []
+          for name in modules:
+              try:
+                  importlib.import_module(name)
+                  print(f"[PREBAKED OK] {name}")
+              except Exception as exc:
+                  missing.append((name, str(exc)))
+                  print(f"[PREBAKED MISSING] {name}: {exc}")
+          from pathlib import Path
+          models = (
+              Path("/opt/uim_models/depth_v2_small_int8.onnx"),
+              Path("/opt/uim_models/rembg/models/u2netp/u2netp.onnx"),
+          )
+          for path in models:
+              if path.is_file() and path.stat().st_size > 1_000_000:
+                  print(f"[MODEL CACHE HIT] {path} ({path.stat().st_size} bytes)")
+              else:
+                  print(f"[MODEL CACHE MISS] {path}")
+          if missing:
+              raise SystemExit("Pre-baked runner is missing required imports; canonical requirements fallback will handle dependencies.")
+          PY
 
       - name: Sync canonical source from Google Drive and verify integrity
         env:
@@ -257,7 +278,15 @@ jobs:
 
       - name: Install canonical Python dependencies
         run: |
-          python -m pip install -q -r /tmp/uim_code/runtime/requirements.txt
+          echo "Checking whether the canonical runtime requirements are already present in the GHCR image..."
+          if python -m pip install --disable-pip-version-check --no-index --dry-run -r /tmp/uim_code/runtime/requirements.txt >/tmp/uim-prebaked-requirements.log 2>&1; then
+            echo "[PREBAKED DEPENDENCIES HIT] All canonical requirements are already installed."
+            cat /tmp/uim-prebaked-requirements.log
+          else
+            echo "::warning::[PREBAKED DEPENDENCIES MISS] Canonical requirements are not fully present; installing the missing/incompatible packages."
+            cat /tmp/uim-prebaked-requirements.log
+            python -m pip install --disable-pip-version-check -q -r /tmp/uim_code/runtime/requirements.txt
+          fi
 
       - name: Validate request inputs
         env:
