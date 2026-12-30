@@ -194,6 +194,8 @@ jobs:
                   raise SystemExit(f"ERROR: SHA-256 mismatch for {relative}")
 
           manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("canonical_folder_id") != folder_id:
+              raise SystemExit("ERROR: SOURCE_MANIFEST canonical_folder_id does not match the selected Drive folder.")
           entries = manifest.get("files")
           if not isinstance(entries, list) or not entries:
               raise SystemExit("ERROR: SOURCE_MANIFEST.json has no valid files array.")
@@ -201,6 +203,7 @@ jobs:
               raise SystemExit("ERROR: Manifest file_count does not match files array.")
 
           manifest_paths = set()
+          runtime_paths = set()
           for entry in entries:
               drive_path = entry.get("drive_path", "")
               runtime_path = entry.get("runtime_path", "")
@@ -212,8 +215,12 @@ jobs:
                   raise SystemExit("ERROR: Empty manifest runtime_path.")
               runtime_path = runtime_path.replace("//init/.py", "/__init__.py")
               runtime_rel = pathlib.PurePosixPath(runtime_path)
-              if runtime_rel.is_absolute() or ".." in runtime_rel.parts:
+              if runtime_rel.is_absolute() or ".." in runtime_rel.parts or not runtime_rel.parts:
                   raise SystemExit(f"ERROR: Unsafe manifest runtime_path: {runtime_path}")
+              normalized_runtime_path = runtime_rel.as_posix()
+              if normalized_runtime_path in runtime_paths:
+                  raise SystemExit(f"ERROR: Duplicate manifest runtime_path: {normalized_runtime_path}")
+              runtime_paths.add(normalized_runtime_path)
               if drive_path in manifest_paths:
                   raise SystemExit(f"ERROR: Duplicate manifest drive_path: {drive_path}")
               manifest_paths.add(drive_path)
