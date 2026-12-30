@@ -16,8 +16,11 @@ from typing import Any
 
 from ..autonomous.documentary_brain import (
     _deterministic_evidence_script,
+    build_evidence_graph,
+    build_researched_documentary_script,
     compute_chapter_structure,
     fetch_wikipedia_evidence,
+    gather_public_research,
 )
 from ..cinematic.transition_director import audit_episode_transitions
 from ..planning.scene_planner import build_executable_scene_plan
@@ -37,30 +40,52 @@ def build_autonomous_topic_plan(
     """Generate a complete executable documentary plan from ONLY a topic string."""
     ep_id = episode_id or f"uim_{topic.lower().replace(' ', '_')[:28]}"
     chapter_specs = compute_chapter_structure(target_duration_sec)
-    evidence: dict[str, Any] = {}
-    if allow_network_research:
-        try:
-            evidence = fetch_wikipedia_evidence(topic)
-        except Exception:
-            evidence = {}
-    script = _deterministic_evidence_script(topic, chapter_specs, evidence)
-    chapters_raw = script if isinstance(script, list) else (script.get("chapters") or [])
+    research = gather_public_research(
+        topic,
+        category=category,
+        allow_network=allow_network_research,
+    )
+    evidence_graph = build_evidence_graph(
+        topic,
+        research.get("sources") or [],
+        archival_media_records=research.get("archival_media_records") or [],
+    )
+    researched_script = build_researched_documentary_script(
+        topic=topic,
+        chapter_specs=chapter_specs,
+        evidence_graph=evidence_graph,
+        category=category,
+    )
+    chapters_raw = researched_script.get("chapters") or []
     episode_payload = {
         "episode_id": ep_id,
         "topic": topic,
         "category": category,
+        "evidence_graph": evidence_graph,
         "chapters": [
             {
                 "chapter_id": str(c.get("chapter_id") or f"c{i + 1:02d}"),
                 "title": str(c.get("title") or f"Chapter {i + 1}"),
                 "narration": str(c.get("narration") or c.get("text") or ""),
                 "target_duration_sec": float(c.get("target_duration_sec") or (target_duration_sec / max(1, len(chapters_raw)))),
+                "claim_ids": list(c.get("claim_ids") or []),
+                "evidence_ids": list(c.get("evidence_ids") or []),
+                "source_urls": list(c.get("source_urls") or []),
             }
             for i, c in enumerate(chapters_raw)
         ],
     }
     memory = CreativeMemoryStore(creative_memory_path) if creative_memory_path else None
     plan = build_executable_scene_plan(episode_payload, run_preflight=True, creative_memory=memory)
+    plan["research_metadata"] = {
+        "network_mode": research.get("network_mode"),
+        "network_status": research.get("network_status"),
+        "retrieval_date": research.get("retrieval_date"),
+        "errors": research.get("errors") or [],
+    }
+    plan["evidence_graph"] = evidence_graph
+    plan["narrative_structure"] = researched_script.get("narrative_structure")
+    plan["script_metrics"] = researched_script.get("metrics") or {}
     plan["transition_audit"] = audit_episode_transitions(plan)
     if memory is not None:
         memory.record_episode_plan(plan)

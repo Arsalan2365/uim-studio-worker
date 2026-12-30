@@ -677,6 +677,7 @@ class VisualBriefDirector:
         has_verified_plate: bool = False,
         used_excerpts: set[str] | None = None,
         framing_counter: dict[str, int] | None = None,
+        supporting_claims: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         raw_text = str(shot.get("description") or "").strip()
         text = _clean_editorial_text(raw_text) or raw_text
@@ -813,7 +814,25 @@ class VisualBriefDirector:
             "is_reconstruction": narrative_understanding["is_reconstruction"],
             "evidence_disclosure": narrative_understanding["evidence_disclosure"],
             "causal_pair": narrative_understanding["causal_pair"],
+            "allow_illustrative_geo_fallback": bool(motif == "cartographic_atlas"),
         }
+        from ..autonomous.research_intelligence import classify_visual_evidence
+        ve = classify_visual_evidence(
+            visual_treatment=chosen,
+            visual_motif=motif,
+            has_verified_plate=has_verified_plate,
+            supporting_claims=list(supporting_claims or []),
+            source_is_sourced_map=bool(chosen == "real_geo_map"),
+        )
+        brief["visual_evidence_class"] = ve["visual_evidence_class"]
+        brief["visual_evidence_disclosure"] = ve["disclosure_label"]
+        brief["visual_evidence_note"] = ve["authenticity_note"]
+        brief["supporting_claim_ids"] = [
+            str(c.get("claim_id")) for c in (supporting_claims or []) if c.get("claim_id")
+        ]
+        brief["source_urls"] = sorted({
+            str(c.get("source_url")) for c in (supporting_claims or []) if str(c.get("source_url") or "").startswith("http")
+        })
         brief["decision_record"] = build_visual_decision_record(
             brief=brief,
             candidates_considered=candidates,
@@ -829,8 +848,17 @@ class VisualBriefDirector:
         recent: list[str] = []
         used_excerpts: set[str] = set()
         framing_counter: dict[str, int] = {}
+        ev_claims = {
+            str(c.get("claim_id")): c
+            for c in ((plan.get("evidence_graph") or {}).get("claims") or [])
+            if isinstance(c, dict) and c.get("claim_id")
+        }
         for ch in plan.get("chapters") or []:
             ch_title = str(ch.get("title") or ch.get("chapter_id") or topic)
+            ch_claim_ids = list(ch.get("claim_ids") or [])
+            ch_claims = [ev_claims[cid] for cid in ch_claim_ids if cid in ev_claims]
+            if not ch_claims and ev_claims:
+                ch_claims = list(ev_claims.values())[:3]
             for sh in ch.get("shots") or []:
                 has_plate = bool(sh.get("primary_asset") or (sh.get("assets") or {}).get("has_local_primary"))
                 brief = self.build_shot_brief(
@@ -842,6 +870,7 @@ class VisualBriefDirector:
                     has_verified_plate=has_plate,
                     used_excerpts=used_excerpts,
                     framing_counter=framing_counter,
+                    supporting_claims=ch_claims,
                 )
                 sh["visual_brief"] = brief
                 recent.append(brief["visual_treatment"])

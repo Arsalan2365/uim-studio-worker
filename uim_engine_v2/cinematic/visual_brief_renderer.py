@@ -767,6 +767,167 @@ def _draw_biographical_arc_motif(
         od.ellipse([(mx - 9, my - 9), (mx + 9, my + 9)], fill=(*col, 240), outline=(*ink, 230), width=2)
 
 
+def _capitalize_clause(text: str) -> str:
+    """Capitalize leading character of a clause while preserving mixed-case scientific terms (mRNA, pH)."""
+    s = str(text or "").strip()
+    if not s or not s[0].islower():
+        return s
+    first_tok = s.split()[0].strip(".,;:-()")
+    if len(first_tok) >= 2 and any(ch.isupper() for ch in first_tok[1:]):
+        return s
+    return s[0].upper() + s[1:]
+
+
+def _draw_cartographic_atlas_motif(
+    od: ImageDraw.ImageDraw,
+    x0: int,
+    x1: int,
+    cy: int,
+    box_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+    *,
+    narration_text: str = "",
+    topic: str = "",
+) -> None:
+    """Stylized illustrative geographic terrain / maritime chokepoint diagram (never generic stratified layers)."""
+    w = max(260, x1 - x0)
+    h = max(200, int(box_h * 0.78))
+    top = cy - h // 2
+    bot = cy + h // 2
+    low = f"{topic} {narration_text}".lower()
+    is_maritime = any(
+        k in low for k in (
+            "strait", "hormuz", "shipping", "chokepoint", "maritime",
+            "sea lane", "tanker", "ocean", "canal", "harbor", "naval", "aegean", "mediterranean",
+        )
+    )
+
+    # Frame + cartographic graticule
+    od.rounded_rectangle([(x0, top), (x1, bot)], radius=12, fill=(14, 22, 34, 236), outline=(*secondary, 195), width=2)
+    step_x = max(48, w // 6)
+    step_y = max(42, h // 5)
+    for gx in range(x0 + step_x, x1 - 8, step_x):
+        od.line([(gx, top + 6), (gx, bot - 6)], fill=(*secondary, 42), width=1)
+    for gy in range(top + step_y, bot - 8, step_y):
+        od.line([(x0 + 6, gy), (x1 - 6, gy)], fill=(*secondary, 42), width=1)
+
+    if is_maritime:
+        # Maritime strait / chokepoint geometry: upper & lower coastal landmasses pinching a deep-water channel
+        upper_coast = [
+            (x0 + 6, top + 6),
+            (x1 - 6, top + 6),
+            (x1 - 6, top + int(h * 0.30)),
+            (x0 + int(w * 0.74), top + int(h * 0.35)),
+            (x0 + int(w * 0.56), top + int(h * 0.43)),
+            (x0 + int(w * 0.44), top + int(h * 0.44)),
+            (x0 + int(w * 0.26), top + int(h * 0.33)),
+            (x0 + 6, top + int(h * 0.26)),
+        ]
+        lower_coast = [
+            (x0 + 6, bot - 6),
+            (x1 - 6, bot - 6),
+            (x1 - 6, bot - int(h * 0.24)),
+            (x0 + int(w * 0.72), bot - int(h * 0.30)),
+            (x0 + int(w * 0.55), bot - int(h * 0.40)),
+            (x0 + int(w * 0.42), bot - int(h * 0.38)),
+            (x0 + int(w * 0.24), bot - int(h * 0.26)),
+            (x0 + 6, bot - int(h * 0.22)),
+        ]
+        od.polygon(upper_coast, fill=(38, 46, 56, 228), outline=(*secondary, 210))
+        od.polygon(lower_coast, fill=(44, 48, 54, 228), outline=(*secondary, 210))
+        # Inner terrain elevation contour strokes inside coastlines
+        od.line(
+            [(x0 + int(w * 0.14), top + int(h * 0.18)), (x0 + int(w * 0.48), top + int(h * 0.28)), (x0 + int(w * 0.82), top + int(h * 0.18))],
+            fill=(*ink, 70),
+            width=2,
+        )
+        od.line(
+            [(x0 + int(w * 0.16), bot - int(h * 0.14)), (x0 + int(w * 0.52), bot - int(h * 0.24)), (x0 + int(w * 0.84), bot - int(h * 0.14))],
+            fill=(*ink, 70),
+            width=2,
+        )
+        # Bathymetric channel centerline & animated shipping corridor
+        route_pts = [
+            (x0 + int(w * 0.08), top + int(h * 0.54)),
+            (x0 + int(w * 0.28), top + int(h * 0.52)),
+            (x0 + int(w * 0.48), top + int(h * 0.49)),
+            (x0 + int(w * 0.68), top + int(h * 0.53)),
+            (x0 + int(w * 0.90), top + int(h * 0.50)),
+        ]
+        od.line(route_pts, fill=(*accent, 235), width=4)
+        # Chokepoint bracket ring
+        chx, chy = x0 + int(w * 0.49), top + int(h * 0.49)
+        ring_r = int(24 + 10 * math.sin(p * math.pi))
+        od.ellipse([(chx - ring_r, chy - ring_r), (chx + ring_r, chy + ring_r)], outline=(*accent, 210), width=2)
+        od.text((chx - 42, chy + ring_r + 6), "CHOKEPOINT", font=_font(11, mono=True), fill=(*accent, 240))
+    else:
+        # Highland / continental ridge & overland route corridor (e.g. Andes / Inca road network / river basins)
+        for layer_idx, (y_frac, amp, alpha) in enumerate(((0.34, 0.14, 150), (0.48, 0.16, 195), (0.64, 0.12, 235))):
+            ridge_pts = [(x0 + 8, bot - 8)]
+            steps = 16
+            for si in range(steps + 1):
+                fx = si / float(steps)
+                rx = x0 + 8 + int(fx * (w - 16))
+                elev = (
+                    math.sin(fx * math.pi * (2.2 + layer_idx * 0.6) + layer_idx * 1.1) * 0.55
+                    + math.cos(fx * math.pi * 4.5 + layer_idx) * 0.25
+                )
+                ry = top + int(h * (y_frac - elev * amp))
+                ridge_pts.append((rx, max(top + 28, min(bot - 28, ry))))
+            ridge_pts.append((x1 - 8, bot - 8))
+            fill_c = (24 + layer_idx * 10, 34 + layer_idx * 10, 46 + layer_idx * 8, alpha)
+            od.polygon(ridge_pts, fill=fill_c, outline=(*secondary, min(240, alpha + 30)))
+
+        # Overland network / trade corridor tracing mountain passes & hubs
+        route_pts = [
+            (x0 + int(w * 0.12), top + int(h * 0.66)),
+            (x0 + int(w * 0.30), top + int(h * 0.46)),
+            (x0 + int(w * 0.50), top + int(h * 0.52)),
+            (x0 + int(w * 0.70), top + int(h * 0.36)),
+            (x0 + int(w * 0.88), top + int(h * 0.48)),
+        ]
+        od.line(route_pts, fill=(*accent, 235), width=4)
+
+    # Animated route waypoints + traveling beacon along route_pts
+    for idx_pt, (px, py) in enumerate(route_pts):
+        is_lit = (p * len(route_pts)) >= idx_pt
+        col = accent if is_lit else secondary
+        od.ellipse([(px - 7, py - 7), (px + 7, py + 7)], fill=(18, 24, 34, 245), outline=(*col, 245), width=3)
+
+    seg_f = p * (len(route_pts) - 1)
+    seg_i = min(len(route_pts) - 2, int(seg_f))
+    frac = seg_f - seg_i
+    ax, ay = route_pts[seg_i]
+    bx, by = route_pts[seg_i + 1]
+    tx, ty = int(ax + (bx - ax) * frac), int(ay + (by - ay) * frac)
+    od.ellipse([(tx - 11, ty - 11), (tx + 11, ty + 11)], outline=(*ink, 210), width=2)
+    od.ellipse([(tx - 5, ty - 5), (tx + 5, ty + 5)], fill=(*accent, 255))
+
+    # Minimal compass rose in upper-right corner
+    crx, cry = x1 - 38, top + 38
+    od.ellipse([(crx - 16, cry - 16), (crx + 16, cry + 16)], outline=(*secondary, 190), width=2)
+    od.line([(crx, cry - 14), (crx, cry + 14)], fill=(*ink, 190), width=2)
+    od.line([(crx - 14, cry), (crx + 14, cry)], fill=(*ink, 140), width=1)
+    od.text((crx - 4, cry - 30), "N", font=_font(11, mono=True), fill=(*accent, 240))
+
+    # Mandatory visual distinction badge: illustrative diagram vs sourced cartography
+    badge = "ILLUSTRATIVE GEOGRAPHIC DIAGRAM · NOT A SOURCED MAP"
+    bf = _font(11, bold=True, mono=True)
+    btb = od.textbbox((0, 0), badge, font=bf)
+    bw = btb[2] - btb[0]
+    od.rounded_rectangle(
+        [(x0 + 12, bot - 30), (min(x1 - 12, x0 + 26 + bw), bot - 8)],
+        radius=4,
+        fill=(12, 16, 24, 232),
+        outline=(*accent, 190),
+        width=1,
+    )
+    od.text((x0 + 18, bot - 26), badge, font=bf, fill=(*accent, 245))
+
+
 def render_visual_brief_frame(
     *,
     brief: dict[str, Any],
@@ -808,7 +969,14 @@ def render_visual_brief_frame(
             )
             return img, "geo_map_engine"
         except GeoDataUnavailableError as exc:
-            raise UnresolvedVisualIntentError(str(exc)) from exc
+            if not brief.get("allow_illustrative_geo_fallback"):
+                raise UnresolvedVisualIntentError(str(exc)) from exc
+            # Explicit illustrative geographic fallback (visually labeled NOT A SOURCED MAP)
+            treatment = "atmospheric_scene_plate"
+            brief = dict(brief)
+            brief["visual_motif"] = "cartographic_atlas"
+            brief["visual_evidence_class"] = "illustrative_conceptual"
+            sub_label = "ILLUSTRATIVE GEOGRAPHIC DIAGRAM"
 
     if treatment == "archival_plate_composite":
         if primary_plate is None and brief.get("require_verified_asset", True):
@@ -872,6 +1040,12 @@ def render_visual_brief_frame(
             _draw_astronomical_cycles_motif(od, cx, cy, max_r, p, accent, secondary, ink)
         elif motif == "interlocking_gears":
             _draw_interlocking_gears_motif(od, cx, cy, max_r, p, accent, secondary, ink, seed)
+        elif motif == "cartographic_atlas":
+            _draw_cartographic_atlas_motif(
+                od, left_x, right_x, cy, body_h, p, accent, secondary, ink,
+                narration_text=str(brief.get("narration_excerpt") or ""),
+                topic=str(brief.get("topic") or ""),
+            )
         else:
             _draw_stratified_layers_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
 
@@ -997,7 +1171,7 @@ def render_visual_brief_frame(
         cp = brief.get("causal_pair") or (brief.get("narrative_understanding") or {}).get("causal_pair")
         stage_labels: list[str] = []
         if isinstance(cp, dict) and cp.get("cause") and cp.get("effect"):
-            distinct_nodes = [str(cp["cause"]), str(cp["effect"])]
+            distinct_nodes = [_capitalize_clause(str(cp["cause"])), _capitalize_clause(str(cp["effect"]))]
             stage_labels = ["CAUSE", "EFFECT"]
         else:
             distinct_nodes = [n for n in nodes if n and n.strip()]
@@ -1022,7 +1196,7 @@ def render_visual_brief_frame(
         bf_sz = max(19, int(height * 0.024)) if n_stages == 2 else max(17, int(height * 0.021))
         bf = _font(bf_sz, bold=True)
         ce_line_h = int(bf_sz * 1.40)
-        wrapped_stages = [_wrap_text(od, distinct_nodes[i], bf, sw - 40, max_lines=5) for i in range(n_stages)]
+        wrapped_stages = [_wrap_text(od, _capitalize_clause(distinct_nodes[i]), bf, sw - 40, max_lines=5) for i in range(n_stages)]
         max_lines_used = max((len(ws) for ws in wrapped_stages), default=1)
         sh = _card_height_for_lines(max_lines_used, line_h=ce_line_h, pad_top=64, pad_bot=46, min_h=170, max_h=int(body_h * 0.62))
         sy = body_top + (body_h - sh) // 2
@@ -1168,9 +1342,18 @@ def render_visual_brief_frame(
                 _draw_astronomical_cycles_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
             elif motif == "interlocking_gears":
                 _draw_interlocking_gears_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink, seed)
+            elif motif == "cartographic_atlas":
+                _draw_cartographic_atlas_motif(
+                    od, plate_box[0] + 24, plate_box[2] - 24, pcy, box_h, p, accent, secondary, ink,
+                    narration_text=str(brief.get("narration_excerpt") or ""),
+                    topic=str(brief.get("topic") or ""),
+                )
             else:
                 _draw_stratified_layers_motif(od, pcx, pcy, int(box_w * 0.85), box_h, p, accent, secondary, ink)
-            tag_lbl = f"PROCEDURAL ILLUSTRATION · {motif.replace('_', ' ').upper()}"
+            if motif == "cartographic_atlas":
+                tag_lbl = "ILLUSTRATIVE GEOGRAPHIC DIAGRAM · STYLISTIC FALLBACK"
+            else:
+                tag_lbl = f"PROCEDURAL ILLUSTRATION · {motif.replace('_', ' ').upper()}"
             tf = _font(max(12, int(height * 0.013)), bold=True, mono=True)
             od.text((plate_box[0] + 20, plate_box[1] + 14), tag_lbl, font=tf, fill=(*secondary, 220))
 

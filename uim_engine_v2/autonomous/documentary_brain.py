@@ -37,6 +37,12 @@ from ..planning.topic_engine import get_category_profile
 from ..routing.resilient_router import ResilientModelRouter
 from dataclasses import asdict
 from ..visual_intelligence.semantic_plates import generate_evidence_grounded_plates
+from .research_intelligence import (
+    build_evidence_graph,
+    build_researched_documentary_script,
+    classify_visual_evidence,
+    gather_public_research,
+)
 from ..visual_intelligence.editorial_engine import (
     AssetReuseLedger,
     build_chapter_shot_manifest,
@@ -300,37 +306,47 @@ def _deterministic_evidence_script(
     topic: str,
     chapter_specs: list[dict[str, Any]],
     evidence: list[dict[str, Any]],
+    *,
+    category: str = "",
 ) -> list[dict[str, Any]]:
-    """Honest fallback script built strictly from retrieved evidence excerpts when Gemini is unavailable."""
+    """Domain-adaptive, evidence-grounded documentary script (eliminates repetitive boilerplate)."""
+    ev_list = evidence if isinstance(evidence, list) else []
+    graph = build_evidence_graph(topic, ev_list)
+    researched = build_researched_documentary_script(
+        topic=topic,
+        chapter_specs=chapter_specs,
+        evidence_graph=graph,
+        category=category,
+    )
+    clean_topic = re.sub(r":.*$", "", topic).strip() or topic.strip()
+    caller_ev_ids = [str(e.get("id")) for e in ev_list if isinstance(e, dict) and e.get("id") and e.get("id") != "EV-000"]
     chapters_out: list[dict[str, Any]] = []
-    all_ev_ids = [e["id"] for e in evidence if e.get("id")]
-    for idx, ch in enumerate(chapter_specs):
-        ev = evidence[idx % max(1, len(evidence))] if evidence else {"id": "EV-000", "title": topic, "excerpt": ""}
-        excerpt = str(ev.get("excerpt", "")).strip()
-        base_title = str(ev.get("title", ch["default_title"])).strip()
-        extra_evs = [str(e.get("excerpt", "")).strip() for j, e in enumerate(evidence) if j != (idx % max(1, len(evidence))) and e.get("excerpt")]
-        narration = (
-            f"In this chapter, we examine {base_title} and its role in the story of {topic}. "
-            f"{excerpt} "
-            f"Understanding this development helps explain why {topic} reshaped the world around it and why primary records remain essential to separating verified history from myth."
-        )
-        # Expand deterministically from additional retrieved evidence excerpts if still below word budget
-        for ex_extra in extra_evs:
-            if len(narration.split()) >= int(ch["target_words"] * 1.02):
-                break
-            narration = f"{narration} {ex_extra}"
-        narration = _trim_or_pad_words(narration, ch["target_words"])
+    for ch_res in researched["chapters"]:
+        title = str(ch_res["title"])
+        ev_refs = list(ch_res["evidence_ids"])
+        if ev_refs == ["EV-000"] and caller_ev_ids:
+            ev_refs = caller_ev_ids[:1]
         chapters_out.append({
-            "chapter_id": ch["chapter_id"],
-            "title": base_title[:56] if len(base_title) <= 56 else " ".join(base_title.split()[:6]),
-            "eyebrow": ch["default_title"].upper(),
-            "subtitle": f"Primary archive overview · {base_title}",
-            "mood": ch["mood"],
-            "target_duration_sec": ch["target_duration_sec"],
-            "target_words": ch["target_words"],
-            "narration": narration,
-            "evidence_refs": [ev["id"]] if ev.get("id") else all_ev_ids[:1],
-            "asset_queries": [base_title, re.sub(r":.*$", "", topic).strip(), f"{re.sub(r':.*$', '', topic).strip()} artifact", f"{re.sub(r':.*$', '', topic).strip()} diagram"],
+            "chapter_id": ch_res["chapter_id"],
+            "title": title[:56] if len(title) <= 56 else " ".join(title.split()[:6]),
+            "eyebrow": str(ch_res.get("act_key") or "CHAPTER").replace("_", " ").upper(),
+            "subtitle": f"Evidence-grounded narrative · {title}",
+            "mood": ch_res["mood"],
+            "target_duration_sec": ch_res["target_duration_sec"],
+            "target_words": ch_res["target_words"],
+            "word_count": ch_res["word_count"],
+            "estimated_duration_sec": ch_res["estimated_duration_sec"],
+            "narration": ch_res["narration"],
+            "evidence_refs": ev_refs,
+            "claim_ids": ch_res["claim_ids"],
+            "source_urls": ch_res["source_urls"],
+            "unsupported_claims_count": ch_res["unsupported_claims_count"],
+            "asset_queries": [
+                title,
+                clean_topic,
+                f"{clean_topic} archive",
+                f"{clean_topic} diagram",
+            ],
             "script_source": "evidence_grounded_fallback",
         })
     return chapters_out
