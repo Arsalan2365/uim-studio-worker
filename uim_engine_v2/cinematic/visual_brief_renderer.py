@@ -544,6 +544,229 @@ def _draw_astronomical_cycles_motif(
     od.ellipse([(cx - 10, cy - 10), (cx + 10, cy + 10)], fill=(*accent, 240))
 
 
+
+def _draw_hydraulic_chamber_motif(
+    od: ImageDraw.ImageDraw,
+    x0: int,
+    x1: int,
+    cy: int,
+    box_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated dual-chamber hydraulic lock / fluid-elevation cutaway."""
+    w = max(240, x1 - x0)
+    h = max(180, int(box_h * 0.72))
+    top = cy - h // 2
+    bot = cy + h // 2
+    mid_x = (x0 + x1) // 2
+
+    wall_col = (128, 138, 152, 235)
+    od.rectangle([(x0, bot - 26), (x1, bot)], fill=wall_col, outline=(*ink, 170), width=2)
+    od.rectangle([(x0, top + 28), (x0 + 18, bot)], fill=wall_col)
+    od.rectangle([(x1 - 18, top + 28), (x1, bot)], fill=wall_col)
+    gate_lift = int(max(0.0, (p - 0.65) / 0.35) * 44)
+    od.rectangle([(mid_x - 8, top + 34 - gate_lift), (mid_x + 8, bot - 26)], fill=(*accent, 230), outline=(*ink, 210), width=2)
+
+    low_y = bot - int(h * 0.30)
+    high_y = top + int(h * 0.28)
+    cur_left_y = int(low_y - (low_y - high_y) * min(1.0, p * 1.25))
+    od.rectangle([(x0 + 20, cur_left_y), (mid_x - 10, bot - 28)], fill=(*secondary, 155), outline=(*secondary, 235), width=2)
+    od.rectangle([(mid_x + 10, high_y), (x1 - 20, bot - 28)], fill=(*secondary, 185), outline=(*secondary, 245), width=2)
+
+    culv_y = bot - 13
+    od.line([(x0 + 40, culv_y), (x1 - 40, culv_y)], fill=(*secondary, 220), width=6)
+    for k in range(4):
+        frac = (p * 1.8 + k * 0.25) % 1.0
+        px = int((x1 - 50) - frac * (w - 100))
+        od.ellipse([(px - 5, culv_y - 5), (px + 5, culv_y + 5)], fill=(*ink, 245))
+
+    ship_w = int((mid_x - x0) * 0.62)
+    ship_cx = (x0 + 20 + mid_x - 10) // 2
+    ship_y = cur_left_y
+    hull = [
+        (ship_cx - ship_w // 2, ship_y - 18),
+        (ship_cx + ship_w // 2, ship_y - 18),
+        (ship_cx + ship_w // 2 - 14, ship_y + 6),
+        (ship_cx - ship_w // 2 + 14, ship_y + 6),
+    ]
+    od.polygon(hull, fill=(*accent, 230), outline=(*ink, 240))
+    od.rectangle([(ship_cx - ship_w // 4, ship_y - 38), (ship_cx + ship_w // 6, ship_y - 18)], fill=(*ink, 215))
+
+    ax = x0 + 34
+    od.line([(ax, high_y), (ax, low_y)], fill=(*accent, 220), width=2)
+    od.polygon([(ax, high_y - 6), (ax - 5, high_y + 6), (ax + 5, high_y + 6)], fill=(*accent, 245))
+    od.text((ax + 10, (high_y + low_y) // 2 - 8), "ELEVATION", font=_font(12, mono=True), fill=(*ink, 230))
+
+
+def _draw_gravitational_collapse_motif(
+    od: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    max_r: float,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated astrophysical core collapse / event-horizon & polar-jet visualization."""
+    for idx, mult in enumerate((1.0, 0.78, 0.56)):
+        r = max(24, int(max_r * mult * (1.0 - 0.24 * p)))
+        col = secondary if idx < 2 else accent
+        od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], outline=(*col, 130 + idx * 45), width=2 + (idx == 2))
+
+    for k in range(8):
+        ang = k * (math.pi / 4.0) + p * 0.35
+        r_out = max_r * 0.98
+        r_in = max_r * (0.48 - 0.16 * p)
+        x_out, y_out = cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out
+        x_in, y_in = cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in
+        od.line([(x_out, y_out), (x_in, y_in)], fill=(*accent, 200), width=2)
+        od.ellipse([(x_in - 4, y_in - 4), (x_in + 4, y_in + 4)], fill=(*ink, 240))
+
+    jet_len = int(max_r * (0.65 + 0.38 * p))
+    od.line([(cx, cy - jet_len), (cx, cy + jet_len)], fill=(*secondary, 175), width=4)
+
+    core_r = max(18, int(max_r * (0.30 - 0.10 * p)))
+    od.ellipse([(cx - core_r - 6, cy - core_r - 6), (cx + core_r + 6, cy + core_r + 6)], outline=(*accent, 245), width=4)
+    od.ellipse([(cx - core_r, cy - core_r), (cx + core_r, cy + core_r)], fill=(6, 8, 14, 255), outline=(*ink, 220), width=2)
+
+
+def _draw_optical_lithography_beam_motif(
+    od: ImageDraw.ImageDraw,
+    x0: int,
+    x1: int,
+    cy: int,
+    box_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated optical / EUV multilayer-mirror beam path & patterned silicon wafer."""
+    w = max(240, x1 - x0)
+    h = max(180, int(box_h * 0.72))
+    top = cy - h // 2
+    bot = cy + h // 2
+
+    src_pt = (x0 + int(w * 0.14), top + int(h * 0.24))
+    m1_pt = (x0 + int(w * 0.44), top + int(h * 0.16))
+    m2_pt = (x0 + int(w * 0.78), top + int(h * 0.34))
+    wafer_pt = (x0 + int(w * 0.56), bot - int(h * 0.16))
+
+    od.ellipse([(src_pt[0] - 16, src_pt[1] - 16), (src_pt[0] + 16, src_pt[1] + 16)], fill=(*accent, 230), outline=(*ink, 245), width=2)
+    od.text((src_pt[0] - 24, src_pt[1] + 22), "SOURCE", font=_font(12, mono=True), fill=(*ink, 220))
+
+    for mx, my, tilt in ((m1_pt[0], m1_pt[1], -18), (m2_pt[0], m2_pt[1], 24)):
+        od.line([(mx - 34, my - tilt), (mx + 34, my + tilt)], fill=(*secondary, 245), width=7)
+        od.line([(mx - 34, my - tilt - 4), (mx + 34, my + tilt - 4)], fill=(*ink, 210), width=2)
+
+    pts = [src_pt, m1_pt, m2_pt, wafer_pt]
+    for a, b in zip(pts, pts[1:]):
+        od.line([a, b], fill=(*accent, 195), width=4)
+    od.polygon([m2_pt, (wafer_pt[0] - 26, wafer_pt[1]), (wafer_pt[0] + 26, wafer_pt[1])], fill=(*accent, 65))
+
+    seg_idx = min(2, int(p * 3.0))
+    seg_t = (p * 3.0) - seg_idx
+    a, b = pts[seg_idx], pts[seg_idx + 1]
+    px = int(a[0] + (b[0] - a[0]) * seg_t)
+    py = int(a[1] + (b[1] - a[1]) * seg_t)
+    od.ellipse([(px - 7, py - 7), (px + 7, py + 7)], fill=(*ink, 255), outline=(*accent, 255), width=2)
+
+    wx0, wx1 = x0 + int(w * 0.24), x0 + int(w * 0.88)
+    wy = wafer_pt[1]
+    od.rounded_rectangle([(wx0, wy), (wx1, wy + 26)], radius=6, fill=(28, 38, 56, 240), outline=(*secondary, 235), width=2)
+    for gx in range(wx0 + 14, wx1 - 10, 18):
+        od.line([(gx, wy + 4), (gx, wy + 22)], fill=(*accent, 145), width=1)
+    od.text((wx0 + 10, wy + 30), "PATTERNED WAFER SUBSTRATE", font=_font(12, mono=True), fill=(*ink, 215))
+
+
+def _draw_economic_flow_network_motif(
+    od: ImageDraw.ImageDraw,
+    x0: int,
+    x1: int,
+    cy: int,
+    box_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated macroeconomic capital-flow network + contagion shock curve."""
+    w = max(240, x1 - x0)
+    h = max(180, int(box_h * 0.72))
+    top = cy - h // 2
+    bot = cy + h // 2
+
+    nodes_xy = [
+        (x0 + int(w * 0.18), top + int(h * 0.30), "RESERVES"),
+        (x0 + int(w * 0.50), top + int(h * 0.20), "CURRENCY"),
+        (x0 + int(w * 0.82), top + int(h * 0.34), "MARKETS"),
+        (x0 + int(w * 0.34), top + int(h * 0.62), "CREDIT"),
+        (x0 + int(w * 0.68), top + int(h * 0.64), "TRADE"),
+    ]
+    edges = [(0, 1), (1, 2), (1, 3), (3, 4), (2, 4), (0, 3)]
+    for idx, (u, v) in enumerate(edges):
+        ax, ay, _ = nodes_xy[u]
+        bx, by, _ = nodes_xy[v]
+        od.line([(ax, ay), (bx, by)], fill=(*secondary, 165), width=3)
+        t = (p * 1.5 + idx * 0.17) % 1.0
+        px = int(ax + (bx - ax) * t)
+        py = int(ay + (by - ay) * t)
+        od.ellipse([(px - 5, py - 5), (px + 5, py + 5)], fill=(*accent, 245))
+
+    for idx, (nx, ny, lbl) in enumerate(nodes_xy):
+        r = 22 if idx == 1 else 18
+        col = accent if idx == 1 else secondary
+        if idx == 1:
+            ring_r = int(r + 10 + 18 * p)
+            od.ellipse([(nx - ring_r, ny - ring_r), (nx + ring_r, ny + ring_r)], outline=(*accent, max(40, int(190 * (1.0 - p)))), width=2)
+        od.ellipse([(nx - r, ny - r), (nx + r, ny + r)], fill=(18, 24, 36, 245), outline=(*col, 240), width=3)
+        od.text((nx - 28, ny + r + 5), lbl, font=_font(11, mono=True), fill=(*ink, 230))
+
+    curve_y0 = bot - 14
+    pts = []
+    for i in range(14):
+        frac = i / 13.0
+        cx_i = x0 + 24 + int(frac * (w - 48))
+        drop = 0.0 if frac < 0.35 else min(1.0, (frac - 0.35) / 0.45) * p
+        cy_i = curve_y0 - int((1.0 - 0.72 * drop) * 44)
+        pts.append((cx_i, cy_i))
+    od.line(pts, fill=(*accent, 235), width=3)
+
+
+def _draw_biographical_arc_motif(
+    od: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    max_r: float,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated biographical milestone arc & archival medallion composition."""
+    med_r = max(34, int(max_r * 0.42))
+    od.ellipse([(cx - med_r - 10, cy - med_r - 10), (cx + med_r + 10, cy + med_r + 10)], outline=(*accent, 200), width=2)
+    od.ellipse([(cx - med_r, cy - med_r), (cx + med_r, cy + med_r)], fill=(20, 26, 38, 240), outline=(*secondary, 235), width=3)
+    for k in range(4):
+        ang = k * (math.pi / 2.0) + p * 0.25
+        od.line([(cx + math.cos(ang) * (med_r * 0.65), cy + math.sin(ang) * (med_r * 0.65)), (cx - math.cos(ang) * (med_r * 0.65), cy - math.sin(ang) * (med_r * 0.65))], fill=(*accent, 195), width=2)
+
+    arc_r = int(max_r * 0.92)
+    od.arc([(cx - arc_r, cy - arc_r), (cx + arc_r, cy + arc_r)], start=195, end=345, fill=(*secondary, 190), width=3)
+    for idx, deg in enumerate((210, 250, 290, 330)):
+        rad = math.radians(deg)
+        mx = int(cx + math.cos(rad) * arc_r)
+        my = int(cy + math.sin(rad) * arc_r)
+        active = (p * 4.0) >= idx
+        col = accent if active else secondary
+        od.line([(cx, cy), (mx, my)], fill=(*col, 95 if active else 45), width=2)
+        od.ellipse([(mx - 9, my - 9), (mx + 9, my + 9)], fill=(*col, 240), outline=(*ink, 230), width=2)
+
+
 def render_visual_brief_frame(
     *,
     brief: dict[str, Any],
@@ -631,7 +854,17 @@ def render_visual_brief_frame(
         left_x = pad_x + 12
         right_x = int(width * 0.56)
 
-        if motif == "molecular_strand":
+        if motif == "hydraulic_chamber":
+            _draw_hydraulic_chamber_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "gravitational_collapse":
+            _draw_gravitational_collapse_motif(od, cx, cy, max_r, p, accent, secondary, ink)
+        elif motif == "optical_lithography_beam":
+            _draw_optical_lithography_beam_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "economic_flow_network":
+            _draw_economic_flow_network_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "biographical_arc":
+            _draw_biographical_arc_motif(od, cx, cy, max_r, p, accent, secondary, ink)
+        elif motif == "molecular_strand":
             _draw_molecular_strand_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink, seed)
         elif motif == "orbital_observatory":
             _draw_orbital_observatory_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
@@ -761,16 +994,27 @@ def render_visual_brief_frame(
                 od.text((box[0] + 24, by + 52 + li * 28), ln, font=bf, fill=(*ink, 235))
 
     elif treatment == "cause_effect_flow":
-        distinct_nodes = [n for n in nodes if n and n.strip()]
-        if len(distinct_nodes) < 2:
-            raw_parts = split_semantic_clauses(str(brief.get("narration_excerpt") or ""), max_clauses=3, max_chars=108)
-            for rp in raw_parts:
-                if rp and rp not in distinct_nodes:
-                    distinct_nodes.append(rp)
-                if len(distinct_nodes) >= 3:
-                    break
-        if len(distinct_nodes) < 2:
-            distinct_nodes = [headline, shorten_semantic_phrase(str(brief.get("sub_label") or "Context"), 64)]
+        cp = brief.get("causal_pair") or (brief.get("narrative_understanding") or {}).get("causal_pair")
+        stage_labels: list[str] = []
+        if isinstance(cp, dict) and cp.get("cause") and cp.get("effect"):
+            distinct_nodes = [str(cp["cause"]), str(cp["effect"])]
+            stage_labels = ["CAUSE", "EFFECT"]
+        else:
+            distinct_nodes = [n for n in nodes if n and n.strip()]
+            if len(distinct_nodes) < 2:
+                raw_parts = split_semantic_clauses(str(brief.get("narration_excerpt") or ""), max_clauses=3, max_chars=108)
+                for rp in raw_parts:
+                    if rp and rp not in distinct_nodes:
+                        distinct_nodes.append(rp)
+                    if len(distinct_nodes) >= 3:
+                        break
+            if len(distinct_nodes) < 2:
+                excerpt_clean = shorten_semantic_phrase(str(brief.get("narration_excerpt") or headline), 108)
+                takeaway = shorten_semantic_phrase(str((brief.get("narrative_understanding") or {}).get("viewer_takeaway") or "Resulting systemic impact"), 92)
+                distinct_nodes = [excerpt_clean or headline, takeaway]
+                stage_labels = ["CONTEXT", "IMPACT"]
+            else:
+                stage_labels = ["CAUSE", "EFFECT"] if len(distinct_nodes) == 2 else [f"STAGE 0{i + 1}" for i in range(len(distinct_nodes))]
         n_stages = max(2, min(4, len(distinct_nodes)))
         stage_gap = 46
         total_w = width - 2 * pad_x
@@ -791,7 +1035,8 @@ def render_visual_brief_frame(
             od.rounded_rectangle([(sx, sy), (sx + sw, sy + sh)], radius=12, fill=(18, 24, 34, 232 if is_cur else 218), outline=(*col, 245 if is_cur else 210), width=4 if is_cur else 2)
             bar_frac = 1.0 if is_done else (max(0.08, (p * n_stages) - i) if is_cur else 0.08)
             od.rectangle([(sx + 20, sy + sh - 20), (sx + 20 + int((sw - 40) * bar_frac), sy + sh - 14)], fill=(*col, 235))
-            od.text((sx + 20, sy + 20), f"STAGE 0{i + 1}", font=_font(16, mono=True), fill=(*col, 255))
+            _st_lbl = stage_labels[i] if i < len(stage_labels) else f"STAGE 0{i + 1}"
+            od.text((sx + 20, sy + 20), _st_lbl, font=_font(16, mono=True), fill=(*col, 255))
             for li, ln in enumerate(wrapped_stages[i]):
                 od.text((sx + 20, sy + 60 + li * ce_line_h), ln, font=bf, fill=(*ink, 250 if is_cur else 225))
             if i < n_stages - 1:
@@ -852,29 +1097,31 @@ def render_visual_brief_frame(
             od.text((bx, chart_b + 10), shorten_semantic_phrase(lbl, 18), font=lf, fill=(*ink, 235))
 
     elif treatment == "kinetic_statement":
-        # High-craft editorial statement card (strictly above bottom 18% subtitle safe zone)
+        # Content-fitted editorial statement card (eliminates excessive empty space above subtitle zone)
         box_m = int(width * 0.08)
-        by0 = body_top + int(body_h * 0.14)
-        by1 = safe_bottom - int(body_h * 0.12)
-        od.rounded_rectangle([(box_m, by0), (width - box_m, by1)], radius=16, fill=(14, 18, 28, 215), outline=(*accent, 220), width=3)
-        bar_h = int((by1 - by0 - 48) * min(1.0, 0.18 + 0.82 * p))
+        stmt = str(brief.get("narration_excerpt") or headline)
+        stmt = shorten_semantic_phrase(stmt, max_chars=148)
+        sf = _font(max(26, int(height * 0.036)), bold=True, serif=True)
+        line_step = int(height * 0.054)
+        lines = _wrap_text(od, stmt, sf, width - 2 * box_m - 132, max_lines=4)
+        card_h = _card_height_for_lines(max(1, len(lines)), line_h=line_step, pad_top=52, pad_bot=64, min_h=185, max_h=int(body_h * 0.72))
+        by0 = body_top + max(12, (body_h - card_h) // 2)
+        by1 = min(safe_bottom - 12, by0 + card_h)
+        od.rounded_rectangle([(box_m, by0), (width - box_m, by1)], radius=16, fill=(14, 18, 28, 224), outline=(*accent, 225), width=3)
+        bar_h = max(24, int((by1 - by0 - 48) * min(1.0, 0.18 + 0.82 * p)))
         od.rectangle([(box_m + 28, by0 + 24), (box_m + 38, by0 + 24 + bar_h)], fill=(*accent, 245))
         rail_l, rail_r = box_m + 64, width - box_m - 64
-        rail_y = by1 - 28
+        rail_y = by1 - 24
         od.line([(rail_l, rail_y), (rail_r, rail_y)], fill=(*ink, 65), width=3)
         od.line([(rail_l, rail_y), (rail_l + int((rail_r - rail_l) * p), rail_y)], fill=(*accent, 240), width=4)
-        rcx, rcy = width - box_m - 44, by0 + 44
+        rcx, rcy = width - box_m - 44, by0 + 42
         r_ang = p * math.pi * 2.0
         od.ellipse([(rcx - 14, rcy - 14), (rcx + 14, rcy + 14)], outline=(*accent, 165), width=2)
         od.line([(rcx, rcy), (rcx + math.cos(r_ang) * 12, rcy + math.sin(r_ang) * 12)], fill=(*accent, 245), width=2)
 
-        stmt = str(brief.get("narration_excerpt") or headline)
-        stmt = shorten_semantic_phrase(stmt, max_chars=148)
-        sf = _font(max(26, int(height * 0.036)), bold=True, serif=True)
-        lines = _wrap_text(od, stmt, sf, width - 2 * box_m - 120, max_lines=4)
         active_line = min(max(0, len(lines) - 1), int(p * len(lines))) if lines else 0
         for li, ln in enumerate(lines):
-            ly = by0 + 46 + li * int(height * 0.052)
+            ly = by0 + 44 + li * line_step
             if li == active_line:
                 ltb = od.textbbox((box_m + 64, ly), ln, font=sf)
                 od.rectangle([(ltb[0] - 6, ltb[3] + 2), (ltb[0] + int((ltb[2] - ltb[0] + 6) * min(1.0, ((p * max(1, len(lines))) - li) + 0.15)), ltb[3] + 5)], fill=(*accent, 210))
@@ -903,7 +1150,17 @@ def render_visual_brief_frame(
             box_w = plate_box[2] - plate_box[0]
             box_h = plate_box[3] - plate_box[1]
             motif = str(brief.get("visual_motif") or "stratified_layers")
-            if motif == "molecular_strand":
+            if motif == "hydraulic_chamber":
+                _draw_hydraulic_chamber_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "gravitational_collapse":
+                _draw_gravitational_collapse_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
+            elif motif == "optical_lithography_beam":
+                _draw_optical_lithography_beam_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "economic_flow_network":
+                _draw_economic_flow_network_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "biographical_arc":
+                _draw_biographical_arc_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
+            elif motif == "molecular_strand":
                 _draw_molecular_strand_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink, seed)
             elif motif == "orbital_observatory":
                 _draw_orbital_observatory_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)

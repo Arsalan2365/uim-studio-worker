@@ -71,6 +71,13 @@ def inspect_shot_frames(
     if not intentional_static and len(arrays) >= 2 and mean_delta < 0.25:
         defects.append("static_freeze_detected")
 
+    h_fr, w_fr = arrays[0].shape[:2]
+    body_slice = arrays[len(arrays) // 2][int(h_fr * 0.18):int(h_fr * 0.82), int(w_fr * 0.06):int(w_fr * 0.94)]
+    body_gray = body_slice.mean(axis=2)
+    empty_dark_ratio = float((body_gray < 28.0).mean()) if body_gray.size else 0.0
+    if empty_dark_ratio > 0.88 and mean_edge < 3.2:
+        defects.append("excessive_empty_space")
+
     return {
         "status": "PASS" if not defects else "FAIL",
         "defects": defects,
@@ -79,6 +86,7 @@ def inspect_shot_frames(
             "mean_std": round(mean_std, 2),
             "mean_edge_energy": round(mean_edge, 2),
             "mean_frame_delta": round(mean_delta, 3),
+            "empty_dark_ratio": round(empty_dark_ratio, 3),
         },
     }
 
@@ -130,6 +138,11 @@ def inspect_shot_editorial_and_continuity(
         last_subj = str(last_vb.get("primary_subject") or "").strip().lower()
         if tr_name and tr_name == last_tr and fvar == last_fv and subj == last_subj:
             defects.append("repeated_framing")
+        motif_cur = str(vb.get("visual_motif") or "")
+        if motif_cur in ("interlocking_gears", "stratified_layers") and sum(
+            1 for ps in prev[-3:] if str((ps.get("visual_brief") or {}).get("visual_motif") or "") == motif_cur
+        ) >= 2:
+            defects.append("repeated_diagram_motif")
         recent_trans = [str((ps.get("transition") or {}).get("type") or "") for ps in prev[-2:]]
         if trans_type and len(recent_trans) == 2 and all(rt == trans_type for rt in recent_trans):
             defects.append("repetitive_transition")

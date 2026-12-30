@@ -46,30 +46,47 @@ PHASE312_THREEJS_SCENES: frozenset[str] = frozenset({
 _MAP_CUES_RE = re.compile(
     r"\b(island|sea|ocean|aegean|mediterranean|continent|route|map|coast|harbor|border|"
     r"territory|corridor|voyage|expedition|sail|launch\s+site|latitude|longitude|"
+    r"strait|canal|isthmus|chokepoint|empire|mountain|andes|river|valley|basin|peninsula|"
+    r"archipelago|shipping\s+lane|trade\s+route|frontier|region|"
     r"from\s+\w+\s+to\s+\w+|north\s+of|south\s+of|east\s+of|west\s+of|earth|jupiter|saturn)\b",
     re.I,
 )
 _SIMULATION_CUES_RE = re.compile(
-    r"\b(wave|signal|frequency|radiation|infrared|spectrum|gravity|slingshot|orbit|"
+    r"\b(wave|signal|frequency|radiation|infrared|spectrum|gravity|gravitational|slingshot|orbit|"
     r"trajectory|eclipse|cycle|heat|thermal|flux|interference|photon|magnetic|plasma|"
-    r"velocity|acceleration|pulse|heartbeat|sound|resonance|solar\s+wind)\b",
+    r"velocity|acceleration|pulse|heartbeat|sound|resonance|solar\s+wind|"
+    r"fluid|hydraulic|water\s+level|pressure|chamber|valve|lock|neutron|black\s+hole|"
+    r"supernova|collapse|density|protein|ribosome|mrna|rna|dna|immune|antibody|cell|"
+    r"vaccine|laser|wavelength|lithography|euv|ultraviolet|wafer|silicon|transistor)\b",
     re.I,
 )
 _THREE_D_CUES_RE = re.compile(
     r"\b(gear|mechanism|bronze|disc|plate|probe|spacecraft|telescope|mirror|shield|"
-    r"column|temple|shipwreck|hull|architecture|stone|machin|wheel|axle|tooth|teeth|"
-    r"dial|pointer|needle|cleanroom|instrument|device|artifact|monument|wall|tower)\b",
+    r"column|temple|shipwreck|hull|architecture|stone|wheel|axle|tooth|teeth|"
+    r"dial|pointer|needle|cleanroom|instrument|device|artifact|monument|wall|tower|"
+    r"sluice|gate|turbine|chamber|photomask|lens|optical|engine|machine)\b",
     re.I,
 )
 _ARCHIVAL_CUES_RE = re.compile(
     r"\b(photograph|photo|archive|archival|manuscript|inscription|ledger|catalog|"
-    r"document|letter|newspaper|museum|excavat|diver|recovered|found|recording|audio|"
-    r"chuck\s+berry|technician|scientist|astronomer|historian|19\d\d|18\d\d|20[0-2]\d)\b",
+    r"document|letter|newspaper|museum|excavat|diver|recovered|recording|audio|"
+    r"testimony|footage|blueprint|journal|chronicle|treaty|dispatch|report)\b",
+    re.I,
+)
+_EDITORIAL_2D_CUES_RE = re.compile(
+    r"\b(economy|economic|financial|currency|crisis|contagion|debt|inflation|market|bank|"
+    r"reserve|capital|incentive|trade|policy|cascade|triggered|caused|because|consequence|"
+    r"biography|born|career|legacy|algorithm|notes|published|vision|mathematician|pioneer|"
+    r"compare|comparison|contrast|versus|unlike|timeline|era|reform|system|flow|supply|demand)\b",
     re.I,
 )
 _TYPOGRAPHY_CUES_RE = re.compile(
     r"\b(question|paradox|remember|message|legacy|promise|century|million|billion|"
     r"thousand|percent|%\b|years?\s+later|for\s+the\s+first\s+time)\b",
+    re.I,
+)
+_NON_GEO_MICRO_RE = re.compile(
+    r"\b(mrna|rna|dna|ribosome|protein|vaccine|immune|antibody|cell|molecule|enzyme|codon|nanometer|2nm|lithography|wafer)\b",
     re.I,
 )
 
@@ -184,38 +201,59 @@ def _select_visual_technique(
     max_typography_allowed: int,
     has_chapter_asset: bool,
     beat_index: int,
+    technique_counts: dict[str, int] | None = None,
 ) -> tuple[str, str]:
-    """Choose visual technique strictly from story-beat meaning and evidence."""
+    """Choose visual technique strictly from story-beat meaning, domain relevance, and anti-collapse diversity."""
     text = str(beat.get("text") or "")
+    geo_text = re.sub(r"\bsea\s+level\b", "", text, flags=re.I)
     act_cat = str(beat.get("action_category") or "narrative")
     act_type = str(action.get("action_type") or "")
+    cat_low = (category or "").strip().lower()
+    counts = technique_counts or {}
 
-    # Strong deterministic story-beat signals first (weighted scoring across 6 techniques)
     scores: dict[str, float] = {t: 0.0 for t in VISUAL_TECHNIQUES}
 
-    if act_cat in ("movement", "border_change") or act_type in ("map_route_animation", "boundary_transition"):
-        scores["map"] += 3.2
-    if _MAP_CUES_RE.search(text):
-        scores["map"] += 2.0
+    # Strict geographic gate: never assign a map without genuine geographic cues
+    has_geo_cue = bool(
+        act_cat in ("movement", "border_change")
+        or act_type in ("map_route_animation", "boundary_transition")
+        or _MAP_CUES_RE.search(geo_text)
+    )
+    is_micro_bio_without_geo = bool(_NON_GEO_MICRO_RE.search(text)) and not bool(
+        re.search(r"\b(country|continent|border|strait|canal|ocean|island|city|route|empire)\b", geo_text, re.I)
+    )
+    if has_geo_cue and not is_micro_bio_without_geo:
+        if act_cat in ("movement", "border_change") or act_type in ("map_route_animation", "boundary_transition"):
+            scores["map"] += 3.2
+        if _MAP_CUES_RE.search(geo_text):
+            scores["map"] += 2.0
+        if cat_low in ("geography", "history"):
+            scores["map"] += 0.4
+    else:
+        scores["map"] = -99.0
 
     if act_cat in ("trajectory", "process") or act_type == "trajectory_path_animation":
         scores["physical_simulation"] += 2.8
     if _SIMULATION_CUES_RE.search(text):
         scores["physical_simulation"] += 2.3
+    if cat_low in ("science", "biology", "astronomy", "technology", "physics", "engineering"):
+        scores["physical_simulation"] += 0.55
 
     if act_cat == "mechanism" or act_type == "mechanical_cutaway_motion":
-        scores["scene_3d"] += 3.4
+        scores["scene_3d"] += 3.2
     if _THREE_D_CUES_RE.search(text):
-        scores["scene_3d"] += 2.1
-    if category in ("space", "engineering"):
-        scores["scene_3d"] += 0.6
+        scores["scene_3d"] += 2.0
+    if cat_low in ("space", "engineering", "technology"):
+        scores["scene_3d"] += 0.5
 
     if act_cat == "discovery" or act_type == "archival_examine_reconstruct":
-        scores["archival_footage"] += 2.8
+        scores["archival_footage"] += 2.6
     if _ARCHIVAL_CUES_RE.search(text):
         scores["archival_footage"] += 1.9
     if has_chapter_asset:
         scores["archival_footage"] += 0.5
+    if cat_low in ("history", "biography", "economics"):
+        scores["archival_footage"] += 0.35
 
     if act_cat in ("comparison", "chronology") or act_type in (
         "split_before_after_compare",
@@ -223,23 +261,33 @@ def _select_visual_technique(
         "diagram_progressive_assembly",
     ):
         scores["editorial_2d"] += 2.9
+    if _EDITORIAL_2D_CUES_RE.search(text):
+        scores["editorial_2d"] += 2.1
+    if cat_low in ("economics", "biography", "politics", "history", "biology", "technology"):
+        scores["editorial_2d"] += 0.6
 
     if (act_cat == "numerical" or act_type == "data_counter_scale") and typography_count < max_typography_allowed:
         scores["typography"] += 2.8
     if _TYPOGRAPHY_CUES_RE.search(text) and typography_count < max_typography_allowed:
-        scores["typography"] += 1.4
+        scores["typography"] += 1.5
+    if cat_low in ("economics", "biography", "history") and typography_count < max_typography_allowed:
+        scores["typography"] += 0.35
 
-    # Soft diversity penalty to avoid monotonous consecutive repeats without forcing arbitrary swaps
-    if prev_technique in scores:
-        scores[prev_technique] -= 1.15
+    # Progressive anti-collapse diversity penalty so no domain collapses to 1 technique
+    if prev_technique in scores and scores[prev_technique] > -50.0:
+        scores[prev_technique] -= 2.25
+    for tech, cnt in counts.items():
+        if tech in scores and scores[tech] > -50.0 and cnt >= 1:
+            scores[tech] -= min(4.8, 1.35 * cnt)
 
     # Respect genre typography budget strictly
     if typography_count >= max_typography_allowed:
         scores["typography"] = -99.0
 
-    # Deterministic tie-breaker preferring story-relevant variety
-    best = max(VISUAL_TECHNIQUES, key=lambda t: (round(scores[t], 4), -((VISUAL_TECHNIQUES.index(t) - beat_index) % len(VISUAL_TECHNIQUES))))
-    reason = f"Selected '{best}' from action_category='{act_cat}', action_type='{act_type}' (score={scores[best]:.2f})."
+    # Deterministic tie-breaker preferring story-relevant variety (excluding gated techniques)
+    eligible = [t for t in VISUAL_TECHNIQUES if scores[t] > -50.0] or ["editorial_2d"]
+    best = max(eligible, key=lambda t: (round(scores[t], 4), -((VISUAL_TECHNIQUES.index(t) - beat_index) % len(VISUAL_TECHNIQUES))))
+    reason = f"Selected '{best}' from action_category='{act_cat}', action_type='{act_type}', category='{cat_low}' (score={scores[best]:.2f})."
     return best, reason
 
 
@@ -465,6 +513,7 @@ def build_executable_scene_plan(
                 max_typography_allowed=max_typo,
                 has_chapter_asset=has_ch_asset,
                 beat_index=global_idx,
+                technique_counts=technique_counts,
             )
             if technique == "typography":
                 typography_count += 1
@@ -657,9 +706,12 @@ def build_executable_scene_plan(
         for sh, crecord in zip(ch_shots, cont_records):
             sh["continuity"] = crecord
 
+    from ..visual_intelligence.creative_memory import audit_episode_repetition
+
     VisualBriefDirector(memory=creative_memory).attach_episode_briefs(plan)
     TransitionDirector().attach_episode_transitions(plan)
     plan["transition_audit"] = audit_episode_transitions(plan)
+    plan["repetition_audit"] = audit_episode_repetition(plan)
     if creative_memory is not None:
         creative_memory.record_episode_plan(plan)
 

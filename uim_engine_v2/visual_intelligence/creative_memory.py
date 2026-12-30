@@ -213,3 +213,75 @@ def visual_similarity_score(brief_a: dict[str, Any], brief_b: dict[str, Any]) ->
         "same_technique": str(brief_a.get("visual_treatment") or "") == str(brief_b.get("visual_treatment") or ""),
         "layer_overlap": round(layer_jaccard, 3),
     }
+def audit_episode_repetition(plan: dict[str, Any]) -> dict[str, Any]:
+    """Audit an episode plan for repeated layouts, reused framing, repeated diagram motifs,
+    repeated transitions, and unnecessary text cards."""
+    shots = [sh for ch in (plan.get("chapters") or []) for sh in (ch.get("shots") or [])]
+    if not shots:
+        return {"passed": True, "issues": [], "metrics": {"shot_count": 0}}
+
+    issues: list[dict[str, Any]] = []
+    layout_counts: dict[str, int] = {}
+    motif_counts: dict[str, int] = {}
+    framing_keys: dict[str, list[str]] = {}
+    text_card_shots: list[str] = []
+    prev_layout = ""
+    prev_trans: list[str] = []
+
+    for sh in shots:
+        sid = str(sh.get("shot_id") or "")
+        vb = sh.get("visual_brief") or {}
+        tr = str(vb.get("visual_treatment") or sh.get("treatment") or "")
+        mode = str(vb.get("narrative_mode") or "")
+        motif = str(vb.get("visual_motif") or "")
+        fvar = int(vb.get("camera_framing_variant") or 0)
+        subj = str(vb.get("primary_subject") or "").strip().lower()
+        trans = str((sh.get("transition") or {}).get("type") or "")
+
+        layout_key = f"{tr}:{mode}" if mode else tr
+        if layout_key:
+            layout_counts[layout_key] = layout_counts.get(layout_key, 0) + 1
+            if layout_key == prev_layout:
+                issues.append({"type": "repeated_scene_layout", "shot_id": sid, "detail": layout_key})
+        prev_layout = layout_key
+
+        if motif:
+            motif_counts[motif] = motif_counts.get(motif, 0) + 1
+
+        if tr:
+            fkey = f"{tr}|v{fvar}|{subj}"
+            if fkey in framing_keys:
+                issues.append({"type": "reused_camera_framing", "shot_id": sid, "detail": fkey, "prior_shots": list(framing_keys[fkey])})
+            framing_keys.setdefault(fkey, []).append(sid)
+
+        if tr == "kinetic_statement":
+            text_card_shots.append(sid)
+            nu = vb.get("narrative_understanding") or {}
+            if nu.get("process_kind") in ("physical_process", "geographic_spatial", "economic_system"):
+                issues.append({"type": "unnecessary_text_card", "shot_id": sid, "detail": f"kinetic_statement used on {nu.get('process_kind')} beat"})
+
+        if trans:
+            if len(prev_trans) >= 2 and prev_trans[-1] == trans and prev_trans[-2] == trans:
+                issues.append({"type": "repeated_transition", "shot_id": sid, "detail": trans})
+            prev_trans.append(trans)
+
+    n = len(shots)
+    for motif, cnt in motif_counts.items():
+        if n >= 4 and cnt >= 3 and (cnt / n) >= 0.45:
+            issues.append({"type": "repeated_diagram_motif", "shot_id": "episode", "detail": f"{motif} used {cnt}/{n} shots"})
+
+    if n >= 4 and (len(text_card_shots) / n) > 0.34:
+        issues.append({"type": "excessive_text_cards", "shot_id": "episode", "detail": f"{len(text_card_shots)}/{n} kinetic_statement shots"})
+
+    return {
+        "passed": len(issues) == 0,
+        "issue_count": len(issues),
+        "issues": issues,
+        "metrics": {
+            "shot_count": n,
+            "distinct_layouts": len(layout_counts),
+            "distinct_motifs": len(motif_counts),
+            "text_card_count": len(text_card_shots),
+            "motif_counts": motif_counts,
+        },
+    }

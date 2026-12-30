@@ -242,28 +242,44 @@ def split_semantic_clauses(text: str, *, max_clauses: int = 4, max_chars: int = 
 def classify_visual_motif(text: str, category: str = "", narrative_mode: str = "") -> str:
     """Classify the shot-level visual motif strictly from shot narration and narrative mode."""
     low = _clean_editorial_text(text).lower()
+    geo_low = re.sub(r"\bsea\s+level\b", "", low)
     cat = (category or "").lower()
     mode = (narrative_mode or "").lower()
-    if mode == "geographic_context" or any(k in low for k in ("map", "island", "sea", "coast", "ocean", "aegean", "mediterranean", "route", "strait", "harbor", "peninsula", "latitude", "longitude", "miles", "kilometers")):
-        return "cartographic_atlas"
-    if any(k in low for k in ("ribosome", "mrna", "rna", "dna", "codon", "polypeptide", "protein", "amino acid", "enzyme", "molecule", "helix", "cell", "synthesiz", "spike protein")):
+    # Physical & scientific domain-specific mechanisms take priority over generic geographic words
+    if any(k in low for k in ("hydraulic", "lock chamber", "canal lock", "sluice", "floodgate", "water level", "gravity-fed", "buoyancy", "spillway", "dam chamber", "locks lift")):
+        return "hydraulic_chamber"
+    if any(k in low for k in ("neutron star", "black hole", "supernova", "event horizon", "gravitational collapse", "singularity", "pulsar", "stellar core", "degenerate matter")):
+        return "gravitational_collapse"
+    if any(k in low for k in ("lithography", "extreme ultraviolet", "euv", "photomask", "silicon wafer", "wafer", "nanometer", "2nm", "3nm", "5nm", "multilayer mirror", "laser beam", "transistor", "microchip")):
+        return "optical_lithography_beam"
+    if any(k in low for k in ("ribosome", "mrna", "rna", "dna", "codon", "polypeptide", "protein", "amino acid", "enzyme", "molecule", "helix", "cell", "synthesiz", "spike protein", "immune", "vaccine", "antibody")):
         return "molecular_strand"
+    if any(k in low for k in ("currency", "financial crisis", "contagion", "central bank", "foreign reserve", "inflation", "devaluation", "capital flow", "monetary", "gdp", "recession", "bailout", "tariff", "oil market", "economy", "economic")):
+        return "economic_flow_network"
+    if mode == "geographic_context" or any(k in geo_low for k in ("map", "island", "sea", "coast", "ocean", "aegean", "mediterranean", "route", "strait", "harbor", "peninsula", "latitude", "longitude", "miles", "kilometers", "isthmus", "chokepoint", "empire", "andes", "shipping lane")):
+        return "cartographic_atlas"
     if any(k in low for k in ("telescope", "lagrange", "l2", "sunshield", "infrared", "spacecraft", "satellite", "observatory", "jwst", "webb", "deep space", "solar orbit", "halo orbit")):
         return "orbital_observatory"
     if any(k in low for k in ("olympiad", "olympic", "calendar", "eclipse", "lunar", "solar cycle", "planet", "zodiac", "constellation", "astronom", "saros", "metonic", "athletic games", "four-year cycle")):
         return "astronomical_cycles"
     if any(k in low for k in ("gear", "orrery", "clockwork", "epicyclic", "pinion", "axle", "shaft", "dial", "crank", "mechanism", "mechanical", "wheel", "bearing", "tooth", "teeth")):
         return "interlocking_gears"
+    if any(k in low for k in ("biography", "born in", "mathematician", "pioneer", "analytical engine", "visionary", "lifelong", "notebook", "correspondence", "legacy", "inventor", "career")) or cat == "biography":
+        return "biographical_arc"
     if any(k in low for k in ("wreck", "shipwreck", "salvage", "diver", "fragment", "excavat", "museum", "artifact", "manuscript", "photograph", "archival", "discovered in", "recovered", "survey")):
         return "archival_dossier"
     if any(k in low for k in ("dust bowl", "drought", "migration", "volcan", "eruption", "caldera", "ash", "climate", "famine", "storm", "erosion", "soil")):
         return "environmental_terrain"
     if mode == "archival_evidence":
         return "archival_dossier"
-    if cat == "science":
+    if cat in ("science", "biology"):
         return "molecular_strand"
-    if cat == "space":
+    if cat in ("space", "astronomy"):
         return "orbital_observatory"
+    if cat == "economics":
+        return "economic_flow_network"
+    if cat == "technology":
+        return "optical_lithography_beam"
     return "stratified_layers"
 
 
@@ -296,13 +312,157 @@ def _extract_key_entities(text: str, fallback: str) -> list[str]:
     return out[:4]
 
 
+
+_CAUSAL_SPLIT_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\s+because\s+", "effect_then_cause"),
+    (r"\s+triggered\s+", "cause_then_effect"),
+    (r"\s+caused\s+", "cause_then_effect"),
+    (r"\s+led\s+to\s+", "cause_then_effect"),
+    (r"\s+resulting\s+in\s+", "cause_then_effect"),
+    (r"\s+therefore\s+", "cause_then_effect"),
+    (r"\s+drives\s+", "cause_then_effect"),
+    (r"\s+lifts\s+", "cause_then_effect"),
+    (r"\s+forces\s+", "cause_then_effect"),
+    (r"\s+collapses\s+into\s+", "cause_then_effect"),
+    (r"\s+trains\s+", "cause_then_effect"),
+    (r"\s+controls\s+", "cause_then_effect"),
+    (r"\s+produces\s+", "cause_then_effect"),
+    (r"\s+enables\s+", "cause_then_effect"),
+)
+_UNCERTAIN_EVIDENCE_RE = re.compile(
+    r"\b(may|might|possibly|perhaps|debated|disputed|hypothes|theor(?:y|ies)|unknown|uncertain|estimated|speculat|alleged|unclear)\b",
+    re.I,
+)
+_LOCATION_CUE_RE = re.compile(
+    r"\b(?:in|at|across|through|near|off|along)\s+([A-Z][a-zA-Z\-]+(?:\s+[A-Z][a-zA-Z\-]+){0,2})",
+)
+_ACTION_VERB_RE = re.compile(
+    r"\b(collapses?|lifts?|trains?|controls?|prints?|triggers?|causes?|invades?|conquers?|rotates?|focuses?|flows?|devalues?|calculates?|predicts?|absorbs?|reflects?|transmits?|excavates?|reconstructs?|connects?)\b",
+    re.I,
+)
+
+
+def extract_causal_pair(text: str) -> dict[str, str] | None:
+    """Extract a genuine cause -> effect relationship from narration when explicitly present."""
+    clean = _strip_meta_narration_prefix(_clean_editorial_text(text))
+    if not clean or len(clean.split()) < 5:
+        return None
+    for pat, direction in _CAUSAL_SPLIT_PATTERNS:
+        m = re.search(pat, clean, flags=re.I)
+        if not m:
+            continue
+        left = clean[: m.start()].strip(" ,;:-.")
+        right = clean[m.end() :].strip(" ,;:-.")
+        verb = m.group(0).strip()
+        if len(left.split()) >= 2 and len(right.split()) >= 2:
+            if direction == "effect_then_cause":
+                cause_txt, effect_txt = right, left
+            else:
+                cause_txt = left
+                effect_txt = f"{verb.capitalize()} {right}" if verb.lower() in ("lifts", "drives", "trains", "controls", "produces", "enables", "forces", "collapses into") else right
+            return {
+                "cause": shorten_semantic_phrase(cause_txt, max_chars=92),
+                "connector": verb,
+                "effect": shorten_semantic_phrase(effect_txt, max_chars=92),
+            }
+    return None
+
+
+def analyze_narrative_beat(
+    text: str,
+    *,
+    category: str = "",
+    topic: str = "",
+    has_verified_plate: bool = False,
+) -> dict[str, Any]:
+    """Extract structured narrative understanding for a single documentary narration beat."""
+    clean = _strip_meta_narration_prefix(_clean_editorial_text(text))
+    low = clean.lower()
+    cat = (category or "").strip().lower()
+
+    entities = _extract_key_entities(clean, fallback=topic)
+    dates = re.findall(r"\b(?:\d{1,4}\s?(?:BCE|BC|CE|AD)|1[0-9]{3}|20[0-2][0-9]|\d+(?:st|nd|rd|th)\s+century)\b", clean, flags=re.I)
+    locations = list(dict.fromkeys(m.group(1).strip() for m in _LOCATION_CUE_RE.finditer(clean)))[:4]
+    actions = list(dict.fromkeys(m.group(1).lower() for m in _ACTION_VERB_RE.finditer(clean)))[:5]
+    causal_pair = extract_causal_pair(clean)
+
+    # Classify abstract concept vs physical process vs system vs biography vs historical event
+    if any(k in low for k in ("hydraulic", "lock", "gravity", "neutron", "black hole", "mrna", "ribosome", "protein", "immune", "laser", "lithography", "wafer", "gear", "valve", "orbit", "wave", "plasma", "molecule")):
+        process_kind = "physical_process"
+    elif any(k in low for k in ("currency", "financial", "crisis", "contagion", "bank", "inflation", "debt", "market", "trade", "capital", "economy", "economic")) or cat == "economics":
+        process_kind = "economic_system"
+    elif any(k in low for k in ("strait", "canal", "border", "coast", "island", "ocean", "andes", "route", "chokepoint", "empire")) or cat == "geography":
+        process_kind = "geographic_spatial"
+    elif any(k in low for k in ("born", "career", "biography", "legacy", "mathematician", "pioneer", "notebook", "visionary")) or cat == "biography":
+        process_kind = "human_biography"
+    elif dates or cat == "history":
+        process_kind = "historical_event"
+    else:
+        process_kind = "abstract_concept"
+
+    # Evidence strength & reconstruction distinction
+    is_uncertain = bool(_UNCERTAIN_EVIDENCE_RE.search(clean))
+    metrics = _extract_numbers_and_years(clean)
+    if has_verified_plate:
+        evidence_strength = "verified_archival"
+        is_reconstruction = False
+        evidence_disclosure = "Archival Evidence"
+    elif is_uncertain:
+        evidence_strength = "uncertain_or_disputed"
+        is_reconstruction = True
+        evidence_disclosure = "Disputed / Uncertain Hypothesis — Procedural Visualization"
+    elif metrics and process_kind in ("physical_process", "economic_system", "geographic_spatial"):
+        evidence_strength = "empirical_data"
+        is_reconstruction = True
+        evidence_disclosure = "Data-Grounded Procedural Visualization"
+    elif process_kind in ("physical_process", "economic_system", "geographic_spatial"):
+        evidence_strength = "established_consensus"
+        is_reconstruction = True
+        evidence_disclosure = "Procedural Scientific / Structural Reconstruction"
+    else:
+        evidence_strength = "reconstructed_hypothesis"
+        is_reconstruction = True
+        evidence_disclosure = "Editorial Reconstruction"
+
+    primary_subj = entities[0] if entities else (topic or "the subject")
+    if causal_pair:
+        takeaway = f"Understand how {causal_pair['cause']} leads to {causal_pair['effect']}."
+    elif process_kind == "physical_process":
+        takeaway = f"Understand the physical mechanism behind {primary_subj}."
+    elif process_kind == "economic_system":
+        takeaway = f"Understand the economic incentives, flows, and consequences of {primary_subj}."
+    elif process_kind == "geographic_spatial":
+        takeaway = f"Understand the geographic position and strategic movement around {primary_subj}."
+    elif process_kind == "human_biography":
+        takeaway = f"Understand the life, decisions, and historical impact of {primary_subj}."
+    else:
+        takeaway = f"Understand the key evidence and significance of {primary_subj}."
+
+    return {
+        "entities": entities,
+        "locations": locations,
+        "dates": list(dict.fromkeys(dates))[:4],
+        "actions": actions,
+        "causal_pair": causal_pair,
+        "process_kind": process_kind,
+        "evidence_strength": evidence_strength,
+        "is_reconstruction": is_reconstruction,
+        "evidence_disclosure": evidence_disclosure,
+        "viewer_takeaway": takeaway,
+    }
+
+
 def classify_narrative_mode(text: str, visual_technique: str = "", category: str = "") -> str:
     low = text.lower()
     # Avoid treating elevation phrase "sea level" as a map trigger for physical/mechanical explanations
-    geo_low = low.replace("sea level", "")
-    if visual_technique == "map" or any(k in geo_low for k in ("island", "sea", "coast", "ocean", "route", "migrated", "miles", "kilometers", "continent", "region", "mountain", "valley")):
+    geo_low = re.sub(r"\bsea\s+level\b", "", low)
+    is_micro_science = any(k in low for k in ("mrna", "ribosome", "protein", "vaccine", "immune", "antibody", "lithography", "wafer", "nanometer", "2nm", "neutron star", "black hole"))
+    if visual_technique == "map" or (
+        not is_micro_science
+        and any(k in geo_low for k in ("island", "sea", "coast", "ocean", "route", "strait", "chokepoint", "migrated", "miles", "kilometers", "continent", "region", "mountain", "valley", "andes", "isthmus"))
+    ):
         return "geographic_context"
-    if any(k in low for k in ("gear", "mechanism", "ribosome", "protein", "mirror", "shield", "circuit", "engine", "valve", "lens", "axle", "shaft", "assembly", "inside")):
+    if any(k in low for k in ("gear", "mechanism", "ribosome", "protein", "mrna", "vaccine", "immune", "hydraulic", "lock", "chamber", "mirror", "shield", "circuit", "engine", "valve", "lens", "axle", "shaft", "assembly", "lithography", "wafer", "neutron star", "black hole", "inside")):
         return "mechanism_reveal"
     if any(k in low for k in ("versus", "unlike", "compared", "whereas", "however", "difference", "before and after", "contrast")):
         return "comparative_contrast"
@@ -453,10 +613,14 @@ def build_visual_decision_record(
         evidence_refs.append("narration_text_only")
     confidence = 0.90 if (has_verified_asset or treatment == "real_geo_map") else (0.76 if brief.get("key_metrics") else 0.68)
 
+    nu = brief.get("narrative_understanding") or {}
     return {
         "schema": "uim.visual_decision_record.v1",
         "narrative_intent": f"Communicate {mode.replace('_', ' ')} for '{headline}'.",
-        "viewer_learning_objective": f"Understand the {', '.join(dims[:2])} relationships behind '{headline}'.",
+        "viewer_learning_objective": str(nu.get("viewer_takeaway") or f"Understand the {', '.join(dims[:2])} relationships behind '{headline}'."),
+        "evidence_strength": str(nu.get("evidence_strength") or ("verified_archival" if has_verified_asset else "reconstructed_hypothesis")),
+        "is_reconstruction": bool(nu.get("is_reconstruction", not has_verified_asset)),
+        "evidence_disclosure": str(nu.get("evidence_disclosure") or ("Archival Evidence" if has_verified_asset else "Procedural Reconstruction")),
         "information_dimensions": dims,
         "evidence_references": evidence_refs,
         "evidence_confidence": confidence,
@@ -517,8 +681,24 @@ class VisualBriefDirector:
         raw_text = str(shot.get("description") or "").strip()
         text = _clean_editorial_text(raw_text) or raw_text
         technique = str(shot.get("visual_technique") or "editorial_2d")
+        narrative_understanding = analyze_narrative_beat(
+            text, category=category, topic=topic, has_verified_plate=has_verified_plate
+        )
         mode = classify_narrative_mode(text, visual_technique=technique, category=category)
         candidates = list(_MODE_TO_TREATMENT_CANDIDATES.get(mode, ("atmospheric_scene_plate", "exploded_diagram")))
+        non_year_metrics = [
+            m for m in _extract_numbers_and_years(text)
+            if not re.fullmatch(r"(?:1[0-9]{3}|20[0-2][0-9])", m.strip())
+        ]
+        if narrative_understanding["process_kind"] == "economic_system":
+            if len(non_year_metrics) >= 2 and "data_metric_chart" not in candidates:
+                candidates.insert(0, "data_metric_chart")
+            elif narrative_understanding.get("causal_pair") and "cause_effect_flow" not in candidates:
+                candidates.insert(0, "cause_effect_flow")
+            elif "exploded_diagram" not in candidates:
+                candidates.insert(0, "exploded_diagram")
+        elif narrative_understanding["process_kind"] == "human_biography" and "timeline_progression" not in candidates:
+            candidates.insert(0, "timeline_progression")
 
         # Enforce scene-level diversity: never allow 2 identical consecutive treatments or 3 in last 3 shots
         overused = self.memory.overused_treatments() if self.memory else set()
@@ -530,6 +710,8 @@ class VisualBriefDirector:
             (used_excerpts is not None and norm_excerpt in used_excerpts)
             or (self.memory is not None and self.memory.has_recent_excerpt(norm_excerpt))
         )
+        pre_clauses = split_semantic_clauses(text, max_clauses=4, max_chars=128)
+        has_causal_substance = bool(narrative_understanding.get("causal_pair") or len(pre_clauses) >= 2)
 
         chosen = candidates[0]
         if technique == "map":
@@ -540,8 +722,19 @@ class VisualBriefDirector:
             for cand in candidates:
                 if cand == "archival_plate_composite" and not has_verified_plate:
                     continue
-                # Never reuse the exact same kinetic quote card for a repeated excerpt
-                if cand == "kinetic_statement" and excerpt_repeated:
+                if cand == "real_geo_map" and technique != "map":
+                    continue
+                # Never pick data_metric_chart without >= 2 real non-year numeric metrics (no fabricated bars)
+                if cand == "data_metric_chart" and len(non_year_metrics) < 2:
+                    continue
+                # Never pick cause_effect_flow without a genuine causal pair or >= 2 semantic clauses
+                if cand == "cause_effect_flow" and not has_causal_substance:
+                    continue
+                # Avoid unnecessary text cards on concrete physical/economic/geographic beats or repeated excerpts
+                if cand == "kinetic_statement" and (
+                    excerpt_repeated
+                    or narrative_understanding["process_kind"] in ("physical_process", "economic_system", "geographic_spatial")
+                ):
                     continue
                 if cand != prev1 and not (cand == prev2 and cand in overused):
                     chosen = cand
@@ -549,6 +742,10 @@ class VisualBriefDirector:
             else:
                 for fallback in VISUAL_TREATMENTS:
                     if fallback in ("archival_plate_composite", "real_geo_map"):
+                        continue
+                    if fallback == "cause_effect_flow" and not has_causal_substance:
+                        continue
+                    if fallback == "kinetic_statement" and narrative_understanding["process_kind"] in ("physical_process", "economic_system", "geographic_spatial"):
                         continue
                     if fallback != prev1 and fallback != prev2:
                         chosen = fallback
@@ -611,6 +808,11 @@ class VisualBriefDirector:
             "subtitle_safe_zone_bottom_pct": 18,
             "require_verified_asset": require_verified_asset,
             "narration_excerpt": text,
+            "narrative_understanding": narrative_understanding,
+            "evidence_strength": narrative_understanding["evidence_strength"],
+            "is_reconstruction": narrative_understanding["is_reconstruction"],
+            "evidence_disclosure": narrative_understanding["evidence_disclosure"],
+            "causal_pair": narrative_understanding["causal_pair"],
         }
         brief["decision_record"] = build_visual_decision_record(
             brief=brief,
