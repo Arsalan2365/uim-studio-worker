@@ -79,6 +79,7 @@ def run_topic_to_documentary(
     workers: int = 0,
     geo_cache_dir: Path | None = None,
     allow_geo_network: bool = True,
+    internal_3d_scale: float = 1.0,
     creative_memory_path: Path | None = None,
 ) -> dict[str, Any]:
     """Execute checkpointed chapter rendering with cross-chapter tail-frame continuity and final assembly."""
@@ -112,6 +113,7 @@ def run_topic_to_documentary(
             incoming_tail_frame_path=prev_tail_frame,
             geo_cache_dir=geo_cache_dir,
             allow_geo_network=allow_geo_network,
+            internal_3d_scale=internal_3d_scale,
         )
         chapter_qas.append(qa)
         tail_p = qa.get("tail_frame_path")
