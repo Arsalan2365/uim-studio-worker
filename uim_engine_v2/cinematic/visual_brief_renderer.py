@@ -1123,6 +1123,281 @@ def _draw_mechanical_press_diffusion_motif(
     od.text((press_x1 + 18, y_bot - 14), "DIFFUSION NETWORK", font=lf, fill=(*secondary, 230))
 
 
+
+
+def _draw_historical_transition_arc_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    box_w: int,
+    box_h: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Animated era-to-era transition arc with milestone ticks and shifting regime frames."""
+    x0 = cx - int(box_w * 0.42)
+    x1 = cx + int(box_w * 0.42)
+    base_y = cy + int(box_h * 0.24)
+    draw.line([(x0, base_y), (x1, base_y)], fill=(*ink, 165), width=2)
+    # Two era blocks connected by sweeping parabolic arc
+    bw, bh = int(box_w * 0.20), int(box_h * 0.26)
+    draw.rounded_rectangle([(x0, base_y - bh - 18), (x0 + bw, base_y - 18)], radius=8, fill=(*secondary, 48), outline=(*secondary, 210), width=2)
+    draw.rounded_rectangle([(x1 - bw, base_y - bh - 18), (x1, base_y - 18)], radius=8, fill=(*accent, 56), outline=(*accent, 235), width=3)
+    lf = _font(13, bold=True, mono=True)
+    draw.text((x0 + 12, base_y - bh - 8), "PRIOR ERA", font=lf, fill=(*secondary, 235))
+    draw.text((x1 - bw + 12, base_y - bh - 8), "NEW ORDER", font=lf, fill=(*accent, 245))
+    # Parabolic transition arc animated by progress
+    pts = []
+    steps = 28
+    max_step = max(3, int(steps * min(1.0, 0.25 + 0.75 * progress)))
+    for i in range(max_step + 1):
+        t = i / steps
+        px = int(x0 + bw * 0.5 + (x1 - x0 - bw) * t)
+        py = int((base_y - bh - 26) - math.sin(t * math.pi) * (box_h * 0.34))
+        pts.append((px, py))
+    if len(pts) >= 2:
+        draw.line(pts, fill=(*accent, 235), width=3)
+        ex, ey = pts[-1]
+        draw.ellipse([(ex - 7, ey - 7), (ex + 7, ey + 7)], fill=(*ink, 255), outline=(*accent, 255), width=2)
+
+
+def _draw_human_scale_vignette_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    box_w: int,
+    box_h: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Human-scale editorial composition: geometric figure silhouettes, community cluster, and focus ring."""
+    n_figs = 7
+    span_w = int(box_w * 0.72)
+    start_x = cx - span_w // 2
+    base_y = cy + int(box_h * 0.28)
+    draw.line([(start_x - 24, base_y), (start_x + span_w + 24, base_y)], fill=(*ink, 140), width=2)
+    focus_idx = int(progress * (n_figs - 1)) % n_figs
+    for i in range(n_figs):
+        fx = start_x + int(i * (span_w / max(1, n_figs - 1)))
+        is_focus = (i == focus_idx) or (i == n_figs // 2)
+        scale = 1.18 if is_focus else 0.88
+        col = accent if is_focus else secondary
+        head_r = int(13 * scale)
+        body_h = int(58 * scale)
+        body_w = int(28 * scale)
+        hy = base_y - body_h - head_r - 6
+        draw.ellipse([(fx - head_r, hy - head_r), (fx + head_r, hy + head_r)], fill=(*col, 90), outline=(*col, 235), width=2)
+        draw.rounded_rectangle([(fx - body_w // 2, base_y - body_h), (fx + body_w // 2, base_y)], radius=8, fill=(*col, 62), outline=(*col, 225), width=2)
+        if i == focus_idx:
+            ring_r = int(42 + 8 * math.sin(progress * math.pi * 2))
+            draw.ellipse([(fx - ring_r, hy + 18 - ring_r), (fx + ring_r, hy + 18 + ring_r)], outline=(*accent, 185), width=2)
+
+
+def _draw_institutional_power_graph_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    box_w: int,
+    box_h: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Institutional governance & power-relationship hub-and-council graph with animated influence pulses."""
+    hub_y = cy - int(box_h * 0.14)
+    hub_r = int(min(box_w, box_h) * 0.12)
+    nodes = [
+        (cx - int(box_w * 0.32), cy + int(box_h * 0.22), "COUNCIL"),
+        (cx - int(box_w * 0.11), cy + int(box_h * 0.28), "LAW"),
+        (cx + int(box_w * 0.11), cy + int(box_h * 0.28), "TREASURY"),
+        (cx + int(box_w * 0.32), cy + int(box_h * 0.22), "PROVINCES"),
+    ]
+    lf = _font(12, bold=True, mono=True)
+    for idx, (nx, ny, lbl) in enumerate(nodes):
+        draw.line([(cx, hub_y), (nx, ny)], fill=(*secondary, 170), width=2)
+        t = (progress * 1.4 + idx * 0.22) % 1.0
+        px = int(cx + (nx - cx) * t)
+        py = int(hub_y + (ny - hub_y) * t)
+        draw.ellipse([(px - 4, py - 4), (px + 4, py + 4)], fill=(*accent, 240))
+        nr = int(hub_r * 0.62)
+        draw.rounded_rectangle([(nx - nr * 1.4, ny - nr * 0.7), (nx + nr * 1.4, ny + nr * 0.7)], radius=8, fill=(*secondary, 52), outline=(*secondary, 220), width=2)
+        draw.text((nx - nr, ny - 7), lbl, font=lf, fill=(*ink, 235))
+    draw.ellipse([(cx - hub_r, hub_y - hub_r), (cx + hub_r, hub_y + hub_r)], fill=(*accent, 70), outline=(*accent, 245), width=3)
+    draw.text((cx - 32, hub_y - 7), "CENTER", font=lf, fill=(*ink, 250))
+
+
+def _draw_chronological_shift_ledger_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    box_w: int,
+    box_h: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Horizontal chronological ledger with staged milestone columns and animated playhead sweep."""
+    x0 = cx - int(box_w * 0.42)
+    x1 = cx + int(box_w * 0.42)
+    mid_y = cy + int(box_h * 0.08)
+    draw.line([(x0, mid_y), (x1, mid_y)], fill=(*ink, 170), width=3)
+    sweep_x = int(x0 + (x1 - x0) * min(1.0, 0.15 + 0.85 * progress))
+    draw.line([(x0, mid_y), (sweep_x, mid_y)], fill=(*accent, 245), width=4)
+    n_marks = 5
+    for i in range(n_marks):
+        mx = x0 + int(i * (x1 - x0) / (n_marks - 1))
+        active = mx <= sweep_x + 4
+        col = accent if active else secondary
+        h = int(box_h * (0.14 + 0.05 * ((i % 3) + 1)))
+        top_y = mid_y - h if i % 2 == 0 else mid_y
+        bot_y = mid_y if i % 2 == 0 else mid_y + h
+        draw.line([(mx, top_y), (mx, bot_y)], fill=(*col, 210), width=2)
+        draw.ellipse([(mx - 7, mid_y - 7), (mx + 7, mid_y + 7)], fill=(*col, 245), outline=(*ink, 220), width=2)
+        cy_box = top_y - 22 if i % 2 == 0 else bot_y + 6
+        draw.rounded_rectangle([(mx - 34, cy_box), (mx + 34, cy_box + 18)], radius=4, fill=(*col, 55), outline=(*col, 200), width=1)
+
+
+def _draw_geographic_movement_vector_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    box_w: int,
+    box_h: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Schematic movement corridor with contour grid, origin/waypoint/destination nodes, and moving tracer."""
+    x0, x1 = cx - int(box_w * 0.42), cx + int(box_w * 0.42)
+    y0, y1 = cy - int(box_h * 0.34), cy + int(box_h * 0.34)
+    for gx in range(x0, x1 + 1, max(36, (x1 - x0) // 6)):
+        draw.line([(gx, y0), (gx, y1)], fill=(*secondary, 48), width=1)
+    for gy in range(y0, y1 + 1, max(32, (y1 - y0) // 4)):
+        draw.line([(x0, gy), (x1, gy)], fill=(*secondary, 48), width=1)
+    waypoints = [
+        (x0 + int((x1 - x0) * 0.10), y1 - int((y1 - y0) * 0.24)),
+        (x0 + int((x1 - x0) * 0.38), y0 + int((y1 - y0) * 0.34)),
+        (x0 + int((x1 - x0) * 0.66), y1 - int((y1 - y0) * 0.36)),
+        (x0 + int((x1 - x0) * 0.90), y0 + int((y1 - y0) * 0.22)),
+    ]
+    draw.line(waypoints, fill=(*secondary, 150), width=3)
+    # Animated progress along polyline
+    seg_f = progress * (len(waypoints) - 1)
+    seg_i = min(len(waypoints) - 2, int(seg_f))
+    seg_t = seg_f - seg_i
+    px = int(waypoints[seg_i][0] + (waypoints[seg_i + 1][0] - waypoints[seg_i][0]) * seg_t)
+    py = int(waypoints[seg_i][1] + (waypoints[seg_i + 1][1] - waypoints[seg_i][1]) * seg_t)
+    active_pts = waypoints[:seg_i + 1] + [(px, py)]
+    if len(active_pts) >= 2:
+        draw.line(active_pts, fill=(*accent, 240), width=4)
+    for wx, wy in waypoints:
+        draw.ellipse([(wx - 7, wy - 7), (wx + 7, wy + 7)], fill=(14, 18, 28, 240), outline=(*ink, 225), width=2)
+    draw.ellipse([(px - 10, py - 10), (px + 10, py + 10)], fill=(*accent, 255), outline=(*ink, 255), width=2)
+
+
+def _draw_evidence_reveal_frame_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    box_w: int,
+    box_h: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Documentary evidence plate with document lines, verification stamp, and animated spotlight sweep."""
+    dw, dh = int(box_w * 0.54), int(box_h * 0.66)
+    x0, y0 = cx - dw // 2, cy - dh // 2
+    x1, y1 = x0 + dw, y0 + dh
+    draw.rounded_rectangle([(x0, y0), (x1, y1)], radius=10, fill=(18, 24, 36, 220), outline=(*secondary, 210), width=2)
+    # Simulated record lines with animated highlight band
+    n_lines = 7
+    band_idx = min(n_lines - 1, int(progress * n_lines))
+    for i in range(n_lines):
+        ly = y0 + 28 + int(i * (dh - 56) / max(1, n_lines - 1))
+        lw = int((dw - 56) * (0.92 if i % 2 == 0 else 0.72))
+        if i == band_idx:
+            draw.rounded_rectangle([(x0 + 20, ly - 8), (x0 + 28 + lw, ly + 12)], radius=4, fill=(*accent, 75), outline=(*accent, 225), width=1)
+        draw.line([(x0 + 28, ly + 2), (x0 + 28 + lw, ly + 2)], fill=(*ink, 220 if i == band_idx else 120), width=3)
+    # Corner reticle brackets
+    for rx, ry, dx, dy in [(x0 - 10, y0 - 10, 18, 18), (x1 + 10, y0 - 10, -18, 18), (x0 - 10, y1 + 10, 18, -18), (x1 + 10, y1 + 10, -18, -18)]:
+        draw.line([(rx, ry), (rx + dx, ry)], fill=(*accent, 230), width=3)
+        draw.line([(rx, ry), (rx, ry + dy)], fill=(*accent, 230), width=3)
+
+
+def _draw_consequence_aftermath_ripple_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    max_r: float,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Expanding consequence & aftermath concentric shockwaves with radial impact vectors."""
+    for ring in range(4):
+        frac = ((progress * 0.85) + ring * 0.24) % 1.0
+        r = max(14, int(max_r * (0.18 + 0.82 * frac)))
+        alpha = max(45, int(235 * (1.0 - frac * 0.72)))
+        col = accent if ring == 0 else secondary
+        draw.ellipse([(cx - r, cy - r), (cx + r, cy + r)], outline=(*col, alpha), width=3 if ring == 0 else 2)
+    for k in range(6):
+        ang = k * (math.pi / 3.0) + 0.25
+        r_in = max_r * 0.16
+        r_out = max_r * (0.42 + 0.48 * progress)
+        draw.line(
+            [(cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in),
+             (cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out)],
+            fill=(*accent, 190),
+            width=2,
+        )
+        ex = int(cx + math.cos(ang) * r_out)
+        ey = int(cy + math.sin(ang) * r_out)
+        draw.ellipse([(ex - 5, ey - 5), (ex + 5, ey + 5)], fill=(*ink, 240))
+    core_r = max(12, int(max_r * 0.14))
+    draw.ellipse([(cx - core_r, cy - core_r), (cx + core_r, cy + core_r)], fill=(*accent, 210), outline=(*ink, 245), width=2)
+
+
+def _draw_conceptual_bridge_diagram_motif(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    box_w: int,
+    box_h: int,
+    progress: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Abstract concept explanation: paired principle frames joined by an animated synthesis bridge."""
+    pw, ph = int(box_w * 0.26), int(box_h * 0.34)
+    lx = cx - int(box_w * 0.30)
+    rx = cx + int(box_w * 0.30)
+    draw.rounded_rectangle([(lx - pw // 2, cy - ph // 2), (lx + pw // 2, cy + ph // 2)], radius=10, fill=(*secondary, 52), outline=(*secondary, 225), width=2)
+    draw.rounded_rectangle([(rx - pw // 2, cy - ph // 2), (rx + pw // 2, cy + ph // 2)], radius=10, fill=(*accent, 58), outline=(*accent, 235), width=3)
+    # Three parallel synthesis channels with moving signal beads
+    for idx, dy in enumerate((-int(ph * 0.24), 0, int(ph * 0.24))):
+        y = cy + dy
+        x_start = lx + pw // 2 + 6
+        x_end = rx - pw // 2 - 6
+        draw.line([(x_start, y), (x_end, y)], fill=(*ink, 145), width=2)
+        t = (progress * 1.2 + idx * 0.28) % 1.0
+        bx = int(x_start + (x_end - x_start) * t)
+        draw.ellipse([(bx - 6, y - 6), (bx + 6, y + 6)], fill=(*accent, 245), outline=(*ink, 230), width=1)
+    lf = _font(12, bold=True, mono=True)
+    draw.text((lx - 34, cy - 7), "PREMISE", font=lf, fill=(*ink, 235))
+    draw.text((rx - 36, cy - 7), "OUTCOME", font=lf, fill=(*ink, 245))
+
+
 def _draw_wave_field_radiation_motif(
     od: ImageDraw.ImageDraw,
     cx: int,
@@ -1280,6 +1555,22 @@ def render_visual_brief_frame(
             _draw_mechanical_press_diffusion_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
         elif motif == "wave_field_radiation":
             _draw_wave_field_radiation_motif(od, cx, cy, max_r, p, accent, secondary, ink)
+        elif motif == "historical_transition_arc":
+            _draw_historical_transition_arc_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
+        elif motif == "human_scale_vignette":
+            _draw_human_scale_vignette_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
+        elif motif == "institutional_power_graph":
+            _draw_institutional_power_graph_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
+        elif motif == "chronological_shift_ledger":
+            _draw_chronological_shift_ledger_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
+        elif motif == "geographic_movement_vector":
+            _draw_geographic_movement_vector_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
+        elif motif == "evidence_reveal_frame":
+            _draw_evidence_reveal_frame_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
+        elif motif == "consequence_aftermath_ripple":
+            _draw_consequence_aftermath_ripple_motif(od, cx, cy, max_r, p, accent, secondary, ink)
+        elif motif == "conceptual_bridge_diagram":
+            _draw_conceptual_bridge_diagram_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
         elif motif == "hydraulic_chamber":
             _draw_hydraulic_chamber_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
         elif motif == "gravitational_collapse":
@@ -1607,6 +1898,22 @@ def render_visual_brief_frame(
                 _draw_mechanical_press_diffusion_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
             elif motif == "wave_field_radiation":
                 _draw_wave_field_radiation_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
+            elif motif == "historical_transition_arc":
+                _draw_historical_transition_arc_motif(od, pcx, pcy, int(box_w * 0.88), box_h, p, accent, secondary, ink)
+            elif motif == "human_scale_vignette":
+                _draw_human_scale_vignette_motif(od, pcx, pcy, int(box_w * 0.88), box_h, p, accent, secondary, ink)
+            elif motif == "institutional_power_graph":
+                _draw_institutional_power_graph_motif(od, pcx, pcy, int(box_w * 0.88), box_h, p, accent, secondary, ink)
+            elif motif == "chronological_shift_ledger":
+                _draw_chronological_shift_ledger_motif(od, pcx, pcy, int(box_w * 0.88), box_h, p, accent, secondary, ink)
+            elif motif == "geographic_movement_vector":
+                _draw_geographic_movement_vector_motif(od, pcx, pcy, int(box_w * 0.88), box_h, p, accent, secondary, ink)
+            elif motif == "evidence_reveal_frame":
+                _draw_evidence_reveal_frame_motif(od, pcx, pcy, int(box_w * 0.88), box_h, p, accent, secondary, ink)
+            elif motif == "consequence_aftermath_ripple":
+                _draw_consequence_aftermath_ripple_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink)
+            elif motif == "conceptual_bridge_diagram":
+                _draw_conceptual_bridge_diagram_motif(od, pcx, pcy, int(box_w * 0.88), box_h, p, accent, secondary, ink)
             elif motif == "hydraulic_chamber":
                 _draw_hydraulic_chamber_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
             elif motif == "gravitational_collapse":

@@ -123,6 +123,10 @@ def run_topic_to_documentary(
     allow_geo_network: bool = True,
     internal_3d_scale: float = 1.0,
     creative_memory_path: Path | None = None,
+    enable_music_mix: bool = False,
+    include_bookends: bool = False,
+    embed_subtitles: bool = False,
+    run_full_validation: bool = False,
 ) -> dict[str, Any]:
     """Execute checkpointed chapter rendering with cross-chapter tail-frame continuity and final assembly."""
     out_dir = Path(out_dir)
@@ -166,10 +170,34 @@ def run_topic_to_documentary(
         tail_p = qa.get("tail_frame_path")
         prev_tail_frame = Path(tail_p) if tail_p and Path(tail_p).exists() else None
 
+    # Persist episode-level checkpoint after all chapters succeed
+    ep_ckpt_path = out_dir / "episode_checkpoint.json"
+    ep_ckpt_path.write_text(
+        json.dumps(
+            {
+                "episode_id": str(plan.get("episode_id") or "uim_documentary"),
+                "topic": str(plan.get("topic") or ""),
+                "chapters_completed": [q["chapter_id"] for q in chapter_qas],
+                "chapter_sha256s": {q["chapter_id"]: q.get("mp4_sha256") for q in chapter_qas},
+            },
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    ev_sources = (plan.get("evidence_graph") or {}).get("sources") or []
+    src_domains = sorted({str(s.get("host") or "") for s in ev_sources if s.get("host")})
     final_qa = assemble_chapters(
         chapter_qas=chapter_qas,
         out_dir=final_dir,
         episode_id=str(plan.get("episode_id") or "uim_documentary"),
+        topic=str(plan.get("topic") or ""),
+        category=str(plan.get("category") or ""),
+        source_domains=src_domains,
+        enable_music_mix=enable_music_mix,
+        include_bookends=include_bookends,
+        embed_subtitles=embed_subtitles,
+        run_full_validation=run_full_validation,
     )
     if measured_chapter_durations:
         total_meas = round(sum(measured_chapter_durations.values()), 2)

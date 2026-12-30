@@ -1651,6 +1651,149 @@ _CAUSAL_MARKERS = (
 )
 
 
+
+_COPYRIGHT_BOILERPLATE_RE = re.compile(
+    r"(?:©|\bcopyright\b|\ball rights reserved\b|\bjohn wiley\b|\bwiley\s*&\s*sons\b|"
+    r"\belsevier\b|\bspringer\s+nature\b|\bspringer-verlag\b|\btaylor\s*&\s*francis\b|"
+    r"\boxford university press\b|\bcambridge university press\b|\bsage publications\b|"
+    r"\breprinted by permission\b|\bpublished by\s+[A-Z]|\blicensee\s+mdpi\b|"
+    r"\bopen access article distributed under\b|\bcreative commons attribution\b|"
+    r"\bdoi\s*:\s*10\.\d+|\bissn\s*[:\d]|\bisbn\s*[:\d]|\bpermissions@)",
+    re.I,
+)
+_AUTHOR_BIO_BOILERPLATE_RE = re.compile(
+    r"(?:\bcorresponding author\b|\be-?mail\s*:|\bauthor contributions?\b|"
+    r"\bcompeting interests?\b|\bconflict of interest\b|\bfunding statement\b|"
+    r"\breceived\s+\d{1,2}\s+[a-z]+\s+\d{4}.*\baccepted\b|"
+    r"\bdepartment of [a-z\s]+,\s*university of\b|\bph\.?d\.?\s+from\s+the\s+university\b|"
+    r"\bis a professor of\b.*\bat the university\b|\backnowledgments?\s*:)",
+    re.I,
+)
+_NAVIGATION_BOILERPLATE_RE = re.compile(
+    r"(?:\bclick here\b|\bsubscribe to\b|\bsign up for\b|\bcookie policy\b|\bprivacy policy\b|"
+    r"\bterms of (?:use|service)\b|\btable of contents\b|\bjump to (?:navigation|search|content)\b|"
+    r"\bskip to main content\b|\bshare on (?:twitter|facebook|linkedin)\b|\bdownload pdf\b|"
+    r"\bback to top\b|\brelated articles?\b|\bread more\s*(?:»|->|at)\b|\ball issues\b|\bview full text\b)",
+    re.I,
+)
+_PERSONAL_BLOG_NOISE_RE = re.compile(
+    r"(?:\bI\s+(?:spent|went|enjoyed|visited|loved|woke|decided|reflected|am hoping|was hoping)\b|"
+    r"\b(?:my|our)\s+(?:friends and family|family and friends|vacation|holiday|weekend|trip|blog|newsletter|podcast)\b|"
+    r"\bnew year'?s\s+holiday\b|\bbackcountry hut\b|\bhappy new year\b|\bthanks for reading\b)",
+    re.I,
+)
+
+
+def detect_snippet_contamination(text: str) -> tuple[bool, str]:
+    """Detect publisher/copyright boilerplate, author bios, navigation chrome, personal blog noise, and OCR garble."""
+    s = (text or "").strip()
+    if not s:
+        return True, "empty_snippet"
+    if _COPYRIGHT_BOILERPLATE_RE.search(s):
+        return True, "copyright_or_publisher_boilerplate"
+    if _AUTHOR_BIO_BOILERPLATE_RE.search(s):
+        return True, "author_bio_or_editorial_boilerplate"
+    if _NAVIGATION_BOILERPLATE_RE.search(s):
+        return True, "navigation_or_ui_boilerplate"
+    if _PERSONAL_BLOG_NOISE_RE.search(s):
+        return True, "personal_blog_or_diary_noise"
+    # OCR garble: excessive symbol/non-prose density or long runs of isolated single characters
+    alpha_cnt = sum(1 for ch in s if ch.isalpha())
+    digit_cnt = sum(1 for ch in s if ch.isdigit())
+    non_prose = sum(1 for ch in s if not (ch.isalnum() or ch.isspace() or ch in ".,;:!?'-()\"/%$°"))
+    if len(s) >= 20 and (non_prose / len(s)) > 0.16:
+        return True, "ocr_symbol_noise"
+    if alpha_cnt >= 25 and sum(1 for ch in s if ch.isupper()) / max(1, alpha_cnt) > 0.72:
+        return True, "all_caps_header_or_ocr_noise"
+    if len(s) >= 25 and digit_cnt > 0 and (digit_cnt / max(1, alpha_cnt + digit_cnt)) > 0.48 and not _extract_numeric_stats(s):
+        return True, "numeric_table_or_ocr_noise"
+    toks = s.split()
+    single_char_toks = sum(1 for t in toks if len(re.sub(r"[^A-Za-z]", "", t)) == 1 and t.lower() not in {"a", "i"})
+    if len(toks) >= 8 and (single_char_toks / len(toks)) >= 0.35:
+        return True, "ocr_fragmented_tokens"
+    return False, ""
+
+
+def _topic_anchor_tokens(topic: str) -> set[str]:
+    """Extract significant topic tokens including short domain acronyms (e.g. RNA, mRNA, DNA, IMF, EUV)."""
+    stop = {"the", "and", "for", "with", "from", "that", "this", "into", "over", "under", "of", "in", "on", "to", "by", "system", "history", "theory"}
+    toks = _significant_tokens(topic)
+    for w in re.findall(r"[A-Za-z][A-Za-z0-9]{1,}", topic or ""):
+        wl = w.lower()
+        if wl not in stop and (len(wl) >= 3 or w.isupper() or any(c.isupper() for c in w[1:])):
+            toks.add(wl)
+    return toks
+
+
+def _build_topic_domain_vocab(topic: str, sources: list[dict[str, Any]]) -> set[str]:
+    """Dynamically derive high-frequency domain vocabulary from the highest-relevance accepted sources for this topic."""
+    from collections import Counter
+    anchor = _topic_anchor_tokens(topic)
+    counts: Counter[str] = Counter()
+    # Prefer top-relevance non-duplicate sources (e.g. Wikipedia & top primary sources)
+    ranked = sorted(
+        [s for s in sources if not s.get("is_syndicated_duplicate") and float(s.get("relevance_score") or 0.0) >= 0.4],
+        key=lambda s: (float(s.get("relevance_score") or 0.0), float(s.get("authority_score") or 0.0)),
+        reverse=True,
+    )[:8]
+    for s in ranked:
+        txt = f"{s.get('title', '')} {s.get('excerpt', '')[:2400]}"
+        for tok in _significant_tokens(txt):
+            counts[tok] += 1
+    vocab = set(anchor)
+    for tok, cnt in counts.most_common(65):
+        if cnt >= 2:
+            vocab.add(tok)
+    return vocab
+
+
+def validate_claim_topic_relevance(
+    sentence: str,
+    topic: str,
+    *,
+    domain_vocab: set[str] | None = None,
+    source_title: str = "",
+) -> tuple[bool, str, float]:
+    """Validate that an individual claim sentence is free of contamination and substantively supports the topic."""
+    contaminated, reason = detect_snippet_contamination(sentence)
+    if contaminated:
+        return False, reason, 0.0
+    anchor = _topic_anchor_tokens(topic)
+    if not anchor:
+        return True, "", 0.8
+    sent_toks = _significant_tokens(sentence)
+    for w in re.findall(r"[A-Za-z][A-Za-z0-9]{1,}", sentence or ""):
+        wl = w.lower()
+        if len(wl) >= 3 or w.isupper() or any(c.isupper() for c in w[1:]):
+            sent_toks.add(wl)
+    anchor_hits = len(anchor & sent_toks)
+    # Stem/prefix match for inflected topic words (e.g. "printing" <-> "print", "tectonics" <-> "tectonic")
+    if anchor_hits == 0:
+        for a in anchor:
+            if len(a) >= 5 and any(t.startswith(a[:5]) or a.startswith(t[:5]) for t in sent_toks if len(t) >= 5):
+                anchor_hits += 1
+    vocab = domain_vocab or anchor
+    vocab_hits = len(vocab & sent_toks)
+    title_toks = _topic_anchor_tokens(source_title)
+    title_overlap = len(anchor & title_toks)
+    title_exact_topic = bool(anchor) and (title_overlap == len(anchor)) and (len(title_toks) <= len(anchor) + 2)
+    title_on_topic = title_overlap >= 1 or any(
+        len(a) >= 5 and any(t.startswith(a[:5]) for t in title_toks if len(t) >= 5)
+        for a in anchor
+    )
+    if anchor_hits >= 1:
+        score = min(1.0, 0.55 + 0.15 * anchor_hits + 0.05 * min(6, vocab_hits))
+        return True, "", round(score, 3)
+    if vocab_hits >= 2:
+        score = min(0.9, 0.35 + 0.12 * min(5, vocab_hits))
+        return True, "", round(score, 3)
+    if title_exact_topic and len(sent_toks) >= 4:
+        return True, "", 0.5
+    if title_on_topic and vocab_hits >= 1 and len(sent_toks) >= 5:
+        return True, "", 0.45
+    return False, "off_topic_claim", 0.0
+
+
 def _is_broken_fragment(sent: str) -> bool:
     """Detect broken sentence splits, unmatched delimiters, surname-led fragments, and meta-abstract blurbs."""
     s = (sent or "").strip()
@@ -1679,6 +1822,9 @@ def _is_broken_fragment(sent: str) -> bool:
     if any(low.startswith(m) for m in _META_ABSTRACT_STARTS):
         return True
     if low.startswith(("live wikipedia search unavailable", "see also:", "main article:", "further information:")):
+        return True
+    contaminated, _ = detect_snippet_contamination(s)
+    if contaminated:
         return True
     return False
 
@@ -1930,12 +2076,40 @@ def build_evidence_graph(
 
     # Prioritize relevant, authoritative primary/independent sources 1:1 alongside secondary sections
     # (no arbitrary host quotas — ranked by relevance × authority within each tier)
-    non_dup_all = [s for s in enriched_sources if not s["is_syndicated_duplicate"]]
+    rejected_sources_audit: list[dict[str, Any]] = []
+    rejected_claims_audit: list[dict[str, Any]] = []
+    rejection_reason_counts: dict[str, int] = {}
+
+    def _record_rejection(kind: str, reason: str, text_preview: str, source_id: str = "") -> None:
+        rejection_reason_counts[reason] = int(rejection_reason_counts.get(reason, 0)) + 1
+        bucket = rejected_sources_audit if kind == "source" else rejected_claims_audit
+        if len(bucket) < 40:
+            bucket.append({"source_id": source_id, "reason": reason, "preview": text_preview[:160]})
+
+    non_dup_all: list[dict[str, Any]] = []
+    for s in enriched_sources:
+        if s["is_syndicated_duplicate"]:
+            continue
+        doc_contam, doc_reason = detect_snippet_contamination(f"{s['title']}. {s['excerpt'][:500]}")
+        # Only reject entire source if the whole excerpt is boilerplate/noise (not a single trailing copyright line)
+        sents_preview = _split_clean_sentences(s["excerpt"])
+        if doc_contam and not sents_preview:
+            _record_rejection("source", doc_reason, s["excerpt"], s["id"])
+            continue
+        if len(_topic_anchor_tokens(topic)) >= 1 and float(s.get("relevance_score") or 0.0) <= 0.0:
+            _record_rejection("source", "off_topic_document", f"{s['title']}: {s['excerpt']}", s["id"])
+            continue
+        non_dup_all.append(s)
+    if not non_dup_all:
+        non_dup_all = [s for s in enriched_sources if not s["is_syndicated_duplicate"]]
+
     topic_tok_cnt = len(_significant_tokens(topic))
     if topic_tok_cnt >= 2:
         rel_filtered = [s for s in non_dup_all if s["relevance_score"] >= 0.25]
         if rel_filtered:
             non_dup_all = rel_filtered
+
+    domain_vocab = _build_topic_domain_vocab(topic, non_dup_all)
 
     _pri_srcs = sorted(
         [s for s in non_dup_all if s["source_tier"] == "primary"],
@@ -1960,11 +2134,24 @@ def build_evidence_graph(
         pub_year = int(pub_date[:4]) if isinstance(pub_date, str) and re.match(r"^\d{4}", pub_date) else None
         cap_here = per_src_cap_pri if src["source_tier"] == "primary" else per_src_cap_sec
 
-        for sent_idx, sent in enumerate(sents[:cap_here]):
+        accepted_from_src = 0
+        for sent_idx, sent in enumerate(sents):
+            if accepted_from_src >= cap_here:
+                break
+            rel_ok, rej_reason, claim_rel_score = validate_claim_topic_relevance(
+                sent,
+                topic,
+                domain_vocab=domain_vocab,
+                source_title=src["title"],
+            )
+            if not rel_ok:
+                _record_rejection("claim", rej_reason, sent, src["id"])
+                continue
             norm = " ".join(sent.lower().split())
             if norm in seen_norm:
                 continue
             seen_norm.add(norm)
+            accepted_from_src += 1
             classification, confidence, uncertainty = _classify_claim_text(sent, has_verified_source=True)
             if src["reliability"] == "peer_reviewed" and classification == "established_fact":
                 confidence = 0.93
@@ -2227,6 +2414,13 @@ def build_evidence_graph(
             "host_word_shares": host_shares,
             "host_concentration_hhi": graph_hhi,
             "evidence_coverage_ratio": honest_coverage,
+            "contamination_audit": {
+                "rejected_sources_count": len(rejected_sources_audit),
+                "rejected_claims_count": len(rejected_claims_audit),
+                "rejection_reasons": rejection_reason_counts,
+                "rejected_claim_samples": rejected_claims_audit[:12],
+                "rejected_source_samples": rejected_sources_audit[:8],
+            },
             "coverage_methodology": {
                 "formula": "min(source_attribution, 0.50*narrative_dimensions + 0.35*duration_sufficiency + 0.15*corroboration_or_primary)",
                 "source_attribution_ratio": source_attribution_ratio,

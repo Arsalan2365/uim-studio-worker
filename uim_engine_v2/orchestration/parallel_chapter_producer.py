@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import json
+import re
 import os
 from pathlib import Path
 import resource
@@ -481,11 +482,241 @@ def render_chapter_job(
     raise RuntimeError(f"Chapter '{chapter_id}' failed after {max_retries + 1} attempts: {last_err}")
 
 
+
+
+def render_bookend_sequence(
+    *,
+    kind: str,
+    topic: str,
+    category: str,
+    out_mp4: Path,
+    duration_sec: float = 3.0,
+    width: int = 1920,
+    height: int = 1080,
+    fps: int = 24,
+    subtitle_line: str = "",
+    source_domains: list[str] | None = None,
+) -> dict[str, Any]:
+    """Render a universal 1080p24 animated opening title card or closing credits/sources card with soft ambient bed."""
+    import math
+    from PIL import Image, ImageDraw
+    from ..audio.audio_pipeline import generate_ambient_bed_wav
+    from ..cinematic.visual_brief_renderer import _font, _wrap_text
+
+    out_mp4 = Path(out_mp4)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    tmp_wav = out_mp4.with_suffix(".bed.wav")
+    part_mp4 = out_mp4.with_suffix(".part.mp4")
+    generate_ambient_bed_wav(tmp_wav, duration_sec=duration_sec, chapter_moods=[(0.0, duration_sec, "epic" if kind == "opening" else "calm")])
+
+    n_frames = max(1, int(round(duration_sec * fps)))
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "rawvideo", "-vcodec", "rawvideo",
+        "-s", f"{width}x{height}", "-pix_fmt", "rgb24", "-r", str(fps),
+        "-i", "-",
+        "-i", str(tmp_wav),
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        "-pix_fmt", "yuv420p", "-r", str(fps),
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+        "-shortest", "-movflags", "+faststart",
+        str(part_mp4),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    assert proc.stdin is not None
+    try:
+        title_f = _font(max(44, int(height * 0.062)), bold=True, serif=True)
+        sub_f = _font(max(20, int(height * 0.024)), bold=False)
+        meta_f = _font(max(15, int(height * 0.017)), bold=True, mono=True)
+        for fi in range(n_frames):
+            p = fi / max(1, n_frames - 1)
+            # Gentle fade-in / fade-out envelope (never pure black >0.15s)
+            alpha_env = 0.25 + 0.75 * math.sin(min(1.0, p) * math.pi) if kind == "opening" else (0.30 + 0.70 * (1.0 - 0.55 * p))
+            bg_v = int(12 + 10 * alpha_env)
+            img = Image.new("RGB", (width, height), (bg_v, bg_v + 4, bg_v + 12))
+            draw = ImageDraw.Draw(img, "RGBA")
+            # Subtle architectural grid
+            step = 96
+            for gx in range(0, width, step):
+                draw.line([(gx, 0), (gx, height)], fill=(45, 58, 82, 36), width=1)
+            for gy in range(0, height, step):
+                draw.line([(0, gy), (width, gy)], fill=(45, 58, 82, 36), width=1)
+            accent = (224, 178, 92)
+            ink = (242, 240, 234)
+            cx, cy = width // 2, height // 2
+            rule_w = int(width * (0.14 + 0.30 * min(1.0, p * 1.4)))
+            draw.line([(cx - rule_w, cy - 88), (cx + rule_w, cy - 88)], fill=(*accent, 210), width=3)
+            draw.line([(cx - rule_w, cy + 96), (cx + rule_w, cy + 96)], fill=(*accent, 150), width=2)
+            if kind == "opening":
+                eyebrow = f"UNIVERSEINMINUTE DOCUMENTARY  ·  {(category or 'DOCUMENTARY').upper()}"
+                eb = draw.textbbox((0, 0), eyebrow, font=meta_f)
+                draw.text((cx - (eb[2] - eb[0]) // 2, cy - 132), eyebrow, font=meta_f, fill=(*accent, 235))
+                lines = _wrap_text(draw, topic, title_f, int(width * 0.76), max_lines=2)
+                for li, ln in enumerate(lines):
+                    tb = draw.textbbox((0, 0), ln, font=title_f)
+                    draw.text((cx - (tb[2] - tb[0]) // 2, cy - 58 + li * 74), ln, font=title_f, fill=(*ink, 250))
+                if subtitle_line:
+                    sb = draw.textbbox((0, 0), subtitle_line[:90], font=sub_f)
+                    draw.text((cx - (sb[2] - sb[0]) // 2, cy + 118), subtitle_line[:90], font=sub_f, fill=(195, 204, 218, 225))
+            else:
+                eyebrow = "DOCUMENTARY SOURCES & CREDITS"
+                eb = draw.textbbox((0, 0), eyebrow, font=meta_f)
+                draw.text((cx - (eb[2] - eb[0]) // 2, cy - 132), eyebrow, font=meta_f, fill=(*accent, 235))
+                heading = f"{topic} — End of Feature"
+                tb = draw.textbbox((0, 0), heading, font=title_f)
+                draw.text((cx - (tb[2] - tb[0]) // 2, cy - 56), heading, font=title_f, fill=(*ink, 245))
+                dom_str = "Primary & Public Sources: " + ", ".join((source_domains or ["Public Archives"])[:6])
+                sb = draw.textbbox((0, 0), dom_str[:110], font=sub_f)
+                draw.text((cx - (sb[2] - sb[0]) // 2, cy + 118), dom_str[:110], font=sub_f, fill=(195, 204, 218, 225))
+            proc.stdin.write(img.tobytes())
+        proc.stdin.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"Bookend ffmpeg exited with rc={rc}")
+        part_mp4.replace(out_mp4)
+    finally:
+        tmp_wav.unlink(missing_ok=True)
+        part_mp4.unlink(missing_ok=True)
+
+    return {
+        "kind": kind,
+        "mp4_path": str(out_mp4),
+        "mp4_sha256": sha256_file(out_mp4),
+        "duration_sec": duration_sec,
+    }
+
+
+def validate_final_documentary(
+    mp4_path: Path,
+    *,
+    srt_path: Path | None = None,
+    sample_fps: float = 2.0,
+) -> dict[str, Any]:
+    """Run comprehensive ffprobe, blackdetect, silencedetect, freeze, loudness, and subtitle coverage validation."""
+    from ..qa.freeze_analyzer import measure_motion_and_freezes
+
+    mp4_path = Path(mp4_path)
+    if not mp4_path.exists():
+        raise FileNotFoundError(f"Final documentary MP4 not found: {mp4_path}")
+
+    # 1. Full ffprobe stream inspection
+    probe_out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(mp4_path)],
+        text=True,
+    )
+    pdata = json.loads(probe_out)
+    v_stream = next((s for s in pdata.get("streams", []) if s.get("codec_type") == "video"), {})
+    a_stream = next((s for s in pdata.get("streams", []) if s.get("codec_type") == "audio"), {})
+    s_stream = next((s for s in pdata.get("streams", []) if s.get("codec_type") == "subtitle"), None)
+    fmt = pdata.get("format") or {}
+
+    v_dur = float(v_stream.get("duration") or fmt.get("duration") or 0.0)
+    a_dur = float(a_stream.get("duration") or fmt.get("duration") or 0.0)
+    av_drift = round(abs(v_dur - a_dur), 4)
+    fps_str = str(v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "0/1")
+    try:
+        num, den = fps_str.split("/")
+        fps_val = round(float(num) / max(1.0, float(den)), 3)
+    except Exception:
+        fps_val = 0.0
+
+    # 2. Black-frame detection (>0.3s below pix_th=0.10)
+    blk_proc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(mp4_path), "-vf", "blackdetect=d=0.3:pix_th=0.10", "-an", "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    black_segments = re.findall(r"black_duration:([0-9.]+)", blk_proc.stderr or "")
+    black_durations = [float(x) for x in black_segments]
+
+    # 3. Unintended silence detection (>2.5s below -45dB)
+    sil_proc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(mp4_path), "-af", "silencedetect=n=-45dB:d=2.5", "-vn", "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    silence_segments = re.findall(r"silence_duration:\s*([0-9.]+)", sil_proc.stderr or "")
+    silence_durations = [float(x) for x in silence_segments]
+    total_silence_sec = round(sum(silence_durations), 3)
+
+    # 4. Motion & freeze analysis
+    freeze_report = measure_motion_and_freezes(mp4_path, sample_fps=sample_fps)
+
+    # 5. Loudness (EBU R128)
+    loudness = _probe_loudness(mp4_path)
+
+    # 6. Subtitle & narration coverage
+    srt_cue_count = 0
+    srt_covered_sec = 0.0
+    if srt_path and Path(srt_path).exists():
+        blocks = [b.strip() for b in Path(srt_path).read_text(encoding="utf-8").split("\n\n") if b.strip()]
+        for blk in blocks:
+            blines = blk.splitlines()
+            if len(blines) >= 3 and "-->" in blines[1]:
+                parts = blines[1].split("-->")
+                try:
+                    def _pts(ts: str) -> float:
+                        hms, ms = ts.strip().replace(".", ",").split(",")
+                        hh, mm, ss = [int(x) for x in hms.split(":")]
+                        return hh * 3600.0 + mm * 60.0 + ss + int(ms) / 1000.0
+                    dur_c = max(0.0, _pts(parts[1]) - _pts(parts[0]))
+                    srt_covered_sec += dur_c
+                    srt_cue_count += 1
+                except Exception:
+                    pass
+    subtitle_coverage_pct = round(min(100.0, (srt_covered_sec / max(1.0, v_dur)) * 100.0), 2)
+    narration_coverage_pct = round(max(0.0, min(100.0, ((v_dur - total_silence_sec) / max(1.0, v_dur)) * 100.0)), 2)
+
+    checks = {
+        "resolution_1080p": (int(v_stream.get("width") or 0) == 1920 and int(v_stream.get("height") or 0) == 1080),
+        "fps_24": abs(fps_val - 24.0) <= 0.1,
+        "video_h264": str(v_stream.get("codec_name") or "").lower() == "h264",
+        "audio_aac_48k": (str(a_stream.get("codec_name") or "").lower() == "aac" and int(a_stream.get("sample_rate") or 0) == 48000),
+        "av_sync_ok": av_drift < 0.25,
+        "no_black_gaps": len(black_durations) == 0,
+        "no_frozen_segments": int(freeze_report.get("true_freeze_segments", 0)) == 0,
+        "no_unintended_silence": len(silence_durations) == 0,
+    }
+    return {
+        "mp4_path": str(mp4_path),
+        "file_size_bytes": mp4_path.stat().st_size,
+        "runtime_sec": round(v_dur, 3),
+        "audio_duration_sec": round(a_dur, 3),
+        "av_drift_sec": av_drift,
+        "resolution": f"{v_stream.get('width', 0)}x{v_stream.get('height', 0)}",
+        "fps": fps_val,
+        "video_codec": str(v_stream.get("codec_name") or ""),
+        "audio_codec": str(a_stream.get("codec_name") or ""),
+        "audio_sample_rate_hz": int(a_stream.get("sample_rate") or 0),
+        "audio_channels": int(a_stream.get("channels") or 0),
+        "has_embedded_subtitle_track": s_stream is not None,
+        "loudness": loudness,
+        "black_frame_segments": len(black_durations),
+        "black_frame_total_sec": round(sum(black_durations), 3),
+        "frozen_segments": int(freeze_report.get("true_freeze_segments", 0)),
+        "freeze_report": freeze_report,
+        "unintended_silence_segments": len(silence_durations),
+        "unintended_silence_total_sec": total_silence_sec,
+        "subtitle_cue_count": srt_cue_count,
+        "subtitle_coverage_pct": subtitle_coverage_pct,
+        "narration_coverage_pct": narration_coverage_pct,
+        "checks": checks,
+        "passed": all(checks.values()),
+    }
+
+
 def assemble_chapters(
     *,
     chapter_qas: list[dict[str, Any]],
     out_dir: Path,
     episode_id: str,
+    topic: str = "",
+    category: str = "",
+    source_domains: list[str] | None = None,
+    enable_music_mix: bool = False,
+    include_bookends: bool = False,
+    embed_subtitles: bool = False,
+    cleanup_temp: bool = True,
+    run_full_validation: bool = False,
 ) -> dict[str, Any]:
     """Verify SHA-256 integrity of chapter MP4s and assemble deterministically into one final MP4."""
     t0 = time.perf_counter()
@@ -493,39 +724,91 @@ def assemble_chapters(
     out_dir.mkdir(parents=True, exist_ok=True)
     ordered = sorted(chapter_qas, key=lambda q: int(q["chapter_index"]))
 
+    temp_files: list[Path] = []
+    opening_offset_sec = 0.0
+    bookend_info: dict[str, Any] = {}
     concat_list = out_dir / "concat_list.txt"
     lines: list[str] = []
+
+    if include_bookends:
+        op_mp4 = out_dir / f"_{episode_id}_opening.mp4"
+        bookend_info["opening"] = render_bookend_sequence(
+            kind="opening",
+            topic=topic or episode_id,
+            category=category or "documentary",
+            out_mp4=op_mp4,
+            duration_sec=3.0,
+            subtitle_line="Evidence-Grounded Autonomous Documentary",
+        )
+        opening_offset_sec = 3.0
+        lines.append(f"file '{op_mp4.resolve()}'")
+        temp_files.append(op_mp4)
+
+    chapter_moods: list[tuple[float, float, str]] = []
+    mood_cursor = opening_offset_sec
     for q in ordered:
         mp4 = Path(q["mp4_path"])
         if not mp4.exists():
             raise FileNotFoundError(f"Missing chapter MP4 for assembly: {mp4}")
         if sha256_file(mp4) != q["mp4_sha256"]:
             raise RuntimeError(f"Chapter MP4 SHA-256 mismatch: {mp4}")
+        ch_dur = float(q.get("audio_duration_sec") or (q.get("streams") or {}).get("video_dur") or 0.0)
+        chapter_moods.append((mood_cursor, mood_cursor + ch_dur, str(q.get("mood") or "investigation")))
+        mood_cursor += ch_dur
         lines.append(f"file '{mp4.resolve()}'")
+
+    if include_bookends:
+        cl_mp4 = out_dir / f"_{episode_id}_closing.mp4"
+        bookend_info["closing"] = render_bookend_sequence(
+            kind="closing",
+            topic=topic or episode_id,
+            category=category or "documentary",
+            out_mp4=cl_mp4,
+            duration_sec=3.0,
+            source_domains=source_domains,
+        )
+        lines.append(f"file '{cl_mp4.resolve()}'")
+        temp_files.append(cl_mp4)
+
     concat_list.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     final_mp4 = out_dir / f"{episode_id}_final.mp4"
+    stitched_mp4 = (out_dir / f"_{episode_id}_stitched.mp4") if (enable_music_mix or embed_subtitles) else final_mp4
     subprocess.run(
         [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            "-c", "copy", "-movflags", "+faststart",
-            str(final_mp4),
+            "-c:v", "copy",
+            "-af", "aresample=async=1:first_pts=0",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
+            str(stitched_mp4),
         ],
         check=True,
     )
+    if stitched_mp4 != final_mp4:
+        temp_files.append(stitched_mp4)
 
-    streams = _probe_stream_durations(final_mp4)
-    v_dur = float(streams.get("video_dur") or 0.0)
-    a_dur = float(streams.get("audio_dur") or 0.0)
-    drift = abs(v_dur - a_dur)
-    loudness = _probe_loudness(final_mp4)
+    audio_mix_qa: dict[str, Any] = {}
+    working_mp4 = stitched_mp4
+    if enable_music_mix:
+        from ..audio.audio_pipeline import generate_ambient_bed_wav, mix_narration_and_music
+        st_streams = _probe_stream_durations(stitched_mp4)
+        bed_dur = float(st_streams.get("video_dur") or mood_cursor) + 2.0
+        bed_wav = out_dir / f"_{episode_id}_ambient_bed.wav"
+        mixed_mp4 = (out_dir / f"_{episode_id}_mixed.mp4") if embed_subtitles else final_mp4
+        generate_ambient_bed_wav(bed_wav, duration_sec=bed_dur, chapter_moods=chapter_moods)
+        audio_mix_qa = mix_narration_and_music(video_in=stitched_mp4, music_wav=bed_wav, video_out=mixed_mp4)
+        temp_files.append(bed_wav)
+        if mixed_mp4 != final_mp4:
+            temp_files.append(mixed_mp4)
+        working_mp4 = mixed_mp4
 
     # Merge episode-wide SRT subtitles with cumulative chapter offsets
     merged_srt = out_dir / f"{episode_id}_final.srt"
     merged_lines: list[str] = []
     cue_num = 1
-    offset_sec = 0.0
+    offset_sec = opening_offset_sec
     for q in ordered:
         ch_srt = Path(q.get("srt_path") or "")
         if ch_srt.exists():
@@ -545,6 +828,35 @@ def assemble_chapters(
         offset_sec += float(q.get("audio_duration_sec") or (q.get("streams") or {}).get("video_dur") or 0.0)
     merged_srt.write_text("\n".join(merged_lines), encoding="utf-8")
 
+    if embed_subtitles and merged_srt.exists() and merged_srt.stat().st_size > 0:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(working_mp4),
+                "-i", str(merged_srt),
+                "-map", "0:v:0", "-map", "0:a:0", "-map", "1:0",
+                "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
+                "-metadata:s:s:0", "language=eng",
+                "-movflags", "+faststart",
+                str(final_mp4),
+            ],
+            check=True,
+        )
+    elif working_mp4 != final_mp4:
+        working_mp4.replace(final_mp4)
+
+    if cleanup_temp:
+        for tf in temp_files:
+            tf.unlink(missing_ok=True)
+        concat_list.unlink(missing_ok=True)
+
+    full_validation = validate_final_documentary(final_mp4, srt_path=merged_srt) if run_full_validation else {}
+    streams = _probe_stream_durations(final_mp4)
+    v_dur = float(streams.get("video_dur") or 0.0)
+    a_dur = float(streams.get("audio_dur") or 0.0)
+    drift = abs(v_dur - a_dur)
+    loudness = full_validation.get("loudness") if full_validation else _probe_loudness(final_mp4)
+
     qa = {
         "schema": "uim.phase316_final_assembly_qa.v1",
         "merged_srt_path": str(merged_srt),
@@ -563,6 +875,9 @@ def assemble_chapters(
         "loudness": loudness,
         "streams": streams,
         "gemini_tts_calls_made": 0,
+        "audio_mix_qa": audio_mix_qa,
+        "bookends": bookend_info,
+        "full_validation": full_validation,
         "chapters": ordered,
     }
     (out_dir / f"{episode_id}_final_qa.json").write_text(json.dumps(qa, indent=2) + "\n", encoding="utf-8")

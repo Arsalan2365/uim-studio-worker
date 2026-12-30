@@ -327,9 +327,27 @@ def classify_visual_motif(text: str, category: str = "", narrative_mode: str = "
         return "environmental_terrain"
     if any(k in low for k in ("neutron star", "stellar", "galaxy", "cosmos", "supergiant")):
         return "gravitational_collapse"
-    if mode == "archival_evidence":
-        return "archival_dossier"
-    return "stratified_layers"
+    # 2. Universal reusable editorial compositions driven by narration meaning & communicative purpose
+    # (dramatically reduces catch-all reliance on `stratified_layers`)
+    if _has_any(low, ("migration", "voyage", "expedition", "march", "campaign", "trade route", "spread across", "expanded into", "transported", "shipped", "crossed the", "corridor")):
+        return "geographic_movement_vector"
+    if _has_any(low, ("treaty", "empire", "senate", "parliament", "government", "institution", "council", "ministry", "authority", "alliance", "federation", "kingdom", "dynasty", "law", "regulation", "administration", "policy")):
+        return "institutional_power_graph"
+    if _has_any(low, ("worker", "workers", "labor", "citizen", "citizens", "community", "communities", "family", "families", "people", "human", "soldier", "merchant", "artisan", "scholar", "eyewitness", "daily life", "inhabitants")):
+        return "human_scale_vignette"
+    if _has_any(low, ("aftermath", "consequence", "consequences", "legacy", "impact", "collapse", "downfall", "resulted in", "triggered", "reshaping", "transformed", "lasting effect", "crisis")):
+        return "consequence_aftermath_ripple"
+    if _has_any(low, ("transition", "era", "epoch", "century", "centuries", "revolution", "shift from", "replaced by", "gave way to", "reform", "modernization", "industrialization")):
+        return "historical_transition_arc"
+    if mode == "archival_evidence" or _has_any(low, ("evidence", "inscription", "record", "records", "documented", "archive", "measurement", "observation", "witnessed", "proved", "confirmed")):
+        return "evidence_reveal_frame"
+    if mode == "chronological_shift" or len(re.findall(r"\b(?:1[0-9]{3}|20[0-2][0-9])\b", low)) >= 2:
+        return "chronological_shift_ledger"
+    if _has_any(low, ("layer", "layers", "stratum", "strata", "crust", "sediment", "tier", "hierarchy", "stack")):
+        return "stratified_layers"
+    if mode == "cause_effect":
+        return "consequence_aftermath_ripple"
+    return "conceptual_bridge_diagram"
 
 
 def _extract_key_entities(text: str, fallback: str) -> list[str]:
@@ -871,7 +889,7 @@ class VisualBriefDirector:
                 if mode == "chronological_shift":
                     motif = "archival_dossier"
                 elif mode == "quantitative_scale" or narrative_understanding.get("quantitative_data"):
-                    motif = "stratified_layers"
+                    motif = "conceptual_bridge_diagram"
                 elif mode == "geographic_context":
                     motif = "cartographic_atlas"
                 else:
@@ -959,6 +977,9 @@ class VisualBriefDirector:
             for c in ((plan.get("evidence_graph") or {}).get("claims") or [])
             if isinstance(c, dict) and c.get("claim_id")
         }
+        used_framing_keys: set[str] = set()
+        recent_transitions: list[str] = []
+        transition_palette = ("crossfade", "cut", "wipe_left", "dip_black")
         for ch in plan.get("chapters") or []:
             ch_title = str(ch.get("title") or ch.get("chapter_id") or topic)
             ch_claim_ids = list(ch.get("claim_ids") or [])
@@ -980,6 +1001,25 @@ class VisualBriefDirector:
                     recent_motifs=recent_motifs,
                     established_visuals=established_visuals,
                 )
+                # Ensure unique (treatment, framing_variant, subject) across the entire episode
+                tr_name = str(brief.get("visual_treatment") or "")
+                subj_low = str(brief.get("primary_subject") or "").strip().lower()
+                fvar = int(brief.get("camera_framing_variant") or 0)
+                while f"{tr_name}|v{fvar}|{subj_low}" in used_framing_keys:
+                    fvar += 1
+                brief["camera_framing_variant"] = fvar
+                used_framing_keys.add(f"{tr_name}|v{fvar}|{subj_low}")
+                # Prevent 3 consecutive identical shot transitions
+                tr_obj = sh.get("transition")
+                if isinstance(tr_obj, dict) and tr_obj.get("type"):
+                    ttype = str(tr_obj["type"])
+                    if len(recent_transitions) >= 2 and recent_transitions[-1] == ttype and recent_transitions[-2] == ttype:
+                        for alt in transition_palette:
+                            if alt != ttype:
+                                tr_obj["type"] = alt
+                                ttype = alt
+                                break
+                    recent_transitions.append(ttype)
                 sh["visual_brief"] = brief
                 recent.append(brief["visual_treatment"])
                 recent_motifs.append(str(brief.get("visual_motif") or ""))
