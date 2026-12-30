@@ -638,29 +638,48 @@ def render_visual_brief_frame(
         cur_x = x_start + int(span * (0.15 + 0.85 * p))
         od.line([(x_start, mid_y), (cur_x, mid_y)], fill=(*accent, 245), width=7)
 
-        n_pts = max(3, min(4, len(nodes)))
-        for idx in range(n_pts):
-            frac = idx / max(1, n_pts - 1)
-            px = x_start + int(span * frac)
-            active = cur_x >= px - 12
-            col = accent if active else secondary
-            r = 16 if active else 11
-            od.ellipse([(px - r, mid_y - r), (px + r, mid_y + r)], fill=(*col, 245), outline=(*ink, 255), width=3)
+        distinct_events = [n for n in nodes if n and n.strip()]
+        if not distinct_events:
+            distinct_events = [headline]
+        n_pts = min(4, len(distinct_events))
+        if n_pts == 1:
+            # Single verified milestone: render a focused, accurate spotlight node (never invent PHASE 2 / PHASE 3)
+            px = (x_start + x_end) // 2
+            od.ellipse([(px - 18, mid_y - 18), (px + 18, mid_y + 18)], fill=(*accent, 245), outline=(*ink, 255), width=3)
+            card_w = min(int(span * 0.68), 640)
+            card_h = max(120, int(body_h * 0.36))
+            bx0 = px - card_w // 2
+            by0 = mid_y - 36 - card_h
+            od.line([(px, mid_y - 18), (px, by0 + card_h)], fill=(*accent, 220), width=3)
+            od.rounded_rectangle([(bx0, by0), (bx0 + card_w, by0 + card_h)], radius=12, fill=(16, 22, 32, 232), outline=(*accent, 230), width=3)
+            lbl = metrics[0] if metrics else str(brief.get("sub_label") or "RECORDED EVENT")
+            mf = _font(max(16, int(height * 0.022)), bold=True, mono=True)
+            od.text((bx0 + 22, by0 + 16), shorten_semantic_phrase(lbl, 28), font=mf, fill=(*accent, 255))
+            bf = _font(max(17, int(height * 0.022)), bold=True)
+            for li, ln in enumerate(_wrap_text(od, distinct_events[0], bf, card_w - 44, max_lines=3)):
+                od.text((bx0 + 22, by0 + 54 + li * 30), ln, font=bf, fill=(*ink, 250))
+        else:
+            for idx in range(n_pts):
+                frac = idx / max(1, n_pts - 1)
+                px = x_start + int(span * frac)
+                active = cur_x >= px - 12
+                col = accent if active else secondary
+                r = 16 if active else 11
+                od.ellipse([(px - r, mid_y - r), (px + r, mid_y + r)], fill=(*col, 245), outline=(*ink, 255), width=3)
 
-            card_w = int(span / n_pts) - 24
-            card_h = int(body_h * 0.34)
-            above = (idx % 2 == 0)
-            bx0 = max(pad_x, min(width - pad_x - card_w, px - card_w // 2))
-            by0 = (mid_y - 34 - card_h) if above else (mid_y + 34)
-            od.line([(px, mid_y), (px, by0 + card_h if above else by0)], fill=(*col, 210), width=2)
-            od.rounded_rectangle([(bx0, by0), (bx0 + card_w, by0 + card_h)], radius=10, fill=(16, 22, 32, 228), outline=(*col, 220), width=2)
-            lbl = metrics[idx] if idx < len(metrics) else f"PHASE {idx + 1}"
-            mf = _font(max(15, int(height * 0.019)), bold=True, mono=True)
-            od.text((bx0 + 16, by0 + 12), shorten_semantic_phrase(lbl, 24), font=mf, fill=(*col, 255))
-            bf = _font(max(15, int(height * 0.018)), bold=False)
-            txt = nodes[idx] if idx < len(nodes) else headline
-            for li, ln in enumerate(_wrap_text(od, txt, bf, card_w - 32, max_lines=3)):
-                od.text((bx0 + 16, by0 + 44 + li * 26), ln, font=bf, fill=(*ink, 245))
+                card_w = max(180, int(span / n_pts) - 24)
+                card_h = int(body_h * 0.34)
+                above = (idx % 2 == 0)
+                bx0 = max(pad_x, min(width - pad_x - card_w, px - card_w // 2))
+                by0 = (mid_y - 34 - card_h) if above else (mid_y + 34)
+                od.line([(px, mid_y), (px, by0 + card_h if above else by0)], fill=(*col, 210), width=2)
+                od.rounded_rectangle([(bx0, by0), (bx0 + card_w, by0 + card_h)], radius=10, fill=(16, 22, 32, 228), outline=(*col, 220), width=2)
+                lbl = metrics[idx] if idx < len(metrics) else f"STEP {idx + 1}"
+                mf = _font(max(15, int(height * 0.019)), bold=True, mono=True)
+                od.text((bx0 + 16, by0 + 12), shorten_semantic_phrase(lbl, 24), font=mf, fill=(*col, 255))
+                bf = _font(max(15, int(height * 0.018)), bold=False)
+                for li, ln in enumerate(_wrap_text(od, distinct_events[idx], bf, card_w - 32, max_lines=3)):
+                    od.text((bx0 + 16, by0 + 44 + li * 26), ln, font=bf, fill=(*ink, 245))
 
     elif treatment == "comparative_split_graphic":
         split_x = int(width * (0.46 + 0.04 * math.sin(p * math.pi)))
@@ -832,16 +851,24 @@ def render_visual_brief_frame(
             base.paste(sub_im.convert("RGBA"), (plate_box[0], plate_box[1]))
             od.rectangle(plate_box, outline=(*accent, 235), width=3)
         else:
-            # Layered atmospheric Horizon / Focal lens graphic
-            od.rounded_rectangle(plate_box, radius=14, fill=(18, 24, 36, 220), outline=(*accent, 210), width=3)
+            # Contextual procedural scene composition (replaces generic concentric focal-ring placeholder)
+            od.rounded_rectangle(plate_box, radius=14, fill=(16, 22, 34, 226), outline=(*accent, 215), width=3)
             pcx = (plate_box[0] + plate_box[2]) // 2
             pcy = (plate_box[1] + plate_box[3]) // 2
-            for ri in range(4):
-                rr = int((70 + ri * 55) * (0.9 + 0.12 * math.sin(p * math.pi + ri)))
-                od.ellipse([(pcx - rr, pcy - rr), (pcx + rr, pcy + rr)], outline=(*accent, 190 - ri * 35), width=3)
-            pf = _fit_font(od, str(brief.get("primary_subject") or headline), left_w - 80, start_size=38, min_size=20, bold=True, serif=True)
-            ptb = od.textbbox((0, 0), str(brief.get("primary_subject") or headline), font=pf)
-            od.text((pcx - (ptb[2] - ptb[0]) // 2, pcy - (ptb[3] - ptb[1]) // 2), str(brief.get("primary_subject") or headline), font=pf, fill=(*ink, 255))
+            box_w = plate_box[2] - plate_box[0]
+            box_h = plate_box[3] - plate_box[1]
+            motif = str(brief.get("visual_motif") or "stratified_layers")
+            if motif == "molecular_strand":
+                _draw_molecular_strand_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink, seed)
+            elif motif == "orbital_observatory":
+                _draw_orbital_observatory_motif(od, plate_box[0] + 28, plate_box[2] - 28, pcy, box_h, p, accent, secondary, ink)
+            elif motif == "interlocking_gears":
+                _draw_interlocking_gears_motif(od, pcx, pcy, min(box_w * 0.28, box_h * 0.36), p, accent, secondary, ink, seed)
+            else:
+                _draw_stratified_layers_motif(od, pcx, pcy, int(box_w * 0.85), box_h, p, accent, secondary, ink)
+            tag_lbl = f"PROCEDURAL ILLUSTRATION · {motif.replace('_', ' ').upper()}"
+            tf = _font(max(12, int(height * 0.013)), bold=True, mono=True)
+            od.text((plate_box[0] + 20, plate_box[1] + 14), tag_lbl, font=tf, fill=(*secondary, 220))
 
         # Right-side structured documentary insights
         rx = plate_box[2] + 34

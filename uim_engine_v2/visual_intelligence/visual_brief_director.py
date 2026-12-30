@@ -114,6 +114,8 @@ def _clean_editorial_text(text: str) -> str:
     s = re.sub(r"\([^)]*[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF].*$", " ", s)
     # Collapse leading orphaned numeric artifact before capitalized phrase (e.g. "3078 Antikythera wreck")
     s = re.sub(r"^\s*\d{3,5}\s+(?=[A-Z])", "", s)
+    # Strip meaningless offline-template suffixes
+    s = re.sub(r"\s+and\s+its\s+role(?:\s+in\s+the\s+story\s+of\b.*)?$", "", s, flags=re.I)
     # Collapse repeated title echoes like "Antikythera wreck The Antikythera wreck"
     s = re.sub(r"\b([A-Za-z]+\s+[A-Za-z]+)\s+[Tt]he\s+\1\b", r"The \1", s, flags=re.I)
     s = re.sub(r"\s+", " ", s).strip(" ,;:-/")
@@ -138,7 +140,24 @@ def shorten_semantic_phrase(text: str, max_chars: int = 58) -> str:
             words.pop(0)
         clean = " ".join(words)
         if clean and clean[0].islower():
-            clean = clean[0].upper() + clean[1:]
+            first_tok = clean.split()[0].strip(".,;:-")
+            # Preserve mixed-case scientific abbreviations (e.g. mRNA, tRNA, rRNA, cDNA, pH, kHz)
+            if not (len(first_tok) >= 2 and any(ch.isupper() for ch in first_tok[1:])):
+                clean = clean[0].upper() + clean[1:]
+    # Restore canonical casing for common scientific abbreviations anywhere in phrase
+    _sci_map = {
+        "mrna": "mRNA", "trna": "tRNA", "rrna": "rRNA", "cdna": "cDNA",
+        "dna": "DNA", "rna": "RNA", "jwst": "JWST", "co2": "CO2", "ph": "pH",
+    }
+    if clean:
+        restored = []
+        for tok in clean.split():
+            core = tok.strip(".,;:-()")
+            if core.lower() in _sci_map:
+                restored.append(tok.replace(core, _sci_map[core.lower()]))
+            else:
+                restored.append(tok)
+        clean = " ".join(restored)
 
     if len(clean) <= max_chars:
         words = clean.split()

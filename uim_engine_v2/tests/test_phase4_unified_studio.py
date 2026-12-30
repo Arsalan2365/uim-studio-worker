@@ -418,6 +418,89 @@ class TestPhase4UnifiedStudio(unittest.TestCase):
         self.assertGreater(g_diff_go, 8.0)
         self.assertGreater(g_diff_mo, 8.0)
 
+    def test_prompt3_scientific_casing_timeline_procedural_and_memory_persistence(self) -> None:
+        import numpy as np
+        from uim_engine_v2.cinematic.visual_brief_renderer import render_visual_brief_frame
+        from uim_engine_v2.planning.scene_planner import build_executable_scene_plan
+        from uim_engine_v2.visual_intelligence.creative_memory import CreativeMemoryStore
+        from uim_engine_v2.visual_intelligence.visual_brief_director import shorten_semantic_phrase
+
+        # 1. Scientific abbreviations preserved + offline suffix stripped
+        s1 = shorten_semantic_phrase("In this chapter, we examine mRNA ribosomes and its role in the story of Spike Proteins", max_chars=64)
+        self.assertIn("mRNA", s1)
+        self.assertNotIn("MRNA", s1)
+        self.assertNotIn("and its role", s1.lower())
+
+        s2 = shorten_semantic_phrase("1815 Eruption of Mount Tambora in Indonesia and its role", max_chars=64)
+        self.assertNotIn("and its role", s2.lower())
+
+        s3 = shorten_semantic_phrase("jwst measures dna and rna co2 signatures", max_chars=64)
+        for tok in ("JWST", "DNA", "RNA", "CO2"):
+            self.assertIn(tok, s3)
+
+        # 2. Single-event timeline renders cleanly without error
+        tl_img, tl_backend = render_visual_brief_frame(
+            brief={
+                "visual_treatment": "timeline_progression",
+                "visual_motif": "environmental_terrain",
+                "headline_text": "Mount Tambora",
+                "sub_label": "1815",
+                "callout_nodes": ["1815 Eruption of Mount Tambora in Indonesia"],
+                "key_metrics": ["1815"],
+                "palette": {"bg": [18, 16, 14], "accent": [228, 178, 78], "secondary": [152, 186, 212], "ink": [244, 238, 224]},
+            },
+            width=1280,
+            height=720,
+            progress=0.55,
+        )
+        self.assertEqual(tl_img.size, (1280, 720))
+        self.assertEqual(tl_backend, "visual_brief:timeline_progression")
+
+        # 3. Atmospheric fallback without plate differentiates motifs (no generic identical ring box)
+        atm_frames = {}
+        for motif in ("interlocking_gears", "molecular_strand"):
+            im, _ = render_visual_brief_frame(
+                brief={
+                    "visual_treatment": "atmospheric_scene_plate",
+                    "visual_motif": motif,
+                    "headline_text": motif,
+                    "sub_label": "CONTEXT",
+                    "callout_nodes": ["Verified narrative detail"],
+                    "key_metrics": [],
+                    "palette": {"bg": [14, 18, 26], "accent": [224, 174, 78], "secondary": [96, 186, 224], "ink": [244, 240, 232]},
+                },
+                width=960,
+                height=540,
+                progress=0.5,
+            )
+            atm_frames[motif] = np.asarray(im.convert("L"), dtype=np.float32)[90:410, 40:530]
+        self.assertGreater(float(np.abs(atm_frames["interlocking_gears"] - atm_frames["molecular_strand"]).mean()), 8.0)
+
+        # 4. CreativeMemoryStore persists immediately inside build_executable_scene_plan() and survives reload
+        with tempfile.TemporaryDirectory() as td:
+            mp = Path(td) / "creative_memory.json"
+            mem = CreativeMemoryStore(mp)
+            ep = {
+                "episode_id": "ep_mem_check",
+                "topic": "Antikythera Mechanism",
+                "category": "history",
+                "chapters": [
+                    {
+                        "chapter_id": "c01",
+                        "title": "Bronze Gears",
+                        "narration": "The Antikythera mechanism uses bronze gears to model eclipses. It was recovered from a shipwreck in 1901.",
+                        "target_duration_sec": 30.0,
+                    }
+                ],
+            }
+            build_executable_scene_plan(ep, run_preflight=True, creative_memory=mem)
+            self.assertTrue(mp.exists())
+            reloaded = CreativeMemoryStore(mp)
+            self.assertEqual(len(reloaded.data["episodes"]), 1)
+            self.assertGreater(sum(reloaded.data["treatment_counts"].values()), 0)
+            self.assertGreater(sum(reloaded.data["motif_counts"].values()), 0)
+            self.assertGreater(len(reloaded.data["used_excerpts"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

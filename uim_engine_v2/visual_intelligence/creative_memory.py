@@ -78,6 +78,10 @@ class CreativeMemoryStore:
         return norm in recent[-40:]
 
     def record_episode_plan(self, plan: dict[str, Any]) -> None:
+        ep_id = str(plan.get("episode_id") or "").strip()
+        episodes = self.data.setdefault("episodes", [])
+        if ep_id and any(str(ep.get("episode_id") or "").strip() == ep_id for ep in episodes):
+            return
         t_counts = self.data.setdefault("treatment_counts", {})
         m_counts = self.data.setdefault("motif_counts", {})
         tr_counts = self.data.setdefault("transition_counts", {})

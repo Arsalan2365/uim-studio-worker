@@ -660,6 +660,8 @@ def build_executable_scene_plan(
     VisualBriefDirector(memory=creative_memory).attach_episode_briefs(plan)
     TransitionDirector().attach_episode_transitions(plan)
     plan["transition_audit"] = audit_episode_transitions(plan)
+    if creative_memory is not None:
+        creative_memory.record_episode_plan(plan)
 
     if run_preflight:
         # Honest shadow-mode preflight evaluation — never alters or forces verdicts
