@@ -1,0 +1,373 @@
+name: UIM Canonical Drive Runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode"
+        required: true
+        default: "healthcheck"
+        type: choice
+        options:
+          - healthcheck
+          - plan
+          - produce
+      topic:
+        description: "Documentary topic"
+        required: false
+        default: "How the Byzantine Empire Held Constantinople for a Thousand Years"
+        type: string
+      category:
+        description: "Documentary category"
+        required: false
+        default: "history"
+        type: string
+      target_minutes:
+        description: "Target duration in minutes (0.5 to 60)"
+        required: false
+        default: "2.0"
+        type: string
+      drive_folder_id:
+        description: "Canonical Google Drive folder ID"
+        required: false
+        default: "1ioLpZRXqFcLwAOmaa2FXi1KiTKqzzWed"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uim-canonical-drive-runner
+  cancel-in-progress: false
+
+jobs:
+  run_canonical_from_drive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Drive API and media system tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python -m pip install --upgrade pip -q
+          python -m pip install -q google-api-python-client google-auth google-auth-httplib2 google-auth-oauthlib
+
+      - name: Sync canonical source from Google Drive and verify integrity
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          UIM_CANONICAL_FOLDER_ID: ${{ inputs.drive_folder_id }}
+        run: |
+          python - <<'PYEOF'
+          import hashlib
+          import io
+          import json
+          import os
+          import pathlib
+          import re
+          import shutil
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaIoBaseDownload
+
+          raw_creds = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+          if not raw_creds:
+              raise SystemExit("ERROR: GOOGLE_DRIVE_CREDENTIALS secret is missing.")
+          try:
+              info = json.loads(raw_creds)
+          except json.JSONDecodeError:
+              raise SystemExit("ERROR: GOOGLE_DRIVE_CREDENTIALS is not valid JSON.")
+          scopes = ["https://www.googleapis.com/auth/drive"]
+          if info.get("type") == "service_account":
+              creds = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+          else:
+              required = ("refresh_token", "client_id", "client_secret")
+              if any(not info.get(k) for k in required):
+                  raise SystemExit("ERROR: OAuth credentials are missing required fields.")
+              creds = Credentials(
+                  None,
+                  refresh_token=info["refresh_token"],
+                  token_uri=info.get("token_uri", "https://oauth2.googleapis.com/token"),
+                  client_id=info["client_id"],
+                  client_secret=info["client_secret"],
+                  scopes=scopes,
+              )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          folder_id = os.environ.get("UIM_CANONICAL_FOLDER_ID", "").strip()
+          if not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", folder_id):
+              raise SystemExit("ERROR: Invalid canonical Drive folder ID.")
+
+          base_dir = pathlib.Path("/tmp/uim_code")
+          if base_dir.exists():
+              shutil.rmtree(base_dir)
+          sync_dir = base_dir / "drive_sync"
+          runtime_dir = base_dir / "runtime"
+          sync_dir.mkdir(parents=True, exist_ok=True)
+          runtime_dir.mkdir(parents=True, exist_ok=True)
+          allowed_exts = (".py", ".json", ".js", ".txt", ".md")
+
+          def safe_component(name):
+              return (
+                  bool(name)
+                  and name not in (".", "..")
+                  and "/" not in name
+                  and "\\\\" not in name
+                  and "\\x00" not in name
+              )
+
+          def list_children(fid):
+              items, token = [], None
+              while True:
+                  res = svc.files().list(
+                      q=f"'{fid}' in parents and trashed=false",
+                      orderBy="modifiedTime desc",
+                      fields="nextPageToken,files(id,name,mimeType,modifiedTime)",
+                      pageSize=100,
+                      pageToken=token,
+                  ).execute()
+                  items.extend(res.get("files") or [])
+                  token = res.get("nextPageToken")
+                  if not token:
+                      return items
+
+          def download_folder(fid, target_dir):
+              target_dir.mkdir(parents=True, exist_ok=True)
+              count, seen = 0, set()
+              for item in list_children(fid):
+                  name = item["name"]
+                  mime = item.get("mimeType", "")
+                  if not safe_component(name):
+                      raise SystemExit("ERROR: Unsafe Google Drive path component encountered.")
+                  if mime == "application/vnd.google-apps.folder":
+                      if name in seen:
+                          continue
+                      seen.add(name)
+                      count += download_folder(item["id"], target_dir / name)
+                      continue
+                  if mime.startswith("application/vnd.google-apps."):
+                      continue
+                  if not name.endswith(allowed_exts) or name in seen:
+                      continue
+                  seen.add(name)
+                  request = svc.files().get_media(fileId=item["id"])
+                  buffer = io.BytesIO()
+                  downloader = MediaIoBaseDownload(buffer, request)
+                  done = False
+                  while not done:
+                      _, done = downloader.next_chunk()
+                  destination = target_dir / name
+                  destination.write_bytes(buffer.getvalue())
+                  count += 1
+              return count
+
+          synced_count = download_folder(folder_id, sync_dir)
+          print(f"canonical_sync: downloaded {synced_count} files", flush=True)
+
+          sums_path = sync_dir / "SHA256SUMS.txt"
+          manifest_path = sync_dir / "SOURCE_MANIFEST.json"
+          if not sums_path.is_file() or not manifest_path.is_file():
+              raise SystemExit("ERROR: Canonical manifest or checksum file is missing.")
+
+          checksum_map = {}
+          for line_number, line in enumerate(sums_path.read_text(encoding="utf-8").splitlines(), 1):
+              if not line.strip():
+                  continue
+              match = re.fullmatch(r"([0-9a-fA-F]{64})  (.+)", line)
+              if not match:
+                  raise SystemExit(f"ERROR: Invalid checksum record on line {line_number}.")
+              digest, relative = match.groups()
+              rel = pathlib.PurePosixPath(relative)
+              if rel.is_absolute() or ".." in rel.parts or relative in checksum_map:
+                  raise SystemExit(f"ERROR: Unsafe or duplicate checksum path: {relative}")
+              checksum_map[relative] = digest.lower()
+              source = sync_dir.joinpath(*rel.parts)
+              if not source.is_file() or source.is_symlink():
+                  raise SystemExit(f"ERROR: Missing or unsafe checksummed file: {relative}")
+              actual = hashlib.sha256(source.read_bytes()).hexdigest()
+              if actual != digest.lower():
+                  raise SystemExit(f"ERROR: SHA-256 mismatch for {relative}")
+
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          entries = manifest.get("files")
+          if not isinstance(entries, list) or not entries:
+              raise SystemExit("ERROR: SOURCE_MANIFEST.json has no valid files array.")
+          if len(entries) != manifest.get("file_count"):
+              raise SystemExit("ERROR: Manifest file_count does not match files array.")
+
+          manifest_paths = set()
+          for entry in entries:
+              drive_path = entry.get("drive_path", "")
+              runtime_path = entry.get("runtime_path", "")
+              expected = entry.get("sha256", "").lower()
+              drive_rel = pathlib.PurePosixPath(drive_path)
+              if not drive_path or drive_rel.is_absolute() or ".." in drive_rel.parts:
+                  raise SystemExit(f"ERROR: Unsafe manifest drive_path: {drive_path}")
+              if not runtime_path:
+                  raise SystemExit("ERROR: Empty manifest runtime_path.")
+              runtime_path = runtime_path.replace("//init/.py", "/__init__.py")
+              runtime_rel = pathlib.PurePosixPath(runtime_path)
+              if runtime_rel.is_absolute() or ".." in runtime_rel.parts:
+                  raise SystemExit(f"ERROR: Unsafe manifest runtime_path: {runtime_path}")
+              if drive_path in manifest_paths:
+                  raise SystemExit(f"ERROR: Duplicate manifest drive_path: {drive_path}")
+              manifest_paths.add(drive_path)
+              if checksum_map.get(drive_path) != expected:
+                  raise SystemExit(f"ERROR: Manifest/checksum disagreement: {drive_path}")
+              source = sync_dir.joinpath(*drive_rel.parts)
+              if not source.is_file() or source.is_symlink():
+                  raise SystemExit(f"ERROR: Missing manifest source: {drive_path}")
+              actual = hashlib.sha256(source.read_bytes()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"ERROR: Manifest SHA-256 mismatch: {drive_path}")
+              destination = runtime_dir.joinpath(*runtime_rel.parts)
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(source, destination)
+
+          if manifest_paths != set(checksum_map):
+              missing_from_manifest = sorted(set(checksum_map) - manifest_paths)
+              missing_from_sums = sorted(manifest_paths - set(checksum_map))
+              raise SystemExit(
+                  "ERROR: Manifest/checksum file sets differ. "
+                  f"Only in sums={missing_from_manifest[:5]}, only in manifest={missing_from_sums[:5]}"
+              )
+
+          entrypoint = runtime_dir / "canonical_entrypoint.py"
+          requirements = runtime_dir / "requirements.txt"
+          if not entrypoint.is_file() or not requirements.is_file():
+              raise SystemExit("ERROR: Runtime entrypoint or requirements.txt was not materialized.")
+          print(
+              f"canonical_sync: verified {len(checksum_map)} checksums and materialized "
+              f"{len(entries)} files into /tmp/uim_code/runtime",
+              flush=True,
+          )
+          PYEOF
+
+      - name: Install canonical Python dependencies
+        run: |
+          python -m pip install -q -r /tmp/uim_code/runtime/requirements.txt
+
+      - name: Validate request inputs
+        env:
+          UIM_MODE: ${{ inputs.mode }}
+          UIM_TOPIC: ${{ inputs.topic }}
+          UIM_CATEGORY: ${{ inputs.category }}
+          UIM_TARGET_MINUTES: ${{ inputs.target_minutes }}
+        run: |
+          python - <<'PYEOF'
+          import os
+          mode = os.environ.get("UIM_MODE", "")
+          topic = os.environ.get("UIM_TOPIC", "").strip()
+          category = os.environ.get("UIM_CATEGORY", "").strip()
+          try:
+              minutes = float(os.environ.get("UIM_TARGET_MINUTES", ""))
+          except ValueError:
+              raise SystemExit("ERROR: target_minutes must be numeric.")
+          if mode not in {"healthcheck", "plan", "produce"}:
+              raise SystemExit("ERROR: Unsupported mode.")
+          if mode != "healthcheck" and not topic:
+              raise SystemExit("ERROR: Topic is required for plan/produce.")
+          if mode != "healthcheck" and not (0.5 <= minutes <= 60.0):
+              raise SystemExit("ERROR: target_minutes must be between 0.5 and 60.")
+          if mode != "healthcheck" and not category:
+              raise SystemExit("ERROR: Category is required for plan/produce.")
+          PYEOF
+
+      - name: Run canonical healthcheck
+        if: inputs.mode == 'healthcheck'
+        env:
+          PYTHONPATH: /tmp/uim_code/runtime
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python /tmp/uim_code/runtime/canonical_entrypoint.py --healthcheck
+
+      - name: Build canonical documentary plan
+        if: inputs.mode == 'plan' || inputs.mode == 'produce'
+        env:
+          PYTHONPATH: /tmp/uim_code/runtime
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          UIM_TOPIC: ${{ inputs.topic }}
+          UIM_CATEGORY: ${{ inputs.category }}
+          UIM_TARGET_MINUTES: ${{ inputs.target_minutes }}
+        run: |
+          set -euo pipefail
+          DURATION_SEC="$(python -c 'import os; print(float(os.environ["UIM_TARGET_MINUTES"]) * 60.0)')"
+          PLAN_DIR="/tmp/uim_canonical_out/plan"
+          mkdir -p "$PLAN_DIR"
+          python -m uim_engine_v2.orchestration.unified_pipeline plan \
+            --topic "$UIM_TOPIC" \
+            --category "$UIM_CATEGORY" \
+            --duration "$DURATION_SEC" \
+            --out-dir "$PLAN_DIR"
+
+      - name: Render all planned chapters
+        if: inputs.mode == 'produce'
+        env:
+          PYTHONPATH: /tmp/uim_code/runtime
+        run: |
+          set -euo pipefail
+          PLAN_DIR="/tmp/uim_canonical_out/plan"
+          CHAPTERS_DIR="/tmp/uim_canonical_out/chapters"
+          mkdir -p "$CHAPTERS_DIR"
+          mapfile -t CHAPTER_IDS < <(python - "$PLAN_DIR/plan_summary.json" <<'PYEOF'
+          import json, re, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          chapters = data.get("chapters")
+          if not isinstance(chapters, list) or not chapters:
+              raise SystemExit("ERROR: plan_summary.json has no chapter list.")
+          for chapter in chapters:
+              chapter_id = chapter if isinstance(chapter, str) else chapter.get("chapter_id", chapter.get("id", ""))
+              if not isinstance(chapter_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", chapter_id):
+                  raise SystemExit("ERROR: Invalid chapter ID in plan_summary.json.")
+              print(chapter_id)
+          PYEOF
+          )
+          if [ "${#CHAPTER_IDS[@]}" -eq 0 ]; then
+            echo "ERROR: No chapters were planned."
+            exit 1
+          fi
+          for CH_ID in "${CHAPTER_IDS[@]}"; do
+            echo "Rendering chapter: $CH_ID"
+            python -m uim_engine_v2.orchestration.unified_pipeline render-chapter \
+              --plan-dir "$PLAN_DIR" \
+              --chapter-id "$CH_ID" \
+              --out-dir "$CHAPTERS_DIR/$CH_ID" \
+              --workers 2
+          done
+
+      - name: Assemble final documentary
+        if: inputs.mode == 'produce'
+        env:
+          PYTHONPATH: /tmp/uim_code/runtime
+        run: |
+          set -euo pipefail
+          python -m uim_engine_v2.orchestration.unified_pipeline assemble \
+            --plan-dir /tmp/uim_canonical_out/plan \
+            --chapters-dir /tmp/uim_canonical_out/chapters \
+            --out-dir /tmp/uim_canonical_out/final
+
+      - name: Upload canonical run outputs
+        if: always() && (inputs.mode == 'plan' || inputs.mode == 'produce')
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-canonical-output-${{ github.run_id }}
+          path: /tmp/uim_canonical_out/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Clean up temporary source files
+        if: always()
+        run: |
+          rm -rf /tmp/uim_code /tmp/uim_canonical_out
