@@ -16,6 +16,7 @@ from typing import Any
 
 from ..autonomous.documentary_brain import (
     _deterministic_evidence_script,
+    _probe_audio_duration,
     build_evidence_graph,
     build_researched_documentary_script,
     compute_adaptive_chapter_structure,
@@ -38,6 +39,8 @@ def build_autonomous_topic_plan(
     allow_network_research: bool = False,
     creative_memory_path: Path | None = None,
     research_cache_dir: Path | None = None,
+    words_per_minute: float | None = None,
+    measured_tts_durations_sec: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Generate a complete executable documentary plan from ONLY a topic string."""
     ep_id = episode_id or f"uim_{topic.lower().replace(' ', '_')[:28]}"
@@ -63,6 +66,8 @@ def build_autonomous_topic_plan(
         category=category,
         network_status=str(research.get("network_status") or "live_verified"),
         allocate_by_supported_duration=bool(allow_network_research or research.get("cache_hit")),
+        words_per_minute=words_per_minute,
+        measured_tts_durations_sec=measured_tts_durations_sec,
     )
     chapters_raw = researched_script.get("chapters") or []
     episode_payload = {
@@ -95,6 +100,7 @@ def build_autonomous_topic_plan(
     }
     plan["evidence_graph"] = evidence_graph
     plan["narrative_structure"] = researched_script.get("narrative_structure")
+    plan["opening_strategy"] = researched_script.get("opening_strategy")
     plan["script_metrics"] = researched_script.get("metrics") or {}
     plan["quality_evaluation"] = researched_script.get("quality_evaluation") or {}
     plan["transition_audit"] = audit_episode_transitions(plan)
@@ -128,12 +134,17 @@ def run_topic_to_documentary(
     (out_dir / "executable_plan.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
 
     chapter_qas: list[dict[str, Any]] = []
+    measured_chapter_durations: dict[str, float] = {}
     prev_tail_frame: Path | None = None
     for idx, ch in enumerate(plan.get("chapters") or []):
         cid = str(ch["chapter_id"])
         wav = audio_map.get(cid)
         if wav is None or not Path(wav).exists():
             raise FileNotFoundError(f"Missing real narration WAV for chapter '{cid}': {wav}")
+        try:
+            measured_chapter_durations[cid] = round(float(_probe_audio_duration(Path(wav))), 2)
+        except Exception:
+            pass
         bdirs = (bundle_dirs_by_chapter or {}).get(cid) or []
         qa = render_chapter_job(
             plan=plan,
@@ -160,6 +171,13 @@ def run_topic_to_documentary(
         out_dir=final_dir,
         episode_id=str(plan.get("episode_id") or "uim_documentary"),
     )
+    if measured_chapter_durations:
+        total_meas = round(sum(measured_chapter_durations.values()), 2)
+        final_qa["measured_tts_durations_sec"] = measured_chapter_durations
+        final_qa["measured_total_duration_sec"] = total_meas
+        wc = int((plan.get("script_metrics") or {}).get("word_count") or 0)
+        if total_meas > 0 and wc > 0:
+            final_qa["measured_effective_wpm"] = round((wc / total_meas) * 60.0, 2)
     if creative_memory_path is not None:
         CreativeMemoryStore(creative_memory_path).record_episode_plan(plan)
     return final_qa

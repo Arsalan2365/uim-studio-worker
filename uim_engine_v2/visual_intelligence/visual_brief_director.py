@@ -99,8 +99,10 @@ _LEADING_DANGLING_CONNECTORS = frozenset({"why", "how", "that", "which", "where"
 
 
 def _clean_editorial_text(text: str) -> str:
-    """Remove raw Wikipedia coordinates, foreign-script parentheticals, BOMs, and noisy prefixes."""
+    """Remove raw Wikipedia coordinates, foreign-script/language parentheticals, academic abstract headers, BOMs, and noisy prefixes."""
     s = str(text or "").replace("\ufeff", "").replace("\u200b", "")
+    # Strip leading academic abstract markers like "▪ Abstract ", "Abstract: ", "Summary: "
+    s = re.sub(r"^\s*[▪•·*\-–—]*\s*(?:abstract|summary|background)\s*[:\-–—]?\s+", "", s, flags=re.I)
     # Strip DMS/decimal coordinate blocks like "35°53′23″N 23°18′28″E / 35.8897°N 23.3078°E / 35.8897; 23.3078"
     s = re.sub(
         r"\b\d{1,3}°(?:\d{1,2}[′'])?(?:\d{1,2}(?:\.\d+)?[″\"])?[NSEW]\b(?:\s*[/;,]?\s*(?:\d{1,3}(?:\.\d+)?°?(?:\d{1,2}[′'])?(?:\d{1,2}(?:\.\d+)?[″\"])?[NSEW]?|\d{1,3}\.\d+))*",
@@ -113,22 +115,42 @@ def _clean_editorial_text(text: str) -> str:
     s = re.sub(r"\([^)]*[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF][^)]*\)", " ", s)
     # Strip unmatched trailing parentheticals like "(Greek: ναυάγιο των"
     s = re.sub(r"\([^)]*[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF].*$", " ", s)
+    # Strip encyclopedia foreign-language translation / etymology parentheticals like "(Spanish: Canal de Panamá)" or "(Quechua: ...)"
+    s = re.sub(
+        r"\(\s*(?:Spanish|French|German|Italian|Portuguese|Latin|Greek|Quechua|Arabic|Chinese|Japanese|Russian|Dutch|Turkish|Persian|Sanskrit|Hebrew|Old\s+English|Ancient\s+Greek|lit\.|literally)\s*[:;][^)]{1,140}\)",
+        " ",
+        s,
+        flags=re.I,
+    )
     # Strip IPA pronunciation parentheticals and brackets (e.g. "(Quechua: ..., pronounced [taˈwantiŋ ˈsuju])", "(listen)")
     s = re.sub(r"\([^)]*(?:pronounced|\bIPA\b|\blisten\b|ⓘ|ˈ|ˌ)[^)]*\)", " ", s, flags=re.I)
     s = re.sub(r"\[[^\]]*[ˈˌɑɒæəɛɜɪɔʊʌθðʃʒŋɲɾɹɫ][^\]]*\]", " ", s)
     # Strip any remaining Wiki section headings like === Subheading ===
     s = re.sub(r"={2,6}\s*[^=\n]+?\s*={2,6}", " ", s)
-    # Strip Wikipedia inline citation brackets like [1], [23], [citation needed], [note 2]
-    s = re.sub(r"\[(?:\d+|citation needed|note\s*\d+|clarification needed|verification needed)\]", "", s, flags=re.I)
+    # De-hyphenate OCR/PDF line breaks like "pro- cesses" -> "processes"
+    s = re.sub(r"\b([A-Za-z]{3,})-\s+([a-z]{2,})\b", r"\1\2", s)
+    # Strip dense inline academic author-year citation lists like "(e.g. Kouveliotou 1999, Harding 1999, Woods & Thompson 2006)"
+    s = re.sub(
+        r"\(\s*(?:e\.g\.,?\s*|see\s+|cf\.?\s*)?(?:[A-Z][A-Za-z\-&\s]+?\s+(?:19|20)\d{2}[a-z]?(?:\s*[,;]\s*)?){2,}\)",
+        " ",
+        s,
+    )
+    # Strip Wikipedia inline citation brackets like [1], [23], [citation needed], [note 2], [a]
+    s = re.sub(r"\[(?:\d+|[a-z]|citation needed|note\s*\d+|clarification needed|verification needed)\]", "", s, flags=re.I)
     # Strip empty or whitespace-only parentheses left after stripping
     s = re.sub(r"\(\s*[,;:]?\s*\)", " ", s)
+    # Strip unmatched trailing parentheticals like "(e.g." or "(see"
+    s = re.sub(r"\([^)]{0,40}$", "", s)
     # Collapse leading orphaned numeric artifact before capitalized phrase (e.g. "3078 Antikythera wreck")
     s = re.sub(r"^\s*\d{3,5}\s+(?=[A-Z])", "", s)
     # Strip meaningless offline-template suffixes
     s = re.sub(r"\s+and\s+its\s+role(?:\s+in\s+the\s+story\s+of\b.*)?$", "", s, flags=re.I)
     # Collapse repeated title echoes like "Antikythera wreck The Antikythera wreck"
     s = re.sub(r"\b([A-Za-z]+\s+[A-Za-z]+)\s+[Tt]he\s+\1\b", r"The \1", s, flags=re.I)
-    s = re.sub(r"\s+", " ", s).strip(" ,;:-/")
+    # Normalize spaces and remove dangling spaces before punctuation (e.g. "Four Parts , was" -> "Four Parts, was")
+    s = re.sub(r"\s+", " ", s)
+    s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+    s = s.strip(" ,;:-/")
     return s
 
 
