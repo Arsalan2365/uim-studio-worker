@@ -117,8 +117,8 @@ jobs:
                   bool(name)
                   and name not in (".", "..")
                   and "/" not in name
-                  and "\\\\" not in name
-                  and "\\x00" not in name
+                  and "\\" not in name
+                  and "\x00" not in name
               )
 
           def list_children(fid):
