@@ -251,13 +251,14 @@ def resolve_geo_spec_from_text(text: str, topic: str = "") -> dict[str, Any]:
     for key, spec in _GAZETTEER.items():
         if key in hay:
             return dict(spec)
-    # Global fallback with real EPSG:4326 Earth projection (still real NASA + Natural Earth data)
+    # Honest neutral global projection when coordinates are unresolved (NEVER pin unknown places onto Greece)
     return {
-        "bbox": (-25.0, 12.0, 65.0, 58.0),
-        "countries": ["Greece", "Italy", "Egypt"],
-        "pins": [{"label": (topic or "Study Region")[:32], "lon": 20.0, "lat": 37.0, "side": "right"}],
+        "bbox": (-140.0, -45.0, 155.0, 68.0),
+        "countries": [],
+        "pins": [],
         "route": [],
-        "region_label": "GEOGRAPHIC CONTEXT · REAL EPSG:4326",
+        "region_label": "UNRESOLVED COORDINATES · GLOBAL CONTEXT",
+        "resolved": False,
     }
 
 
@@ -290,7 +291,8 @@ def _draw_callout(
     else:
         ex = ax - 20.0
         bx0 = max(24.0, min(float(width - box_w - 24), ex - box_w))
-    by0 = ey - box_h * 0.5
+    bx0 = max(24.0, min(float(width - box_w - 24), bx0))
+    by0 = max(64.0, min(float(height * 0.78 - box_h), ey - box_h * 0.5))
 
     draw.ellipse([(ax - 7, ay - 7), (ax + 7, ay + 7)], fill=(255, 255, 255, 255), outline=(*accent, 255), width=3)
     draw.line([(ax, ay), (ex, ey)], fill=(255, 255, 255, 235), width=3)
@@ -315,6 +317,7 @@ def render_real_geo_map_frame(
     accent_rgb: tuple[int, int, int] = (232, 184, 78),
     cache_dir: Path | None = None,
     allow_network: bool = True,
+    framing_variant: int = 0,
 ) -> tuple[Image.Image, dict[str, Any]]:
     """Render one animated 1080p real-cartography frame using Natural Earth + NASA Blue Marble.
 
@@ -328,12 +331,26 @@ def render_real_geo_map_frame(
     min_lon, min_lat, max_lon, max_lat = spec["bbox"]
     p = max(0.0, min(1.0, float(progress)))
 
+    # Apply camera framing variant in geographic viewport BEFORE label placement
+    f_var = max(0, int(framing_variant))
+    base_span_lon = max_lon - min_lon
+    base_span_lat = max_lat - min_lat
+    if f_var == 0:
+        fv_scale, off_x, off_y = 1.00, 0.00, 0.00
+    else:
+        fv_modes = (
+            (0.76, 0.14, -0.04),   # Eastern/corridor focus
+            (0.72, -0.10, -0.08),  # Tight focal zoom
+            (0.84, 0.00, 0.10),    # Northern regional context
+        )
+        fv_scale, off_x, off_y = fv_modes[(f_var - 1) % len(fv_modes)]
+
     # Smooth cinematic camera zoom-in (shrinks bbox by up to 16% toward center)
-    zoom = 1.0 - 0.16 * (0.5 - 0.5 * math.cos(math.pi * p))
-    cx = (min_lon + max_lon) * 0.5
-    cy = (min_lat + max_lat) * 0.5
-    half_w = (max_lon - min_lon) * 0.5 * zoom
-    half_h = (max_lat - min_lat) * 0.5 * zoom
+    zoom = fv_scale * (1.0 - 0.16 * (0.5 - 0.5 * math.cos(math.pi * p)))
+    cx = (min_lon + max_lon) * 0.5 + base_span_lon * off_x
+    cy = (min_lat + max_lat) * 0.5 + base_span_lat * off_y
+    half_w = base_span_lon * 0.5 * zoom
+    half_h = base_span_lat * 0.5 * zoom
     dyn_bbox = (
         max(-179.9, cx - half_w),
         max(-85.0, cy - half_h),

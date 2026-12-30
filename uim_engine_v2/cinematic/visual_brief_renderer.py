@@ -581,15 +581,8 @@ def render_visual_brief_frame(
                 accent_rgb=accent,
                 cache_dir=geo_cache_dir,
                 allow_network=allow_geo_network,
+                framing_variant=f_var,
             )
-            if f_var > 0:
-                # Distinct camera framings for subsequent map appearances (establishing -> eastern -> tight focus)
-                modes = ((1.28, 0.76, 0.42), (1.42, 0.24, 0.62), (1.18, 0.50, 0.28))
-                zoom, fx, fy = modes[(f_var - 1) % len(modes)]
-                cw, ch = img.width / zoom, img.height / zoom
-                dx = max(0.0, min(img.width - cw, (img.width - cw) * fx))
-                dy = max(0.0, min(img.height - ch, (img.height - ch) * fy))
-                img = img.crop((dx, dy, dx + cw, dy + ch)).resize((width, height), Image.Resampling.BICUBIC)
             return img, "geo_map_engine"
         except GeoDataUnavailableError as exc:
             raise UnresolvedVisualIntentError(str(exc)) from exc

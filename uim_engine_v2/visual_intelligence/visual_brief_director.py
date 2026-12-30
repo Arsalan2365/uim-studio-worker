@@ -298,7 +298,9 @@ def _extract_key_entities(text: str, fallback: str) -> list[str]:
 
 def classify_narrative_mode(text: str, visual_technique: str = "", category: str = "") -> str:
     low = text.lower()
-    if visual_technique == "map" or any(k in low for k in ("island", "sea", "coast", "ocean", "route", "migrated", "miles", "kilometers", "continent", "region", "mountain", "valley")):
+    # Avoid treating elevation phrase "sea level" as a map trigger for physical/mechanical explanations
+    geo_low = low.replace("sea level", "")
+    if visual_technique == "map" or any(k in geo_low for k in ("island", "sea", "coast", "ocean", "route", "migrated", "miles", "kilometers", "continent", "region", "mountain", "valley")):
         return "geographic_context"
     if any(k in low for k in ("gear", "mechanism", "ribosome", "protein", "mirror", "shield", "circuit", "engine", "valve", "lens", "axle", "shaft", "assembly", "inside")):
         return "mechanism_reveal"

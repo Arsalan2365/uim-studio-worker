@@ -261,6 +261,7 @@ def dispatch_executable_shot_frame(
         vb_topic = str((visual_brief or {}).get("topic") or shot.get("title") or shot.get("chapter_id") or "")
         pal = (visual_brief or {}).get("palette") or {}
         accent_rgb = tuple(pal.get("accent") or (232, 184, 78))
+        f_var = int((visual_brief or {}).get("camera_framing_variant") or 0)
         img, _ = render_real_geo_map_frame(
             width=width,
             height=height,
@@ -270,16 +271,8 @@ def dispatch_executable_shot_frame(
             accent_rgb=accent_rgb,
             cache_dir=geo_cache_dir,
             allow_network=allow_geo_network,
+            framing_variant=f_var,
         )
-        f_var = int((visual_brief or {}).get("camera_framing_variant") or 0)
-        if f_var > 0:
-            # Apply distinct cartographic camera framings on repeated map appearances
-            modes = ((1.30, 0.78, 0.42), (1.44, 0.22, 0.62), (1.20, 0.50, 0.26))
-            zoom, fx, fy = modes[(f_var - 1) % len(modes)]
-            cw, ch = img.width / zoom, img.height / zoom
-            dx = max(0.0, min(img.width - cw, (img.width - cw) * fx))
-            dy = max(0.0, min(img.height - ch, (img.height - ch) * fy))
-            img = img.crop((dx, dy, dx + cw, dy + ch)).resize((width, height), Image.Resampling.BICUBIC)
         return img.convert("RGB"), "geo_map_engine", ""
 
     # Precedence 2: Explicit, valid story-specific visual_brief ALWAYS overrides generic 3D waves/planets
