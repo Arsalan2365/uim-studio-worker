@@ -30,7 +30,10 @@ class CreativeMemoryStore:
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "episodes": [],
             "treatment_counts": {},
+            "motif_counts": {},
             "transition_counts": {},
+            "used_excerpts": [],
+            "used_headlines": [],
             "qa_failures": [],
             "successful_repairs": [],
         }
@@ -60,10 +63,28 @@ class CreativeMemoryStore:
             return set()
         return {k for k, v in counts.items() if (int(v) / total) >= threshold_ratio}
 
+    def overused_motifs(self, threshold_ratio: float = 0.45) -> set[str]:
+        counts = self.data.get("motif_counts") or {}
+        total = sum(int(v) for v in counts.values())
+        if total < 6:
+            return set()
+        return {k for k, v in counts.items() if (int(v) / total) >= threshold_ratio}
+
+    def has_recent_excerpt(self, excerpt: str) -> bool:
+        norm = " ".join(str(excerpt or "").lower().split())[:120]
+        if not norm:
+            return False
+        recent = self.data.get("used_excerpts") or []
+        return norm in recent[-40:]
+
     def record_episode_plan(self, plan: dict[str, Any]) -> None:
         t_counts = self.data.setdefault("treatment_counts", {})
+        m_counts = self.data.setdefault("motif_counts", {})
         tr_counts = self.data.setdefault("transition_counts", {})
+        used_ex = self.data.setdefault("used_excerpts", [])
+        used_hl = self.data.setdefault("used_headlines", [])
         treatments_used: list[str] = []
+        motifs_used: list[str] = []
         for ch in plan.get("chapters") or []:
             for sh in ch.get("shots") or []:
                 vb = sh.get("visual_brief") or {}
@@ -71,15 +92,29 @@ class CreativeMemoryStore:
                 if tr_name:
                     t_counts[tr_name] = int(t_counts.get(tr_name, 0)) + 1
                     treatments_used.append(tr_name)
+                motif = str(vb.get("visual_motif") or "")
+                if motif:
+                    m_counts[motif] = int(m_counts.get(motif, 0)) + 1
+                    motifs_used.append(motif)
+                ex_norm = " ".join(str(vb.get("narration_excerpt") or "").lower().split())[:120]
+                if ex_norm and ex_norm not in used_ex:
+                    used_ex.append(ex_norm)
+                hl_norm = " ".join(str(vb.get("headline_text") or "").lower().split())[:64]
+                if hl_norm and hl_norm not in used_hl:
+                    used_hl.append(hl_norm)
                 trans = str((sh.get("transition") or {}).get("type") or "")
                 if trans:
                     tr_counts[trans] = int(tr_counts.get(trans, 0)) + 1
+        # Bound history lists for compact persistent storage
+        self.data["used_excerpts"] = used_ex[-120:]
+        self.data["used_headlines"] = used_hl[-120:]
         self.data.setdefault("episodes", []).append({
             "episode_id": str(plan.get("episode_id") or ""),
             "topic": str(plan.get("topic") or ""),
             "category": str(plan.get("category") or ""),
             "shot_count": len(treatments_used),
             "distinct_treatments": sorted(set(treatments_used)),
+            "distinct_motifs": sorted(set(motifs_used)),
             "recorded_at": datetime.now(timezone.utc).isoformat(),
         })
         self.save()

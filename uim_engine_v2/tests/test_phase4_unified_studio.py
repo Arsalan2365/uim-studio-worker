@@ -255,9 +255,9 @@ class TestPhase4UnifiedStudio(unittest.TestCase):
             out = shorten_semantic_phrase(s, max_chars=56)
             self.assertTrue(out)
             # Every word in output must be a complete word from the source (zero mid-word slicing)
-            src_words = {w.strip(".,;:!?") for w in s.split()}
+            src_words = {w.lower().strip(".,;:!?") for w in s.split()}
             for w in out.split():
-                self.assertIn(w.strip(".,;:!?"), src_words, f"Mid-word cut detected: {w!r} in {out!r}")
+                self.assertIn(w.lower().strip(".,;:!?"), src_words, f"Mid-word cut detected: {w!r} in {out!r}")
             # Must not end in a dangling article/preposition
             self.assertNotIn(out.split()[-1].lower(), {"a", "an", "the", "of", "in", "to", "for", "why", "and"})
 
@@ -319,6 +319,104 @@ class TestPhase4UnifiedStudio(unittest.TestCase):
         for intact in ("What it actually is", "Where the fleet was", "How stable they are"):
             out = _wrap_text(draw, intact, f_small, 900, max_lines=2)
             self.assertEqual(" ".join(out), intact)
+
+    def test_prompt2_motif_originality_text_sanitization_and_anti_repetition(self) -> None:
+        import numpy as np
+        from uim_engine_v2.cinematic.visual_brief_renderer import render_visual_brief_frame
+        from uim_engine_v2.visual_intelligence.visual_brief_director import (
+            VisualBriefDirector,
+            _clean_editorial_text,
+            _extract_key_entities,
+            classify_visual_motif,
+            shorten_semantic_phrase,
+        )
+
+        # 1. Clean editorial sanitizer removes Wikipedia coordinates, BOM, Greek scripts, numeric junk
+        noisy = "35°53′23″N 23°18′28″E\ufeff / \ufeff35.8897°N 23.3078°E\ufeff / 35.8897; 23.3078 Antikythera wreck The Antikythera wreck (Greek: ναυάγιο των Αντικυθήρων) is a shipwreck"
+        cleaned = _clean_editorial_text(noisy)
+        self.assertNotIn("35°53", cleaned)
+        self.assertNotIn("ναυάγιο", cleaned)
+        self.assertNotIn("\ufeff", cleaned)
+        self.assertIn("Antikythera wreck", cleaned)
+
+        # 2. No leading lowercase "why" after filler removal
+        short = shorten_semantic_phrase("Understanding this development helps explain why The Antikythera Mechanism: The Ancient Machine mattered", max_chars=58)
+        self.assertFalse(short.lower().startswith("why "))
+        self.assertTrue(short[0].isupper())
+
+        # 3. Trailing prepositions stripped from entities (Dust Bowl "Migration Across")
+        ents = _extract_key_entities("1930s Dust Bowl Migration Across Oklahoma and California", fallback="Dust Bowl")
+        for ent in ents:
+            self.assertFalse(ent.endswith("Across"), f"Trailing preposition in entity: {ent!r}")
+
+        # 4. Distinct domain-agnostic structural motifs
+        self.assertEqual(classify_visual_motif("The Antikythera mechanism bronze gear train and orrery"), "interlocking_gears")
+        self.assertEqual(classify_visual_motif("How mRNA ribosomes synthesize spike proteins from codons"), "molecular_strand")
+        self.assertEqual(classify_visual_motif("James Webb Space Telescope orbiting Lagrange Point L2 with sunshield"), "orbital_observatory")
+        self.assertEqual(classify_visual_motif("1930s Dust Bowl drought and migration across Oklahoma"), "environmental_terrain")
+
+        # 5. Episode-level anti-repetition prevents identical kinetic quotes & shifts map framing
+        director = VisualBriefDirector()
+        ep = {
+            "topic": "Antikythera Mechanism",
+            "category": "history",
+            "chapters": [
+                {
+                    "title": "Overview",
+                    "shots": [
+                        {"shot_id": "c01_s01", "visual_technique": "editorial_2d", "description": "It could also be used to track the four-year cycle of athletic games."},
+                        {"shot_id": "c01_s02", "visual_technique": "map", "description": "Antikythera is an island in the Aegean Sea near Crete."},
+                    ],
+                },
+                {
+                    "title": "Legacy",
+                    "shots": [
+                        {"shot_id": "c02_s01", "visual_technique": "editorial_2d", "description": "It could also be used to track the four-year cycle of athletic games."},
+                        {"shot_id": "c02_s02", "visual_technique": "map", "description": "Antikythera is an island in the Aegean Sea near Crete."},
+                    ],
+                },
+            ],
+        }
+        director.attach_episode_briefs(ep)
+        b1 = ep["chapters"][0]["shots"][0]["visual_brief"]
+        b2 = ep["chapters"][1]["shots"][0]["visual_brief"]
+        self.assertTrue(b2["excerpt_repeated"])
+        self.assertNotEqual(b2["visual_treatment"], "kinetic_statement")
+        m1 = ep["chapters"][0]["shots"][1]["visual_brief"]
+        m2 = ep["chapters"][1]["shots"][1]["visual_brief"]
+        self.assertNotEqual(m1["camera_framing_variant"], m2["camera_framing_variant"])
+
+        # 6. Structural diversity across rendered exploded_diagram motifs (grayscale edge correlation check)
+        motif_frames = {}
+        for motif, title in (
+            ("interlocking_gears", "Antikythera Gear Train"),
+            ("molecular_strand", "mRNA Ribosome Synthesis"),
+            ("orbital_observatory", "JWST at Lagrange Point L2"),
+        ):
+            img, _ = render_visual_brief_frame(
+                brief={
+                    "visual_treatment": "exploded_diagram",
+                    "visual_motif": motif,
+                    "headline_text": title,
+                    "sub_label": motif.upper(),
+                    "callout_nodes": [f"{title} assembly"],
+                    "key_metrics": [],
+                    "palette": {"bg": [14, 18, 26], "accent": [224, 174, 78], "secondary": [96, 186, 224], "ink": [244, 240, 232]},
+                },
+                width=640,
+                height=360,
+                progress=0.55,
+            )
+            gray = np.asarray(img.convert("L"), dtype=np.float32)
+            # Crop central illustration region (excluding header/right callout box)
+            motif_frames[motif] = gray[70:285, 25:365]
+        # Verify distinct pixel structures across all 3 motifs (not identical diagrams recolored)
+        g_diff_gm = float(np.abs(motif_frames["interlocking_gears"] - motif_frames["molecular_strand"]).mean())
+        g_diff_go = float(np.abs(motif_frames["interlocking_gears"] - motif_frames["orbital_observatory"]).mean())
+        g_diff_mo = float(np.abs(motif_frames["molecular_strand"] - motif_frames["orbital_observatory"]).mean())
+        self.assertGreater(g_diff_gm, 8.0)
+        self.assertGreater(g_diff_go, 8.0)
+        self.assertGreater(g_diff_mo, 8.0)
 
 
 if __name__ == "__main__":

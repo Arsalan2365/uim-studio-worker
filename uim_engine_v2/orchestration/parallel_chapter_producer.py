@@ -165,6 +165,7 @@ def render_chapter_job(
     out_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = out_dir / f"{chapter_id}_checkpoint.json"
     out_mp4 = out_dir / f"{chapter_id}.mp4"
+    part_mp4 = out_dir / f"{chapter_id}.part.mp4"
 
     if not audio_wav.exists():
         raise FileNotFoundError(f"Missing real narration WAV for {chapter_id}: {audio_wav}")
@@ -219,6 +220,8 @@ def render_chapter_job(
     for attempt in range(1, max_retries + 2):
         t0 = time.perf_counter()
         try:
+            if part_mp4.exists():
+                part_mp4.unlink()
             ffmpeg_cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-f", "rawvideo", "-vcodec", "rawvideo",
@@ -230,7 +233,7 @@ def render_chapter_job(
                 "-pix_fmt", "yuv420p", "-r", str(fps),
                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                 "-shortest", "-movflags", "+faststart",
-                str(out_mp4),
+                str(part_mp4),
             ]
             proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
             assert proc.stdin is not None
@@ -381,6 +384,19 @@ def render_chapter_job(
                         "asset_status": f_entry.get("status"),
                         "sha256_verified": bool(f_entry.get("sha256_verified")),
                     })
+            except BaseException:
+                if proc.poll() is None:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    except Exception:
+                        pass
+                if part_mp4.exists():
+                    try:
+                        part_mp4.unlink()
+                    except Exception:
+                        pass
+                raise
             finally:
                 if pool is not None:
                     pool.shutdown(wait=True)
@@ -388,7 +404,15 @@ def render_chapter_job(
             proc.stdin.close()
             rc = proc.wait()
             if rc != 0:
+                if part_mp4.exists():
+                    part_mp4.unlink()
                 raise RuntimeError(f"FFmpeg exited with code {rc}")
+            probe_part = _probe_stream_durations(part_mp4)
+            if not (probe_part.get("has_video") and float(probe_part.get("video_dur") or 0.0) > 0.0):
+                if part_mp4.exists():
+                    part_mp4.unlink()
+                raise RuntimeError(f"Atomic encode validation failed for {chapter_id}.part.mp4")
+            part_mp4.replace(out_mp4)
 
             tail_path = out_dir / f"{chapter_id}_tail.png"
             if last_rendered_img is not None:

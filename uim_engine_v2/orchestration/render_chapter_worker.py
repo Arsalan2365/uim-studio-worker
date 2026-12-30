@@ -109,6 +109,9 @@ def render_single_chapter(
         raise ValueError(f"Chapter {chapter_id} has zero shots in canonical plan")
 
     out_mp4 = out_dir / f"{chapter_id}.mp4"
+    part_mp4 = out_dir / f"{chapter_id}.part.mp4"
+    if part_mp4.exists():
+        part_mp4.unlink()
     ffmpeg_cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-f", "rawvideo", "-vcodec", "rawvideo",
@@ -120,7 +123,7 @@ def render_single_chapter(
         "-pix_fmt", "yuv420p", "-r", str(fps),
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
         "-shortest", "-movflags", "+faststart",
-        str(out_mp4),
+        str(part_mp4),
     ]
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
@@ -182,7 +185,15 @@ def render_single_chapter(
     proc.stdin.close()
     rc = proc.wait()
     if rc != 0:
+        if part_mp4.exists():
+            part_mp4.unlink()
         raise RuntimeError(f"FFmpeg render failed for chapter {chapter_id} with exit code {rc}")
+    probe_part = _probe_stream_durations(part_mp4)
+    if not (probe_part.get("has_video") and float(probe_part.get("video_dur") or 0.0) > 0.0):
+        if part_mp4.exists():
+            part_mp4.unlink()
+        raise RuntimeError(f"Atomic encode validation failed for {chapter_id}.part.mp4")
+    part_mp4.replace(out_mp4)
 
     info = _probe_stream_durations(out_mp4)
     mp4_sha = _sha256_file(out_mp4)

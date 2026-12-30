@@ -80,26 +80,66 @@ _TRAILING_DANGLING_WORDS = {
 }
 
 _LEADING_FILLER_PHRASES = (
+    "in this chapter, we examine",
+    "in this chapter we examine",
     "in this chapter",
     "in this section",
+    "understanding this development helps explain why",
+    "understanding this development helps explain how",
     "understanding this development helps explain",
+    "this development helps explain why",
+    "this development helps explain how",
     "this development helps explain",
     "we examine",
     "its role in the story of",
 )
 
+_LEADING_DANGLING_CONNECTORS = frozenset({"why", "how", "that", "which", "where", "when", "and", "but", "or", "so"})
+
+
+def _clean_editorial_text(text: str) -> str:
+    """Remove raw Wikipedia coordinates, foreign-script parentheticals, BOMs, and noisy prefixes."""
+    s = str(text or "").replace("\ufeff", "").replace("\u200b", "")
+    # Strip DMS/decimal coordinate blocks like "35°53′23″N 23°18′28″E / 35.8897°N 23.3078°E / 35.8897; 23.3078"
+    s = re.sub(
+        r"\b\d{1,3}°(?:\d{1,2}[′'])?(?:\d{1,2}(?:\.\d+)?[″\"])?[NSEW]\b(?:\s*[/;,]?\s*(?:\d{1,3}(?:\.\d+)?°?(?:\d{1,2}[′'])?(?:\d{1,2}(?:\.\d+)?[″\"])?[NSEW]?|\d{1,3}\.\d+))*",
+        " ",
+        s,
+    )
+    # Strip stray slash-number fragments like "/ 35" or "3078°E"
+    s = re.sub(r"\s*/\s*\d+(?:\.\d+)?\b", " ", s)
+    # Strip parenthetical foreign scripts / transliterations containing non-Latin chars (e.g. "(Greek: ναυάγιο των)")
+    s = re.sub(r"\([^)]*[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF][^)]*\)", " ", s)
+    # Strip unmatched trailing parentheticals like "(Greek: ναυάγιο των"
+    s = re.sub(r"\([^)]*[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u4E00-\u9FFF].*$", " ", s)
+    # Collapse leading orphaned numeric artifact before capitalized phrase (e.g. "3078 Antikythera wreck")
+    s = re.sub(r"^\s*\d{3,5}\s+(?=[A-Z])", "", s)
+    # Collapse repeated title echoes like "Antikythera wreck The Antikythera wreck"
+    s = re.sub(r"\b([A-Za-z]+\s+[A-Za-z]+)\s+[Tt]he\s+\1\b", r"The \1", s, flags=re.I)
+    s = re.sub(r"\s+", " ", s).strip(" ,;:-/")
+    return s
+
 
 def shorten_semantic_phrase(text: str, max_chars: int = 58) -> str:
     """Shorten a phrase strictly on complete word boundaries with zero mid-word cuts."""
-    clean = re.sub(r"\s+", " ", str(text or "")).strip(" ,;:-")
+    clean = _clean_editorial_text(text)
     if not clean:
         return ""
-    # Strip verbose meta-lead-ins when shortening callouts
+    stripped_lead = False
     low = clean.lower()
     for lead in _LEADING_FILLER_PHRASES:
         if low.startswith(lead) and len(clean) > len(lead) + 8:
             clean = clean[len(lead):].strip(" ,;:-")
             low = clean.lower()
+            stripped_lead = True
+    if stripped_lead:
+        words = clean.split()
+        while len(words) > 2 and words[0].lower().strip(".,;:") in _LEADING_DANGLING_CONNECTORS:
+            words.pop(0)
+        clean = " ".join(words)
+        if clean and clean[0].islower():
+            clean = clean[0].upper() + clean[1:]
+
     if len(clean) <= max_chars:
         words = clean.split()
         while len(words) > 2 and words[-1].lower().strip(".,;:") in _TRAILING_DANGLING_WORDS:
@@ -124,23 +164,53 @@ def shorten_semantic_phrase(text: str, max_chars: int = 58) -> str:
     return result
 
 
+def classify_visual_motif(text: str, category: str = "") -> str:
+    """Classify the structural visual motif strictly from narration meaning (domain-agnostic)."""
+    low = _clean_editorial_text(text).lower()
+    cat = (category or "").lower()
+    if any(k in low for k in ("ribosome", "mrna", "rna", "dna", "codon", "polypeptide", "protein", "amino acid", "enzyme", "molecule", "helix", "cell", "synthesiz", "spike protein")):
+        return "molecular_strand"
+    if any(k in low for k in ("telescope", "lagrange", "l2", "sunshield", "infrared", "spacecraft", "satellite", "observatory", "jwst", "webb", "deep space", "solar orbit", "halo orbit")):
+        return "orbital_observatory"
+    if any(k in low for k in ("gear", "orrery", "clockwork", "epicyclic", "pinion", "axle", "shaft", "dial", "crank", "bronze", "mechanical", "wheel", "bearing", "tooth")):
+        return "interlocking_gears"
+    if any(k in low for k in ("dust bowl", "drought", "migration", "volcan", "eruption", "caldera", "ash", "climate", "famine", "storm", "erosion", "soil")):
+        return "environmental_terrain"
+    if cat == "science":
+        return "molecular_strand"
+    if cat == "space":
+        return "orbital_observatory"
+    if cat in ("engineering", "history"):
+        return "interlocking_gears" if "mechan" in low or "computer" in low else "stratified_layers"
+    return "stratified_layers"
+
+
 def _extract_key_entities(text: str, fallback: str) -> list[str]:
-    caps = re.findall(r"\b[A-Z][a-zA-Z0-9\-]{2,}(?:\s+[A-Z][a-zA-Z0-9\-]{2,})?\b", text)
+    clean = _clean_editorial_text(text)
+    caps = re.findall(r"\b[A-Z][a-zA-Z0-9\-]{2,}(?:\s+[A-Z][a-zA-Z0-9\-]{2,})?\b", clean)
     stop = {
         "The", "This", "That", "When", "Where", "While", "After", "Before",
         "Because", "However", "Instead", "Across", "Inside", "During", "Within",
         "Since", "Understanding", "Today", "Here", "There", "These", "Those",
-        "Although", "Despite", "Through", "Between", "Around", "Beyond", "How", "Why", "What",
+        "Although", "Despite", "Through", "Between", "Around", "Beyond",
+        "How", "Why", "What", "Into", "Onto", "Over", "Under", "From", "With",
+        "About", "Against", "Without", "Towards", "Toward", "Near", "Along",
+        "In", "On", "At", "To", "For", "By", "Of", "And", "Or", "But",
     }
     out: list[str] = []
     for c in caps:
-        first_tok = c.split()[0]
-        if c in stop or first_tok in stop:
+        toks = c.split()
+        while toks and toks[0] in stop:
+            toks.pop(0)
+        while toks and toks[-1] in stop:
+            toks.pop()
+        cleaned_ent = " ".join(toks).strip()
+        if not cleaned_ent or len(cleaned_ent) < 3:
             continue
-        if c not in out:
-            out.append(c)
+        if cleaned_ent not in out:
+            out.append(cleaned_ent)
     if not out and fallback:
-        out.append(fallback)
+        out.append(_clean_editorial_text(fallback) or fallback)
     return out[:4]
 
 
@@ -184,8 +254,11 @@ class VisualBriefDirector:
         chapter_title: str,
         recent_treatments: list[str],
         has_verified_plate: bool = False,
+        used_excerpts: set[str] | None = None,
+        framing_counter: dict[str, int] | None = None,
     ) -> dict[str, Any]:
-        text = str(shot.get("description") or "").strip()
+        raw_text = str(shot.get("description") or "").strip()
+        text = _clean_editorial_text(raw_text) or raw_text
         technique = str(shot.get("visual_technique") or "editorial_2d")
         mode = classify_narrative_mode(text, visual_technique=technique, category=category)
         candidates = list(_MODE_TO_TREATMENT_CANDIDATES.get(mode, ("atmospheric_scene_plate", "exploded_diagram")))
@@ -195,6 +268,12 @@ class VisualBriefDirector:
         prev1 = recent_treatments[-1] if recent_treatments else ""
         prev2 = recent_treatments[-2] if len(recent_treatments) >= 2 else ""
 
+        norm_excerpt = " ".join(text.lower().split())[:120]
+        excerpt_repeated = bool(
+            (used_excerpts is not None and norm_excerpt in used_excerpts)
+            or (self.memory is not None and self.memory.has_recent_excerpt(norm_excerpt))
+        )
+
         chosen = candidates[0]
         if technique == "map":
             chosen = "real_geo_map"
@@ -203,6 +282,9 @@ class VisualBriefDirector:
         else:
             for cand in candidates:
                 if cand == "archival_plate_composite" and not has_verified_plate:
+                    continue
+                # Never reuse the exact same kinetic quote card for a repeated excerpt
+                if cand == "kinetic_statement" and excerpt_repeated:
                     continue
                 if cand != prev1 and not (cand == prev2 and cand in overused):
                     chosen = cand
@@ -246,6 +328,15 @@ class VisualBriefDirector:
             callout_nodes = [shorten_semantic_phrase(text or topic, max_chars=64) or topic]
 
         require_verified_asset = bool(chosen == "archival_plate_composite")
+        motif = classify_visual_motif(f"{topic} {chapter_title} {text}", category=category)
+        if framing_counter is not None:
+            framing_variant = framing_counter.get(chosen, 0)
+            framing_counter[chosen] = framing_variant + 1
+        else:
+            framing_variant = 0
+        # Contextualize repeated headlines with chapter title so cross-chapter cards stay distinct
+        if excerpt_repeated and chapter_title and chapter_title.lower() not in headline.lower():
+            sub_label = shorten_semantic_phrase(f"{chapter_title.upper()} · {sub_label}", max_chars=48)
 
         return {
             "schema": self.SCHEMA,
@@ -254,7 +345,10 @@ class VisualBriefDirector:
             "category": category,
             "narrative_mode": mode,
             "visual_treatment": chosen,
-            "visual_thesis": f"Illustrate '{headline}' ({mode.replace('_', ' ')}) aligned with narration.",
+            "visual_motif": motif,
+            "camera_framing_variant": framing_variant,
+            "excerpt_repeated": excerpt_repeated,
+            "visual_thesis": f"Illustrate '{headline}' ({mode.replace('_', ' ')}, motif={motif}) aligned with narration.",
             "primary_subject": entities[0] if entities else (chapter_title or topic),
             "secondary_entities": entities[1:],
             "key_metrics": metrics,
@@ -272,6 +366,8 @@ class VisualBriefDirector:
         topic = str(plan.get("topic") or "Documentary")
         category = str(plan.get("category") or "history")
         recent: list[str] = []
+        used_excerpts: set[str] = set()
+        framing_counter: dict[str, int] = {}
         for ch in plan.get("chapters") or []:
             ch_title = str(ch.get("title") or ch.get("chapter_id") or topic)
             for sh in ch.get("shots") or []:
@@ -283,7 +379,12 @@ class VisualBriefDirector:
                     chapter_title=ch_title,
                     recent_treatments=recent,
                     has_verified_plate=has_plate,
+                    used_excerpts=used_excerpts,
+                    framing_counter=framing_counter,
                 )
                 sh["visual_brief"] = brief
                 recent.append(brief["visual_treatment"])
+                ex_norm = " ".join(str(brief.get("narration_excerpt") or "").lower().split())[:120]
+                if ex_norm:
+                    used_excerpts.add(ex_norm)
         return plan

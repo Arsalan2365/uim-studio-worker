@@ -284,6 +284,226 @@ def _render_archival_plate_composite(
     return Image.alpha_composite(base, ov).convert("RGB")
 
 
+def _draw_meshing_gear(
+    od: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    pitch_r: float,
+    num_teeth: int,
+    angle: float,
+    fill_rgb: tuple[int, int, int],
+    outline_rgb: tuple[int, int, int],
+    ink_rgb: tuple[int, int, int],
+    tooth_depth: float = 9.0,
+) -> None:
+    """Draw a physically proportional toothed gear centered at (cx, cy)."""
+    pts: list[tuple[float, float]] = []
+    outer_r = pitch_r + tooth_depth * 0.52
+    root_r = max(8.0, pitch_r - tooth_depth * 0.48)
+    step = (2.0 * math.pi) / max(6, num_teeth)
+    for i in range(num_teeth):
+        a0 = angle + i * step
+        a1 = a0 + step * 0.22
+        a2 = a0 + step * 0.32
+        a3 = a0 + step * 0.62
+        a4 = a0 + step * 0.72
+        for a, rr in ((a0, root_r), (a1, root_r), (a2, outer_r), (a3, outer_r), (a4, root_r)):
+            pts.append((cx + math.cos(a) * rr, cy + math.sin(a) * rr))
+    od.polygon(pts, fill=(*fill_rgb, 68), outline=(*outline_rgb, 235))
+    od.ellipse([(cx - pitch_r, cy - pitch_r), (cx + pitch_r, cy + pitch_r)], outline=(*outline_rgb, 110), width=1)
+    inner_hub = max(10.0, pitch_r * 0.26)
+    n_spokes = 5 if num_teeth >= 18 else 4
+    for si in range(n_spokes):
+        sa = angle + si * (2.0 * math.pi / n_spokes)
+        od.line(
+            [(cx + math.cos(sa) * inner_hub, cy + math.sin(sa) * inner_hub),
+             (cx + math.cos(sa) * (root_r * 0.88), cy + math.sin(sa) * (root_r * 0.88))],
+            fill=(*outline_rgb, 200),
+            width=max(2, int(pitch_r * 0.06)),
+        )
+    od.ellipse([(cx - inner_hub, cy - inner_hub), (cx + inner_hub, cy + inner_hub)], fill=(*fill_rgb, 195), outline=(*ink_rgb, 255), width=2)
+    bore = max(4.0, inner_hub * 0.42)
+    od.ellipse([(cx - bore, cy - bore), (cx + bore, cy + bore)], fill=(14, 16, 22, 240), outline=(*ink_rgb, 180), width=1)
+
+
+def _draw_interlocking_gears_motif(
+    od: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    max_r: float,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+    seed: int,
+) -> None:
+    """Physically meshing epicyclic gear train (exact pitch-circle contact + inverse angular ratios)."""
+    base_angle = p * math.pi * 1.15 + seed * 0.12
+    n_main, n_pinion, n_aux = 24, 12, 16
+    module = max(4.0, max_r / 20.0)
+    r_main = (n_main * module) * 0.5
+    r_pin = (n_pinion * module) * 0.5
+    r_aux = (n_aux * module) * 0.5
+
+    x_main, y_main = cx - r_main * 0.28, cy + r_main * 0.05
+    a_pin = -0.58 + 0.04 * math.sin(p * math.pi)
+    dist_mp = r_main + r_pin + module * 0.12
+    x_pin, y_pin = x_main + math.cos(a_pin) * dist_mp, y_main + math.sin(a_pin) * dist_mp
+
+    a_aux = 1.92
+    dist_ma = r_main + r_aux + module * 0.12
+    x_aux, y_aux = x_main + math.cos(a_aux) * dist_ma, y_main + math.sin(a_aux) * dist_ma
+
+    outer_ring = r_main * 1.48
+    od.ellipse([(x_main - outer_ring, y_main - outer_ring), (x_main + outer_ring, y_main + outer_ring)], outline=(*ink, 55), width=2)
+    od.line([(x_main - outer_ring - 16, y_main), (x_main + outer_ring + 16, y_main)], fill=(*ink, 45), width=1)
+    od.line([(x_main, y_main - outer_ring - 16), (x_main, y_main + outer_ring + 16)], fill=(*ink, 45), width=1)
+
+    _draw_meshing_gear(od, x_main, y_main, r_main, n_main, base_angle, accent, accent, ink, tooth_depth=module * 1.85)
+    _draw_meshing_gear(od, x_pin, y_pin, r_pin, n_pinion, -base_angle * (n_main / n_pinion) + math.pi / n_pinion, secondary, secondary, ink, tooth_depth=module * 1.85)
+    _draw_meshing_gear(od, x_aux, y_aux, r_aux, n_aux, -base_angle * (n_main / n_aux) + math.pi / n_aux, accent, secondary, ink, tooth_depth=module * 1.85)
+
+    od.line([(x_main, y_main), (x_pin, y_pin)], fill=(*ink, 120), width=3)
+    od.line([(x_main, y_main), (x_aux, y_aux)], fill=(*ink, 120), width=3)
+
+
+def _draw_molecular_strand_motif(
+    od: ImageDraw.ImageDraw,
+    x0: int,
+    x1: int,
+    cy: int,
+    body_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+    seed: int,
+) -> None:
+    """Animated mRNA nucleotide ribbon, translating two-subunit ribosome, docking tRNA, and folding polypeptide."""
+    span = max(120, x1 - x0)
+    n_bases = 28
+    base_colors = [accent, secondary, (132, 224, 174), (242, 168, 122)]
+    strand_pts: list[tuple[float, float]] = []
+    for i in range(n_bases + 1):
+        frac = i / float(n_bases)
+        bx = x0 + frac * span
+        by = cy + math.sin(frac * math.pi * 2.5 + p * math.pi * 0.9 + seed * 0.1) * (body_h * 0.08)
+        strand_pts.append((bx, by))
+    for i in range(len(strand_pts) - 1):
+        od.line([strand_pts[i], strand_pts[i + 1]], fill=(*ink, 220), width=5)
+        bx, by = strand_pts[i]
+        bc = base_colors[i % len(base_colors)]
+        tick_h = 22 if (i % 3 == 0) else 14
+        od.line([(bx, by - tick_h), (bx, by)], fill=(*bc, 235), width=4)
+        od.ellipse([(bx - 3, by - tick_h - 3), (bx + 3, by - tick_h + 3)], fill=(*bc, 255))
+
+    ribo_frac = 0.24 + 0.52 * p
+    ribo_idx = min(len(strand_pts) - 1, int(ribo_frac * n_bases))
+    rx, ry = strand_pts[ribo_idx]
+    lw, lh = span * 0.22, body_h * 0.20
+    sw, sh = span * 0.17, body_h * 0.12
+    od.rounded_rectangle([(rx - lw / 2, ry - lh - 6), (rx + lw / 2, ry + 8)], radius=int(lh * 0.45), fill=(*accent, 88), outline=(*accent, 245), width=4)
+    od.rounded_rectangle([(rx - sw / 2, ry + 4), (rx + sw / 2, ry + sh + 12)], radius=int(sh * 0.45), fill=(*secondary, 88), outline=(*secondary, 245), width=4)
+
+    t_off = math.sin(p * math.pi * 4.0) * 10
+    tx, ty = rx, ry + sh + 42 + t_off
+    od.line([(tx, ty), (rx, ry + 10)], fill=(*secondary, 230), width=4)
+    od.polygon([(tx - 16, ty + 14), (tx + 16, ty + 14), (tx, ty - 14)], fill=(*secondary, 160), outline=(*ink, 235))
+
+    n_aa = max(4, int(5 + 9 * p))
+    prev_aa: tuple[float, float] | None = None
+    for ai in range(n_aa):
+        ax = rx + math.sin(ai * 1.15 + p * 2.2) * (24 + ai * 3.5)
+        ay = (ry - lh - 18) - ai * (body_h * 0.032)
+        if prev_aa is not None:
+            od.line([prev_aa, (ax, ay)], fill=(*ink, 195), width=3)
+        aac = base_colors[ai % len(base_colors)]
+        r_bead = 8 if ai == n_aa - 1 else 6
+        od.ellipse([(ax - r_bead, ay - r_bead), (ax + r_bead, ay + r_bead)], fill=(*aac, 240), outline=(*ink, 255), width=2)
+        prev_aa = (ax, ay)
+
+
+def _draw_orbital_observatory_motif(
+    od: ImageDraw.ImageDraw,
+    x0: int,
+    x1: int,
+    cy: int,
+    body_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Sun-Earth-L2 geometry with halo orbit, 5-layer sunshield, and hexagonal segmented primary mirror."""
+    span = max(160, x1 - x0)
+    sun_x = x0 + int(span * 0.12)
+    earth_x = x0 + int(span * 0.40)
+    l2_x = x0 + int(span * 0.72)
+
+    od.line([(sun_x, cy), (l2_x + int(span * 0.20), cy)], fill=(*ink, 85), width=2)
+
+    r_sun = max(24, int(body_h * 0.11))
+    for k in range(3, 0, -1):
+        rr = r_sun + k * 14
+        od.ellipse([(sun_x - rr, cy - rr), (sun_x + rr, cy + rr)], fill=(252, 196, 86, 26 * (4 - k)))
+    od.ellipse([(sun_x - r_sun, cy - r_sun), (sun_x + r_sun, cy + r_sun)], fill=(255, 208, 102, 245), outline=(255, 236, 178, 255), width=3)
+
+    r_earth = max(14, int(body_h * 0.055))
+    od.ellipse([(earth_x - r_earth, cy - r_earth), (earth_x + r_earth, cy + r_earth)], fill=(72, 148, 224, 245), outline=(*ink, 220), width=2)
+
+    hrx, hry = max(28, int(span * 0.14)), max(48, int(body_h * 0.24))
+    od.ellipse([(l2_x - hrx, cy - hry), (l2_x + hrx, cy + hry)], outline=(*accent, 130), width=2)
+
+    theta = -0.6 + p * 1.45
+    tx = l2_x + math.cos(theta) * hrx * 0.22
+    ty = cy + math.sin(theta) * hry * 0.28
+
+    for layer in range(5):
+        off_x = -26 - layer * 5
+        pts = [(tx + off_x, ty - 52 + layer * 2), (tx + off_x + 14, ty), (tx + off_x, ty + 52 - layer * 2), (tx + off_x - 10, ty)]
+        od.polygon(pts, fill=(190, 210, 235, 70 + layer * 20), outline=(*secondary, 195))
+
+    hx_r = max(9.0, body_h * 0.032)
+    hex_centers = [(0, 0)]
+    for hi in range(6):
+        ha = hi * math.pi / 3.0
+        hex_centers.append((math.cos(ha) * hx_r * 1.72, math.sin(ha) * hx_r * 1.72))
+    mx, my = tx + 24, ty
+    for dx, dy in hex_centers:
+        hpts = [
+            (mx + dx + math.cos(a) * hx_r, my + dy + math.sin(a) * hx_r)
+            for a in (k * math.pi / 3.0 + math.pi / 6.0 for k in range(6))
+        ]
+        od.polygon(hpts, fill=(242, 196, 84, 210), outline=(255, 240, 185, 245))
+
+
+def _draw_stratified_layers_motif(
+    od: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    span_w: int,
+    body_h: int,
+    p: float,
+    accent: tuple[int, int, int],
+    secondary: tuple[int, int, int],
+    ink: tuple[int, int, int],
+) -> None:
+    """Isometric exploded cutaway layers separating smoothly along a vertical axis."""
+    n_layers = 4
+    spread = int(body_h * (0.11 + 0.06 * math.sin(p * math.pi)))
+    half_w = int(span_w * 0.40)
+    half_d = int(body_h * 0.085)
+    for li in range(n_layers):
+        ly = cy + (li - (n_layers - 1) / 2.0) * spread
+        col = accent if li == 0 else (secondary if li % 2 == 1 else (142, 168, 196))
+        pts = [(cx, ly - half_d), (cx + half_w, ly), (cx, ly + half_d), (cx - half_w, ly)]
+        od.polygon(pts, fill=(*col, 72), outline=(*col, 235))
+        rim = 8
+        od.polygon([(cx - half_w, ly), (cx, ly + half_d), (cx, ly + half_d + rim), (cx - half_w, ly + rim)], fill=(*col, 130))
+        od.polygon([(cx, ly + half_d), (cx + half_w, ly), (cx + half_w, ly + rim), (cx, ly + half_d + rim)], fill=(*col, 100))
+    od.line([(cx, cy - spread * 2.1), (cx, cy + spread * 2.1)], fill=(*ink, 110), width=2)
+
+
 def render_visual_brief_frame(
     *,
     brief: dict[str, Any],
@@ -311,6 +531,7 @@ def render_visual_brief_frame(
 
     if treatment == "real_geo_map":
         try:
+            f_var = int(brief.get("camera_framing_variant") or 0)
             img, _ = render_real_geo_map_frame(
                 width=width,
                 height=height,
@@ -321,6 +542,12 @@ def render_visual_brief_frame(
                 cache_dir=geo_cache_dir,
                 allow_network=allow_geo_network,
             )
+            if f_var > 0:
+                zoom = 1.08 + 0.06 * (f_var % 2)
+                cw, ch = img.width / zoom, img.height / zoom
+                dx = (img.width - cw) * (0.25 if f_var % 2 == 1 else 0.72)
+                dy = (img.height - ch) * (0.35 if f_var % 2 == 1 else 0.58)
+                img = img.crop((dx, dy, dx + cw, dy + ch)).resize((width, height), Image.Resampling.BICUBIC)
             return img, "geo_map_engine"
         except GeoDataUnavailableError as exc:
             raise UnresolvedVisualIntentError(str(exc)) from exc
@@ -361,29 +588,22 @@ def render_visual_brief_frame(
     pad_x = int(width * 0.05)
 
     if treatment == "exploded_diagram":
-        # Left/center animated mechanical/structural concentric schematic + right callout stack
-        cx = int(width * 0.34)
+        cx = int(width * 0.32)
         cy = body_top + int(body_h * 0.50)
         max_r = int(min(width * 0.22, body_h * 0.44))
         angle = p * math.pi * 0.75
+        motif = str(brief.get("visual_motif") or "stratified_layers")
+        left_x = pad_x + 12
+        right_x = int(width * 0.56)
 
-        for ring_i, frac in enumerate((1.0, 0.74, 0.50, 0.26)):
-            r = int(max_r * frac)
-            col = accent if ring_i % 2 == 0 else secondary
-            od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], outline=(*col, 210 - ring_i * 25), width=4 if ring_i == 0 else 3)
-            # Rotating radial teeth / structural ticks
-            ticks = 18 - ring_i * 3
-            rot = angle * (1.0 if ring_i % 2 == 0 else -1.35)
-            for ti in range(ticks):
-                a = rot + (2.0 * math.pi * ti / max(1, ticks))
-                x1, y1 = cx + math.cos(a) * (r - 10), cy + math.sin(a) * (r - 10)
-                x2, y2 = cx + math.cos(a) * (r + 12), cy + math.sin(a) * (r + 12)
-                od.line([(x1, y1), (x2, y2)], fill=(*col, 225), width=3)
-
-        # Crosshair & core hub
-        od.line([(cx - max_r - 24, cy), (cx + max_r + 24, cy)], fill=(*ink, 70), width=1)
-        od.line([(cx, cy - max_r - 24), (cx, cy + max_r + 24)], fill=(*ink, 70), width=1)
-        od.ellipse([(cx - 16, cy - 16), (cx + 16, cy + 16)], fill=(*accent, 235), outline=(*ink, 255), width=2)
+        if motif == "molecular_strand":
+            _draw_molecular_strand_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink, seed)
+        elif motif == "orbital_observatory":
+            _draw_orbital_observatory_motif(od, left_x, right_x, cy, body_h, p, accent, secondary, ink)
+        elif motif == "interlocking_gears":
+            _draw_interlocking_gears_motif(od, cx, cy, max_r, p, accent, secondary, ink, seed)
+        else:
+            _draw_stratified_layers_motif(od, cx, cy, right_x - left_x, body_h, p, accent, secondary, ink)
 
         # Animated callout cards on the right with leader lines
         card_x = int(width * 0.61)
@@ -476,27 +696,48 @@ def render_visual_brief_frame(
                 od.text((box[0] + 24, by + 52 + li * 28), ln, font=bf, fill=(*ink, 235))
 
     elif treatment == "cause_effect_flow":
-        n_stages = max(3, min(4, len(nodes)))
+        distinct_nodes = [n for n in nodes if n and n.strip()]
+        if len(distinct_nodes) < 2:
+            raw_parts = [
+                shorten_semantic_phrase(c, 58)
+                for c in re.split(r"[,;]+|\s+(?:and|which|because|to|while)\s+", str(brief.get("narration_excerpt") or ""))
+                if len(c.strip()) >= 14
+            ]
+            for rp in raw_parts:
+                if rp and rp not in distinct_nodes:
+                    distinct_nodes.append(rp)
+                if len(distinct_nodes) >= 3:
+                    break
+        if len(distinct_nodes) < 2:
+            distinct_nodes = [headline, shorten_semantic_phrase(str(brief.get("sub_label") or "Context"), 48)]
+        n_stages = max(2, min(4, len(distinct_nodes)))
         stage_gap = 46
         total_w = width - 2 * pad_x
         sw = (total_w - stage_gap * (n_stages - 1)) // n_stages
         sh = int(body_h * 0.62)
         sy = body_top + (body_h - sh) // 2
+        active_idx = min(n_stages - 1, int(p * n_stages))
         for i in range(n_stages):
-            active = p >= (i / max(1, n_stages)) * 0.7
-            col = accent if i == n_stages - 1 else (secondary if active else (110, 124, 144))
+            is_cur = (i == active_idx)
+            is_done = (i < active_idx)
+            col = accent if (is_cur or (i == n_stages - 1 and is_done)) else (secondary if is_done else (110, 124, 144))
             sx = pad_x + i * (sw + stage_gap)
-            od.rounded_rectangle([(sx, sy), (sx + sw, sy + sh)], radius=12, fill=(18, 24, 34, 230), outline=(*col, 235), width=3)
+            od.rounded_rectangle([(sx, sy), (sx + sw, sy + sh)], radius=12, fill=(18, 24, 34, 232 if is_cur else 218), outline=(*col, 245 if is_cur else 210), width=4 if is_cur else 2)
+            bar_frac = 1.0 if is_done else (max(0.08, (p * n_stages) - i) if is_cur else 0.08)
+            od.rectangle([(sx + 18, sy + sh - 18), (sx + 18 + int((sw - 36) * bar_frac), sy + sh - 12)], fill=(*col, 235))
             od.text((sx + 18, sy + 18), f"STAGE 0{i + 1}", font=_font(16, mono=True), fill=(*col, 255))
             bf = _font(max(17, int(height * 0.021)), bold=True)
-            txt = nodes[i] if i < len(nodes) else headline
+            txt = distinct_nodes[i]
             for li, ln in enumerate(_wrap_text(od, txt, bf, sw - 36, max_lines=4)):
-                od.text((sx + 18, sy + 56 + li * 30), ln, font=bf, fill=(*ink, 245))
+                od.text((sx + 18, sy + 56 + li * 30), ln, font=bf, fill=(*ink, 250 if is_cur else 225))
             if i < n_stages - 1:
                 ax0, ay0 = sx + sw + 6, sy + sh // 2
                 ax1 = sx + sw + stage_gap - 6
-                od.line([(ax0, ay0), (ax1, ay0)], fill=(*accent, 235), width=5)
+                od.line([(ax0, ay0), (ax1, ay0)], fill=(*accent, 210), width=5)
                 od.polygon([(ax1, ay0), (ax1 - 14, ay0 - 10), (ax1 - 14, ay0 + 10)], fill=(*accent, 245))
+                pulse_t = (p * 3.0 + i * 0.35) % 1.0
+                px = ax0 + (ax1 - ax0 - 10) * pulse_t
+                od.ellipse([(px - 5, ay0 - 5), (px + 5, ay0 + 5)], fill=(*ink, 255))
 
     elif treatment == "scale_comparison_graphic":
         # Animated proportional scale rings / orbital comparison
@@ -508,7 +749,9 @@ def render_visual_brief_frame(
             col = accent if i == 2 else secondary
             od.ellipse([(cx - r, cy - r), (cx + r, cy + r)], fill=(*col, 58), outline=(*col, 235), width=4)
             od.ellipse([(cx - r // 2, cy - r // 2), (cx + r // 2, cy + r // 2)], outline=(*ink, 90), width=2)
-            lbl = metrics[i] if i < len(metrics) else (shorten_semantic_phrase(nodes[i], 20) if i < len(nodes) else f"SCALE {i + 1}")
+            sec_ents = list(brief.get("secondary_entities") or [])
+            fallback_pool = [shorten_semantic_phrase(x, 22) for x in (nodes + sec_ents + [str(brief.get("primary_subject") or ""), str(brief.get("sub_label") or "")]) if x]
+            lbl = metrics[i] if i < len(metrics) else (fallback_pool[i % len(fallback_pool)] if fallback_pool else headline)
             lf = _fit_font(od, lbl, max(120, r * 2 - 20), start_size=26, min_size=15, bold=True)
             tb = od.textbbox((0, 0), lbl, font=lf)
             od.text((cx - (tb[2] - tb[0]) // 2, cy - (tb[3] - tb[1]) // 2), lbl, font=lf, fill=(*ink, 255))
@@ -550,14 +793,28 @@ def render_visual_brief_frame(
         by0 = body_top + int(body_h * 0.14)
         by1 = safe_bottom - int(body_h * 0.12)
         od.rounded_rectangle([(box_m, by0), (width - box_m, by1)], radius=16, fill=(14, 18, 28, 215), outline=(*accent, 220), width=3)
-        bar_h = int((by1 - by0 - 48) * min(1.0, 0.2 + 0.8 * p))
+        bar_h = int((by1 - by0 - 48) * min(1.0, 0.18 + 0.82 * p))
         od.rectangle([(box_m + 28, by0 + 24), (box_m + 38, by0 + 24 + bar_h)], fill=(*accent, 245))
+        rail_l, rail_r = box_m + 64, width - box_m - 64
+        rail_y = by1 - 28
+        od.line([(rail_l, rail_y), (rail_r, rail_y)], fill=(*ink, 65), width=3)
+        od.line([(rail_l, rail_y), (rail_l + int((rail_r - rail_l) * p), rail_y)], fill=(*accent, 240), width=4)
+        rcx, rcy = width - box_m - 44, by0 + 44
+        r_ang = p * math.pi * 2.0
+        od.ellipse([(rcx - 14, rcy - 14), (rcx + 14, rcy + 14)], outline=(*accent, 165), width=2)
+        od.line([(rcx, rcy), (rcx + math.cos(r_ang) * 12, rcy + math.sin(r_ang) * 12)], fill=(*accent, 245), width=2)
+
         stmt = str(brief.get("narration_excerpt") or headline)
         stmt = shorten_semantic_phrase(stmt, max_chars=148)
         sf = _font(max(26, int(height * 0.036)), bold=True, serif=True)
         lines = _wrap_text(od, stmt, sf, width - 2 * box_m - 120, max_lines=4)
+        active_line = min(max(0, len(lines) - 1), int(p * len(lines))) if lines else 0
         for li, ln in enumerate(lines):
-            od.text((box_m + 64, by0 + 46 + li * int(height * 0.052)), ln, font=sf, fill=(*ink, 255))
+            ly = by0 + 46 + li * int(height * 0.052)
+            if li == active_line:
+                ltb = od.textbbox((box_m + 64, ly), ln, font=sf)
+                od.rectangle([(ltb[0] - 6, ltb[3] + 2), (ltb[0] + int((ltb[2] - ltb[0] + 6) * min(1.0, ((p * max(1, len(lines))) - li) + 0.15)), ltb[3] + 5)], fill=(*accent, 210))
+            od.text((box_m + 64, ly), ln, font=sf, fill=(*ink, 255 if li == active_line else 218))
 
     else:
         # atmospheric_scene_plate (default bespoke layered editorial plate, optionally embedding verified plate)
