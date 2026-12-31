@@ -459,6 +459,7 @@ jobs:
       - name: Assemble final documentary and write recursive deterministic FINAL_SHA256SUMS.txt
         env:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
