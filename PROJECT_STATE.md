@@ -1,7 +1,7 @@
 # UniverseInMinute Studio — Production Integration State
 
 Last updated: 2026-12-31
-Status: integration in progress; not production-complete.
+Status: canonical dispatch + output publication integration merged; end-to-end documentary run still pending.
 
 ## Accepted production goal
 A topic-agnostic documentary system: topic + duration + aspect ratio -> grounded research -> script and evidence review -> visual direction and storyboard -> narration/TTS -> semantically faithful cinematic rendering -> continuity and anti-slideshow QA -> repair/re-render -> assembled MP4 and project assets.
@@ -25,8 +25,15 @@ A topic-agnostic documentary system: topic + duration + aspect ratio -> grounded
 - Vercel project: universeinminute-studio, domain universeinminute-studio.vercel.app.
 - The current Vercel API start_60min path dispatches uim_vintage_matrix.yml, not uim_canonical_drive_runner.yml. Its status path polls the vintage workflow and legacy Drive job folders. Therefore the canonical worker workflow is not yet the complete UI-backed production path.
 
-## Current integration branch
-feat/unified-studio-production-integration
+## Merged integration commits
+- Worker main: b002e200e4db311559390c4cc6d18934705ef291 (canonical workflow job correlation and Drive output publication).
+- Web main: 356884752c7bdc44b9da7157aeb6e63a3a942088 (Studio dispatch/status now target canonical workflow).
+- Vercel production deployment for web commit: dpl_C3wNNgV2yKo139x9feFkY83qBT1o, READY.
+
+## Remaining verification
+- No end-to-end canonical produce run has yet been executed through the live Studio UI.
+- Verify that the configured GOOGLE_DRIVE_CREDENTIALS can create/upload into the canonical Drive folder; the workflow now publishes the MP4 and status.json there, but this write path is not yet runtime-proven.
+- Confirm exact workflow-run correlation and UI retrieval using a short smoke documentary before claiming production integration complete.
 
 ## Completion definition
 Do not mark complete until the Vercel UI submits a canonical production job, the worker runs the canonical engine, progress and errors are surfaced against that exact job, and the final MP4 plus associated assets are retrievable in the UI. Validate with at least two meaningfully different domains and report actual duration, resolution, FPS, audio, semantic QA, continuity QA, slideshow-risk, and render timing. Unit tests and healthcheck alone are insufficient.
