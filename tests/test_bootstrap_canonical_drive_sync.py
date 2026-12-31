@@ -282,5 +282,87 @@ class TestBootstrapCanonicalDriveSync(unittest.TestCase):
             self.assertTrue(res.used_explicit_file_ids)
 
 
+    def test_07_workflow_cloudflare_secret_scoping_and_no_telegram(self) -> None:
+        wf_path = REPO_ROOT / ".github" / "workflows" / "uim_canonical_drive_runner.yml"
+        wf_text = wf_path.read_text(encoding="utf-8")
+        self.assertNotIn("TELEGRAM", wf_text.upper())
+        self.assertIn("1ZBjPIRDWwTP68ImLxmmfs_Bwn874yVuL", wf_text)
+        self.assertIn("f678a5b438242f0f1e03c01aef14fc934a8cc914725ffc597ff62c097d58aa1b", wf_text)
+
+        steps: list[tuple[str, str]] = []
+        current_name = None
+        current_lines: list[str] = []
+        for line in wf_text.splitlines():
+            if line.startswith("      - name: "):
+                if current_name is not None:
+                    steps.append((current_name, chr(10).join(current_lines)))
+                current_name = line[len("      - name: "):].strip()
+                current_lines = [line]
+            elif current_name is not None:
+                current_lines.append(line)
+        if current_name is not None:
+            steps.append((current_name, chr(10).join(current_lines)))
+
+        expected_cf_steps = {
+            "Run canonical healthcheck",
+            "Build canonical documentary plan inside single bundle directory",
+            "Render chapter with isolated fresh retry dirs and atomic promotion",
+            "Assemble final documentary and write recursive deterministic FINAL_SHA256SUMS.txt",
+        }
+        pre_sync_steps = {
+            "Checkout worker repo (trusted bootstrap/ only; no uim_engine_v2 required)",
+            "Verify trusted bootstrap self-integrity before import",
+            "Run portable bootstrap & manifest unit tests",
+            "Verify pre-baked GHCR runner and record environment",
+            "Deterministic canonical source sync via verified bootstrap module",
+        }
+        seen_cf_steps: set[str] = set()
+        for name, body in steps:
+            has_acct = "secrets.CLOUDFLARE_ACCOUNT_ID" in body
+            has_tok = "secrets.CLOUDFLARE_API_TOKEN" in body
+            if name in expected_cf_steps:
+                self.assertTrue(has_acct, f"Missing CLOUDFLARE_ACCOUNT_ID in step: {name}")
+                self.assertTrue(has_tok, f"Missing CLOUDFLARE_API_TOKEN in step: {name}")
+                seen_cf_steps.add(name)
+            else:
+                self.assertFalse(has_acct, f"Unexpected CLOUDFLARE_ACCOUNT_ID in step: {name}")
+                self.assertFalse(has_tok, f"Unexpected CLOUDFLARE_API_TOKEN in step: {name}")
+            if name in pre_sync_steps:
+                self.assertFalse(has_acct or has_tok, f"Pre-sync/sync step leaked Cloudflare secret: {name}")
+        self.assertEqual(seen_cf_steps, expected_cf_steps)
+
+    def test_08_healthcheck_cloudflare_diagnostic_no_secret_leak(self) -> None:
+        import contextlib, io, textwrap
+        wf_path = REPO_ROOT / ".github" / "workflows" / "uim_canonical_drive_runner.yml"
+        wf_text = wf_path.read_text(encoding="utf-8")
+        marker = "          python - <<'PYEOF'"
+        start = wf_text.find("      - name: Run canonical healthcheck")
+        self.assertGreaterEqual(start, 0)
+        py_start = wf_text.find(marker, start)
+        self.assertGreaterEqual(py_start, 0)
+        code_start = wf_text.find("          import json, pathlib", py_start)
+        code_end = wf_text.find("          PYEOF", code_start)
+        snippet = textwrap.dedent(wf_text[code_start:code_end])
+
+        cases = [
+            ({"CLOUDFLARE_ACCOUNT_ID": True, "CLOUDFLARE_API_TOKEN": True}, "[CLOUDFLARE CREDS OK]", "CLOUDFLARE_ACCOUNT_ID=present CLOUDFLARE_API_TOKEN=present"),
+            ({"CLOUDFLARE_ACCOUNT_ID": False, "CLOUDFLARE_API_TOKEN": False}, "::warning::[CLOUDFLARE CREDS MISSING]", "CLOUDFLARE_ACCOUNT_ID=missing CLOUDFLARE_API_TOKEN=missing"),
+            ({"CLOUDFLARE_ACCOUNT_ID": True, "CLOUDFLARE_API_TOKEN": False}, "::warning::[CLOUDFLARE CREDS MISSING]", "CLOUDFLARE_ACCOUNT_ID=present CLOUDFLARE_API_TOKEN=missing"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            hc_file = pathlib.Path(tmp) / "uim_healthcheck.json"
+            patched = snippet.replace("/tmp/uim_healthcheck.json", str(hc_file))
+            for env_present, expected_tag, expected_detail in cases:
+                hc_file.write_text(json.dumps({"env_present": env_present}), encoding="utf-8")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    exec(compile(patched, "<healthcheck_diag>", "exec"), {})
+                out = buf.getvalue()
+                self.assertIn(expected_tag, out)
+                self.assertIn(expected_detail, out)
+                self.assertNotIn("SECRET_FAKE_ACCT_987", out)
+                self.assertNotIn("SECRET_FAKE_TOK_654", out)
+
+
 if __name__ == "__main__":
     unittest.main()
