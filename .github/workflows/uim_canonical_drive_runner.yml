@@ -252,6 +252,16 @@ jobs:
           )
           PYEOF
 
+      - name: Apply reviewed GitHub runtime overlays after canonical Drive verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=/tmp/uim_bundle/runtime/uim_engine_v2/cinematic/geo_map_engine.py
+          test -f uim_engine_v2/cinematic/geo_map_engine.py
+          mkdir -p "$(dirname "$target")"
+          cp uim_engine_v2/cinematic/geo_map_engine.py "$target"
+          sha256sum "$target"
+
       - name: Run canonical healthcheck
         env:
           PYTHONPATH: /tmp/uim_bundle/runtime
