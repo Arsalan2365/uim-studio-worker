@@ -1,0 +1,264 @@
+name: Repair SHA256SUMS 4.6.2 (In-Place Drive Update)
+
+on:
+  push:
+    branches:
+      - fix/semantic-visual-qa-gate
+    paths:
+      - .github/workflows/repair_sha256sums_462.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repair_sha256sums:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout feature branch (fix/semantic-visual-qa-gate)
+        uses: actions/checkout@v4
+
+      - name: Repair SHA256SUMS.txt in place and verify 98/98 manifest + SHA256SUMS
+        env:
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+        run: |
+          set -euo pipefail
+          python - <<'PYEOF'
+          import hashlib
+          import io
+          import json
+          import os
+          import pathlib
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+
+          MANIFEST_FILE_ID = "1ZBjPIRDWwTP68ImLxmmfs_Bwn874yVuL"
+          EXPECTED_MANIFEST_SHA256 = "4a8fb470d495372171a5f29d96a293fa8edefb40c4585fcd44cccd1e05f58b94"
+          EXPECTED_VERSION = "4.6.2-shot-level-semantic-vision-qa-20261231"
+          EXPECTED_COUNT = 98
+          SUMS_FILE_ID = "1hcDbDiboCsppNp3c9WtNwlq9pRU3Sl3p"
+
+          BACKUP_DIR = pathlib.Path("/tmp/sha256sums_462_backup")
+          BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+          OUT_DIR = pathlib.Path("/tmp/sha256sums_462_new")
+          OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+          def sha256_bytes(b: bytes) -> str:
+              return hashlib.sha256(b).hexdigest()
+
+          def download_bytes(svc, file_id: str) -> bytes:
+              req = svc.files().get_media(fileId=file_id)
+              buf = io.BytesIO()
+              dl = MediaIoBaseDownload(buf, req)
+              done = False
+              while not done:
+                  _, done = dl.next_chunk()
+              return buf.getvalue()
+
+          def parse_sums(text: str) -> dict:
+              entries = {}
+              for raw_line in text.splitlines():
+                  line = raw_line.strip()
+                  if not line:
+                      continue
+                  parts = line.split("  ", 1)
+                  if len(parts) != 2:
+                      parts = line.split(None, 1)
+                  if len(parts) != 2:
+                      raise SystemExit(f"ERROR: Malformed SHA256SUMS line: {raw_line!r}")
+                  h, p = parts[0].strip().lower(), parts[1].strip()
+                  entries[p] = h
+              return entries
+
+          raw_creds = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+          if not raw_creds:
+              raise SystemExit("ERROR: GOOGLE_DRIVE_CREDENTIALS secret is missing.")
+          info = json.loads(raw_creds)
+          if info.get("type") == "service_account":
+              creds = service_account.Credentials.from_service_account_info(
+                  info, scopes=["https://www.googleapis.com/auth/drive"]
+              )
+          else:
+              token_scopes = info.get("scopes") or info.get("scope")
+              if isinstance(token_scopes, str):
+                  token_scopes = token_scopes.split()
+              creds = Credentials(
+                  None,
+                  refresh_token=info["refresh_token"],
+                  token_uri=info.get("token_uri", "https://oauth2.googleapis.com/token"),
+                  client_id=info["client_id"],
+                  client_secret=info["client_secret"],
+                  scopes=token_scopes or None,
+              )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          # 1. Download and verify live manifest
+          m_meta = svc.files().get(
+              fileId=MANIFEST_FILE_ID,
+              fields="id,name,mimeType,size,modifiedTime,headRevisionId",
+          ).execute()
+          m_bytes = download_bytes(svc, MANIFEST_FILE_ID)
+          m_sha = sha256_bytes(m_bytes)
+          if m_sha != EXPECTED_MANIFEST_SHA256:
+              raise SystemExit(
+                  f"ERROR: Live manifest SHA-256 mismatch: {m_sha} != {EXPECTED_MANIFEST_SHA256}"
+              )
+          manifest = json.loads(m_bytes.decode("utf-8"))
+          m_version = manifest.get("version")
+          m_source_version = manifest.get("source_version")
+          m_files = manifest.get("files", [])
+          m_count = manifest.get("file_count")
+          unique_ids = {entry["drive_file_id"] for entry in m_files}
+          if m_version != EXPECTED_VERSION or m_source_version != EXPECTED_VERSION:
+              raise SystemExit(
+                  f"ERROR: Manifest version mismatch: version={m_version} source_version={m_source_version}"
+              )
+          if m_count != EXPECTED_COUNT or len(m_files) != EXPECTED_COUNT:
+              raise SystemExit(
+                  f"ERROR: Manifest count mismatch: file_count={m_count} len(files)={len(m_files)}"
+              )
+          if len(unique_ids) != EXPECTED_COUNT:
+              raise SystemExit(
+                  f"ERROR: Unique drive_file_id count mismatch: {len(unique_ids)} != {EXPECTED_COUNT}"
+              )
+          print(
+              f"[MANIFEST VERIFIED] id={MANIFEST_FILE_ID} sha256={m_sha} "
+              f"version={m_version} count={len(m_files)} unique_ids={len(unique_ids)} "
+              f"rev={m_meta.get('headRevisionId')}"
+          )
+
+          # 2. Download live SHA256SUMS.txt, print old metadata, and save backup
+          old_meta = svc.files().get(
+              fileId=SUMS_FILE_ID,
+              fields="id,name,mimeType,size,modifiedTime,headRevisionId",
+          ).execute()
+          old_bytes = download_bytes(svc, SUMS_FILE_ID)
+          old_sha = sha256_bytes(old_bytes)
+          (BACKUP_DIR / "SHA256SUMS_old_backup.txt").write_bytes(old_bytes)
+          (BACKUP_DIR / "SHA256SUMS_old_meta.json").write_text(
+              json.dumps(old_meta, indent=2), encoding="utf-8"
+          )
+          print(
+              f"[OLD SHA256SUMS] id={SUMS_FILE_ID} rev={old_meta.get('headRevisionId')} "
+              f"size={len(old_bytes)} sha256={old_sha}"
+          )
+          old_text = old_bytes.decode("utf-8")
+          old_sums = parse_sums(old_text)
+          print(f"[OLD SHA256SUMS ENTRIES] count={len(old_sums)}")
+
+          # 3. Download all 98 canonical files from Drive and verify against manifest
+          live_hashes_by_drive_path = {}
+          live_hashes_by_fid = {}
+          for entry in m_files:
+              fid = entry["drive_file_id"]
+              drive_path = entry.get("drive_path") or entry.get("runtime_path")
+              exp_sha = entry["sha256"].strip().lower()
+              b = download_bytes(svc, fid)
+              act_sha = sha256_bytes(b)
+              if act_sha != exp_sha:
+                  raise SystemExit(
+                      f"ERROR: Live file SHA-256 mismatch for {drive_path} ({fid}): {act_sha} != {exp_sha}"
+                  )
+              live_hashes_by_drive_path[drive_path] = act_sha
+              live_hashes_by_fid[fid] = act_sha
+          print(f"[ALL 98 LIVE FILES VERIFIED] count={len(live_hashes_by_drive_path)}")
+
+          # 4. Compare every entry of old SHA256SUMS.txt against 98 verified live hashes
+          mismatches = []
+          all_paths = sorted(set(old_sums.keys()) | set(live_hashes_by_drive_path.keys()))
+          for path in all_paths:
+              old_h = old_sums.get(path)
+              live_h = live_hashes_by_drive_path.get(path)
+              if old_h is None:
+                  msg = f"[MISMATCH: MISSING_IN_OLD] {path} live={live_h}"
+                  print(msg)
+                  mismatches.append(msg)
+              elif live_h is None:
+                  msg = f"[MISMATCH: EXTRA_IN_OLD] {path} old={old_h}"
+                  print(msg)
+                  mismatches.append(msg)
+              elif old_h != live_h:
+                  msg = f"[MISMATCH: HASH_DIFF] {path} old={old_h} live={live_h}"
+                  print(msg)
+                  mismatches.append(msg)
+          print(f"[TOTAL MISMATCHES] count={len(mismatches)}")
+
+          # 5. Regenerate SHA256SUMS.txt strictly from 98 verified live hashes
+          #    sorted by "<sha256>  <drive_path>"
+          new_lines = sorted(
+              f"{h}  {p}" for p, h in live_hashes_by_drive_path.items()
+          )
+          new_sums_text = "\n".join(new_lines) + "\n"
+          new_sums_path = OUT_DIR / "SHA256SUMS.txt"
+          new_sums_path.write_text(new_sums_text, encoding="utf-8")
+          new_local_bytes = new_sums_path.read_bytes()
+          new_local_sha = sha256_bytes(new_local_bytes)
+          print(
+              f"[REGENERATED SHA256SUMS] lines={len(new_lines)} "
+              f"size={len(new_local_bytes)} sha256={new_local_sha}"
+          )
+
+          # 6. Update file ID 1hcDbDiboCsppNp3c9WtNwlq9pRU3Sl3p IN PLACE
+          media = MediaFileUpload(
+              str(new_sums_path), mimetype="text/plain", resumable=False
+          )
+          upd_meta = svc.files().update(
+              fileId=SUMS_FILE_ID,
+              media_body=media,
+              fields="id,name,mimeType,size,modifiedTime,headRevisionId",
+          ).execute()
+          print(
+              f"[UPDATED IN-PLACE] id={upd_meta.get('id')} "
+              f"rev={upd_meta.get('headRevisionId')} size={upd_meta.get('size')}"
+          )
+
+          # 7. Re-download updated SHA256SUMS.txt and verify 98/98 manifest + live + SHA256SUMS
+          verify_meta = svc.files().get(
+              fileId=SUMS_FILE_ID,
+              fields="id,name,mimeType,size,modifiedTime,headRevisionId",
+          ).execute()
+          verify_bytes = download_bytes(svc, SUMS_FILE_ID)
+          verify_sha = sha256_bytes(verify_bytes)
+          print(
+              f"[NEW SHA256SUMS] id={SUMS_FILE_ID} rev={verify_meta.get('headRevisionId')} "
+              f"size={len(verify_bytes)} sha256={verify_sha}"
+          )
+          if verify_sha != new_local_sha:
+              raise SystemExit(
+                  f"ERROR: Re-downloaded SHA256SUMS SHA-256 mismatch: {verify_sha} != {new_local_sha}"
+              )
+          verify_sums = parse_sums(verify_bytes.decode("utf-8"))
+          if len(verify_sums) != EXPECTED_COUNT:
+              raise SystemExit(
+                  f"ERROR: Re-downloaded SHA256SUMS entry count mismatch: {len(verify_sums)} != {EXPECTED_COUNT}"
+              )
+          for entry in m_files:
+              fid = entry["drive_file_id"]
+              drive_path = entry.get("drive_path") or entry.get("runtime_path")
+              exp_sha = entry["sha256"].strip().lower()
+              live_sha = live_hashes_by_fid[fid]
+              sums_sha = verify_sums.get(drive_path)
+              if live_sha != exp_sha or sums_sha != exp_sha:
+                  raise SystemExit(
+                      f"ERROR: Final 98/98 verification failed for {drive_path} ({fid}): "
+                      f"manifest={exp_sha} live={live_sha} sums={sums_sha}"
+                  )
+          print("[LIVE 98/98 MANIFEST + SHA256SUMS VERIFICATION PASS]")
+          PYEOF
+
+      - name: Upload old SHA256SUMS.txt backup artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sha256sums-462-backup-${{ github.run_id }}
+          path: /tmp/sha256sums_462_backup/
+          if-no-files-found: ignore
+          retention-days: 14
