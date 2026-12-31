@@ -1,6 +1,11 @@
 name: Deploy Semantic QA Patch 4.6.2 (In-Place Drive Update)
 
 on:
+  push:
+    branches:
+      - fix/semantic-visual-qa-gate
+    paths:
+      - .github/workflows/deploy_semantic_patch_462.yml
   workflow_dispatch:
     inputs:
       patch_zip_file_id:
@@ -56,11 +61,11 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
-          PATCH_ZIP_FILE_ID: ${{ inputs.patch_zip_file_id }}
-          EXPECTED_PATCH_ZIP_SHA256: ${{ inputs.expected_patch_zip_sha256 }}
-          CANONICAL_FOLDER_ID: ${{ inputs.canonical_folder_id }}
-          MANIFEST_FILE_ID: ${{ inputs.manifest_file_id }}
-          EXPECTED_NEW_MANIFEST_SHA256: ${{ inputs.expected_new_manifest_sha256 }}
+          PATCH_ZIP_FILE_ID: ${{ inputs.patch_zip_file_id || '1tZYW4oCWmpqdSQ_iOHkaxUMlkfCpxtgS' }}
+          EXPECTED_PATCH_ZIP_SHA256: ${{ inputs.expected_patch_zip_sha256 || '88769180f63ae15491927348c1fef4633484c04e396aaebe2d21eb34677d0462' }}
+          CANONICAL_FOLDER_ID: ${{ inputs.canonical_folder_id || '1ioLpZRXqFcLwAOmaa2FXi1KiTKqzzWed' }}
+          MANIFEST_FILE_ID: ${{ inputs.manifest_file_id || '1ZBjPIRDWwTP68ImLxmmfs_Bwn874yVuL' }}
+          EXPECTED_NEW_MANIFEST_SHA256: ${{ inputs.expected_new_manifest_sha256 || '4a8fb470d495372171a5f29d96a293fa8edefb40c4585fcd44cccd1e05f58b94' }}
         run: |
           set -euo pipefail
           python - <<'PYEOF'
