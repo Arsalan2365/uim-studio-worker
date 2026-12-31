@@ -10,7 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # System audio/video tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg fonts-dejavu-core fonts-liberation curl ca-certificates \
+    ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-cjk curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Python runtime deps (shared across prepare, build_layout, relayout, render, cutout)
