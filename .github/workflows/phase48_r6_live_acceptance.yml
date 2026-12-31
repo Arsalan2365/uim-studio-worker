@@ -1,0 +1,194 @@
+name: Phase 4.8 R6 Live Acceptance & Documentary Proof
+
+on:
+  push:
+    branches:
+      - feat/phase48-adaptive-cinematic-upgrade
+    paths:
+      - '.github/workflows/phase48_r6_live_acceptance.yml'
+      - 'patches/r6_ci_runner.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phase48-r6-live-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stage_live_tests_and_plan:
+    if: github.ref == 'refs/heads/feat/phase48-adaptive-cinematic-upgrade'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+    timeout-minutes: 90
+    outputs:
+      live_tests_passed: ${{ steps.live_tests.outputs.live_tests_passed }}
+      chapter_ids_json: ${{ steps.plan_doc.outputs.chapter_ids_json }}
+      manifest_sha256: ${{ steps.hydrate.outputs.manifest_sha256 }}
+      r6_commit_sha: ${{ steps.commit_r6.outputs.r6_commit_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase48-adaptive-cinematic-upgrade
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Commit verified R6 Python files to feature branch
+        id: commit_r6
+        run: python patches/r6_ci_runner.txt commit_r6
+      - name: Hydrate isolated R6 runtime (read-only Drive base + R6 overlay)
+        id: hydrate
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python patches/r6_ci_runner.txt hydrate
+      - name: Run live acceptance tests (test_18, test_20, test_21) and capture evidence
+        id: live_tests
+        env:
+          PYTHONPATH: /tmp/phase48_r6_bundle/runtime
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          UIM_RUN_LIVE_FLUX: "1"
+          UIM_RUN_LIVE_GEMINI: "1"
+          UIM_ENABLE_CLOUDFLARE_FLUX: "1"
+        run: |
+          set +e
+          mkdir -p /tmp/phase48_r6_evidence
+          python -m unittest -v \
+            tests.test_phase48_adaptive_cinematic_engine.TestPhase48AdaptiveCinematicEngine.test_18_gated_live_cloudflare_flux_acceptance \
+            tests.test_phase48_adaptive_cinematic_engine.TestPhase48AdaptiveCinematicEngine.test_20_gated_live_gemini_tts_and_sound_director_acceptance \
+            tests.test_phase48_adaptive_cinematic_engine.TestPhase48AdaptiveCinematicEngine.test_21_gated_live_gemini_vision_semantic_qa_acceptance \
+            2>&1 | tee /tmp/phase48_r6_evidence/live_unittest.log
+          LIVE_RC=${PIPESTATUS[0]}
+          python patches/r6_ci_runner.txt live_evidence
+          echo "LIVE_RC=$LIVE_RC"
+          if [ "$LIVE_RC" -eq 0 ]; then echo "live_tests_passed=true" >> "$GITHUB_OUTPUT"; else echo "live_tests_passed=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Run full canonical regression suite
+        env:
+          PYTHONPATH: /tmp/phase48_r6_bundle/runtime
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          UIM_RUN_LIVE_FLUX: "1"
+          UIM_RUN_LIVE_GEMINI: "1"
+          UIM_ENABLE_CLOUDFLARE_FLUX: "1"
+        run: |
+          set +e
+          cd /tmp/phase48_r6_bundle/runtime
+          TESTS="tests/test_phase48_adaptive_cinematic_engine.py uim_engine_v2/qa/test_job_store_and_pipeline_integration.py uim_engine_v2/qa/test_visual_storytelling_and_critic.py"
+          if [ -f tests/test_multimodal_review.py ]; then TESTS="tests/test_phase48_adaptive_cinematic_engine.py tests/test_multimodal_review.py uim_engine_v2/qa/test_job_store_and_pipeline_integration.py uim_engine_v2/qa/test_visual_storytelling_and_critic.py"; fi
+          python -m unittest -v $TESTS 2>&1 | tee /tmp/phase48_r6_evidence/full_regression.log
+          echo "REGRESSION_RC=${PIPESTATUS[0]}"
+      - name: Plan real 3.5-minute documentary
+        id: plan_doc
+        if: steps.live_tests.outputs.live_tests_passed == 'true'
+        env:
+          PYTHONPATH: /tmp/phase48_r6_bundle:/tmp/phase48_r6_bundle/runtime
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          UIM_ENABLE_CLOUDFLARE_FLUX: "1"
+        run: |
+          set -euo pipefail
+          python -m uim_engine_v2.orchestration.unified_pipeline plan \
+            --topic "How the Hanseatic League Standardized Maritime Trade Law" \
+            --category "history" \
+            --duration "210.0" \
+            --out-dir /tmp/phase48_r6_bundle/plan
+          python -c 'import json, os, pathlib; from bootstrap.canonical_drive_sync import extract_ordered_chapter_ids; ids=extract_ordered_chapter_ids(pathlib.Path("/tmp/phase48_r6_bundle/plan/plan_summary.json")); open(os.environ["GITHUB_OUTPUT"],"a").write(f"chapter_ids_json={json.dumps(ids)}\n"); print("CHAPTERS:", ids)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase48-r6-evidence-${{ github.run_id }}
+          path: /tmp/phase48_r6_evidence/
+          retention-days: 14
+      - if: steps.live_tests.outputs.live_tests_passed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase48-r6-bundle-${{ github.run_id }}
+          path: /tmp/phase48_r6_bundle/
+          retention-days: 7
+
+  render_r6_chapters:
+    needs: [stage_live_tests_and_plan]
+    if: needs.stage_live_tests_and_plan.outputs.live_tests_passed == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        chapter_id: ${{ fromJson(needs.stage_live_tests_and_plan.outputs.chapter_ids_json) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase48-r6-bundle-${{ github.run_id }}
+          path: /tmp/phase48_r6_bundle
+      - name: Render chapter
+        env:
+          PYTHONPATH: /tmp/phase48_r6_bundle:/tmp/phase48_r6_bundle/runtime
+          CH_ID: ${{ matrix.chapter_id }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          UIM_ENABLE_CLOUDFLARE_FLUX: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/uim_chapter_attempts /tmp/uim_chapter_out
+          ATTEMPT_DIR="/tmp/uim_chapter_attempts/${CH_ID}_1"
+          mkdir -p "$ATTEMPT_DIR"
+          python -m uim_engine_v2.orchestration.unified_pipeline render-chapter \
+            --plan-dir /tmp/phase48_r6_bundle/plan \
+            --chapter-id "$CH_ID" \
+            --out-dir "$ATTEMPT_DIR" \
+            --workers 1
+          python - "$ATTEMPT_DIR" "/tmp/uim_chapter_out/$CH_ID" -c 'import pathlib, sys; from bootstrap.canonical_drive_sync import promote_chapter_attempt_atomically; promote_chapter_attempt_atomically(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase48-r6-chapter-${{ github.run_id }}-${{ matrix.chapter_id }}
+          path: /tmp/uim_chapter_out/${{ matrix.chapter_id }}/
+          retention-days: 7
+
+  assemble_and_inspect_r6_documentary:
+    needs: [stage_live_tests_and_plan, render_r6_chapters]
+    if: needs.stage_live_tests_and_plan.outputs.live_tests_passed == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/phase48-adaptive-cinematic-upgrade
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase48-r6-bundle-${{ github.run_id }}
+          path: /tmp/phase48_r6_bundle
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: phase48-r6-chapter-${{ github.run_id }}-*
+          path: /tmp/uim_assemble_chapters_raw
+      - name: Assemble documentary with live Gemini Vision QA
+        env:
+          PYTHONPATH: /tmp/phase48_r6_bundle:/tmp/phase48_r6_bundle/runtime
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          python -c 'import os, pathlib, shutil; from bootstrap.canonical_drive_sync import verify_all_chapters_for_assembly; raw=pathlib.Path("/tmp/uim_assemble_chapters_raw"); clean=pathlib.Path("/tmp/uim_assemble_chapters"); clean.mkdir(parents=True, exist_ok=True); pre=f"phase48-r6-chapter-{os.environ[\"GITHUB_RUN_ID\"]}-"; [shutil.copytree(e, clean/e.name[len(pre):], symlinks=True) for e in sorted(raw.iterdir()) if e.is_dir() and e.name.startswith(pre)]; verify_all_chapters_for_assembly(pathlib.Path("/tmp/phase48_r6_bundle/plan/plan_summary.json"), clean)'
+          mkdir -p /tmp/phase48_r6_final
+          python -m uim_engine_v2.orchestration.unified_pipeline assemble \
+            --plan-dir /tmp/phase48_r6_bundle/plan \
+            --chapters-dir /tmp/uim_assemble_chapters \
+            --out-dir /tmp/phase48_r6_final
+      - name: Inspect final MP4 (SHA-256, ffprobe, loudness, freeze/black, frames)
+        run: python patches/r6_ci_runner.txt inspect_mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase48-r6-documentary-final-${{ github.run_id }}
+          path: /tmp/phase48_r6_final/
+          retention-days: 14
