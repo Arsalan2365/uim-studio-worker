@@ -549,6 +549,8 @@ jobs:
               print(f"[DRIVE PUBLISHED] {path.name} bytes={path.stat().st_size} id={file_id}")
 
           video = next((x for x in uploaded if x["name"].lower().endswith(".mp4")), None)
+          if not video:
+              raise SystemExit("Final output did not contain an MP4; refusing to publish completed status.")
           status = {
               "job_id":job_id,"state":"completed","stage":"complete","progress":100,"runner":"github_canonical",
               "topic":os.environ.get("UIM_TOPIC",""),"category":os.environ.get("UIM_CATEGORY",""),
