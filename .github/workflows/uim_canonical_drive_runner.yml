@@ -43,6 +43,9 @@ concurrency:
 jobs:
   run_canonical_from_drive:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     container:
       image: ghcr.io/arsalan2365/uim-runner:latest
     timeout-minutes: 360
@@ -69,13 +72,17 @@ jobs:
               Path("/opt/uim_models/depth_v2_small_int8.onnx"),
               Path("/opt/uim_models/rembg/models/u2netp/u2netp.onnx"),
           )
+          missing_models = []
           for path in models:
               if path.is_file() and path.stat().st_size > 1_000_000:
                   print(f"[MODEL CACHE HIT] {path} ({path.stat().st_size} bytes)")
               else:
+                  missing_models.append(str(path))
                   print(f"[MODEL CACHE MISS] {path}")
           if missing:
-              raise SystemExit("Pre-baked runner is missing required imports; canonical requirements fallback will handle dependencies.")
+              print(f"::warning::Pre-baked runner is missing imports {missing}; canonical requirements installation will attempt to provide them.")
+          if missing_models:
+              raise SystemExit(f"Required pre-baked model cache files are missing or too small: {missing_models}")
           PY
 
       - name: Sync canonical source from Google Drive and verify integrity
