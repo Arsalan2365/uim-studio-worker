@@ -281,6 +281,29 @@ class TestBootstrapCanonicalDriveSync(unittest.TestCase):
             self.assertEqual(res.synced_files, 98)
             self.assertTrue(res.used_explicit_file_ids)
 
+    def test_07_assemble_step_wires_gemini_api_key(self) -> None:
+        wf_path = REPO_ROOT / ".github" / "workflows" / "uim_canonical_drive_runner.yml"
+        lines = wf_path.read_text(encoding="utf-8").splitlines()
+        step_name = "Assemble final documentary and write recursive deterministic FINAL_SHA256SUMS.txt"
+        step_idx = next((i for i, line in enumerate(lines) if f"- name: {step_name}" in line), None)
+        self.assertIsNotNone(step_idx, f"Step not found: {step_name}")
+        step_lines = []
+        for line in lines[step_idx + 1 :]:
+            if line.startswith("      - name: "):
+                break
+            step_lines.append(line)
+        env_idx = next((i for i, line in enumerate(step_lines) if line.strip() == "env:"), None)
+        self.assertIsNotNone(env_idx, "env block not found in assemble step")
+        env_indent = len(step_lines[env_idx]) - len(step_lines[env_idx].lstrip())
+        env_lines = []
+        for line in step_lines[env_idx + 1 :]:
+            if not line.strip():
+                continue
+            if (len(line) - len(line.lstrip())) <= env_indent:
+                break
+            env_lines.append(line.strip())
+        self.assertIn("GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}", env_lines)
+
 
 if __name__ == "__main__":
     unittest.main()
