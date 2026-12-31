@@ -247,8 +247,27 @@ jobs:
           PYTHONPATH: /tmp/uim_bundle/runtime
           GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          python /tmp/uim_bundle/runtime/canonical_entrypoint.py --healthcheck
+          set -euo pipefail
+          python /tmp/uim_bundle/runtime/canonical_entrypoint.py --healthcheck | tee /tmp/uim_healthcheck.json
+          python - <<'PYEOF'
+          import json, pathlib
+          data = json.loads(pathlib.Path("/tmp/uim_healthcheck.json").read_text(encoding="utf-8"))
+          env_p = data.get("env_present", {})
+          cf_acct = bool(env_p.get("CLOUDFLARE_ACCOUNT_ID"))
+          cf_tok = bool(env_p.get("CLOUDFLARE_API_TOKEN"))
+          if cf_acct and cf_tok:
+              print("[CLOUDFLARE CREDS OK] CLOUDFLARE_ACCOUNT_ID=present CLOUDFLARE_API_TOKEN=present (free-tier only; values not logged)")
+          else:
+              print(
+                  f"::warning::[CLOUDFLARE CREDS MISSING] "
+                  f"CLOUDFLARE_ACCOUNT_ID={'present' if cf_acct else 'missing'} "
+                  f"CLOUDFLARE_API_TOKEN={'present' if cf_tok else 'missing'} "
+                  f"— Cloudflare Workers AI is NOT available."
+              )
+          PYEOF
 
       - name: Build canonical documentary plan inside single bundle directory
         id: plan
@@ -256,6 +275,8 @@ jobs:
         env:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           UIM_TOPIC: ${{ inputs.topic }}
           UIM_CATEGORY: ${{ inputs.category }}
           UIM_TARGET_MINUTES: ${{ inputs.target_minutes }}
@@ -330,6 +351,8 @@ jobs:
       - name: Render chapter with isolated fresh retry dirs and atomic promotion
         env:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CH_ID: ${{ matrix.chapter_id }}
         run: |
           set -euo pipefail
@@ -435,6 +458,8 @@ jobs:
       - name: Assemble final documentary and write recursive deterministic FINAL_SHA256SUMS.txt
         env:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           FINAL_DIR="/tmp/uim_canonical_final"
