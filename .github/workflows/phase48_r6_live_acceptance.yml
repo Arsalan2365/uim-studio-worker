@@ -16,7 +16,10 @@ permissions:
 concurrency:
   group: phase48-r6-live-acceptance-${{ github.ref }}
   cancel-in-progress: false
-
+defaults:
+  run:
+    shell: bash
+    
 jobs:
   stage_live_tests_and_plan:
     if: github.ref == 'refs/heads/feat/phase48-adaptive-cinematic-upgrade'
@@ -63,9 +66,9 @@ jobs:
           set +e
           mkdir -p /tmp/phase48_r6_evidence
           python -m unittest -v \
-            tests.test_phase48_adaptive_cinematic_engine.TestPhase48AdaptiveCinematicEngine.test_18_gated_live_cloudflare_flux_acceptance \
-            tests.test_phase48_adaptive_cinematic_engine.TestPhase48AdaptiveCinematicEngine.test_20_gated_live_gemini_tts_and_sound_director_acceptance \
-            tests.test_phase48_adaptive_cinematic_engine.TestPhase48AdaptiveCinematicEngine.test_21_gated_live_gemini_vision_semantic_qa_acceptance \
+            tests.test_phase48_adaptive_cinematic_engine.TestPhase48RealExecution.test_18_gated_live_cloudflare_flux_acceptance \
+            tests.test_phase48_adaptive_cinematic_engine.TestPhase48RealExecution.test_20_gated_live_gemini_tts_and_sound_director_acceptance \
+            tests.test_phase48_adaptive_cinematic_engine.TestPhase48RealExecution.test_21_gated_live_gemini_vision_semantic_qa_acceptance \
             2>&1 | tee /tmp/phase48_r6_evidence/live_unittest.log
           LIVE_RC=${PIPESTATUS[0]}
           python patches/r6_ci_runner.txt live_evidence
