@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  packages: read
 
 concurrency:
   group: phase48-r6-live-acceptance-${{ github.ref }}
