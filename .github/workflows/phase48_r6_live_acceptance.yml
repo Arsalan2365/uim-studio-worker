@@ -37,7 +37,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Commit verified R6 Python files to feature branch
         id: commit_r6
-        run: python patches/r6_ci_runner.txt commit_r6
+        run: |
+          git config --global --add safe.directory "*"
+          python patches/r6_ci_runner.txt commit_r6
       - name: Hydrate isolated R6 runtime (read-only Drive base + R6 overlay)
         id: hydrate
         env:
