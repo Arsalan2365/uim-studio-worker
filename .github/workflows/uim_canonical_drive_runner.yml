@@ -146,17 +146,23 @@ jobs:
           if not raw_creds:
               raise SystemExit("ERROR: GOOGLE_DRIVE_CREDENTIALS secret is missing.")
           info = json.loads(raw_creds)
-          scopes = ["https://www.googleapis.com/auth/drive.readonly"]
           if info.get("type") == "service_account":
-              creds = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+              creds = service_account.Credentials.from_service_account_info(
+                  info, scopes=["https://www.googleapis.com/auth/drive.readonly"]
+              )
           else:
+              # Do not force a narrower scope during OAuth refresh; Google returns
+              # invalid_scope when the refresh token was minted with a different scope.
+              token_scopes = info.get("scopes") or info.get("scope")
+              if isinstance(token_scopes, str):
+                  token_scopes = token_scopes.split()
               creds = Credentials(
                   None,
                   refresh_token=info["refresh_token"],
                   token_uri=info.get("token_uri", "https://oauth2.googleapis.com/token"),
                   client_id=info["client_id"],
                   client_secret=info["client_secret"],
-                  scopes=scopes,
+                  scopes=token_scopes or None,
               )
           svc = build("drive", "v3", credentials=creds, cache_discovery=False)
           adapter = GoogleDriveV3Adapter(svc)
