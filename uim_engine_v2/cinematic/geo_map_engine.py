@@ -276,7 +276,7 @@ def resolve_geo_spec_from_text(
             names.discard("")
             matched = next(
                 (name for name in sorted(names, key=len, reverse=True)
-                 if re.search(r"(?<![\\w])" + re.escape(name.lower()) + r"(?![\\w])", hay)),
+                 if re.search(r"(?<![\w])" + re.escape(name.lower()) + r"(?![\w])", hay)),
                 None,
             )
             if not matched:
