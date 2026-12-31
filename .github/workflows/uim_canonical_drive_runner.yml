@@ -90,6 +90,7 @@ jobs:
 
       - name: Verify trusted bootstrap self-integrity before import
         run: |
+        shell: bash
           set -euo pipefail
           test -f bootstrap/canonical_drive_sync.py
           test -f bootstrap/canonical_drive_sync.sha256
@@ -99,11 +100,13 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: |
+        shell: bash
           set -euo pipefail
           python -m unittest discover -s tests -p "test_bootstrap_*.py" -v
 
       - name: Verify pre-baked GHCR runner and record environment
         run: |
+        shell: bash
           set -euo pipefail
           echo "=== Pre-baked runner ==="
           python --version
@@ -136,6 +139,7 @@ jobs:
           UIM_EXPECTED_MANIFEST_SHA256: ${{ inputs.expected_manifest_sha256 }}
           UIM_SUMS_FILE_ID: ${{ inputs.sums_file_id }}
         run: |
+        shell: bash
           set -euo pipefail
           python - <<'PYEOF'
           import hashlib, json, os, pathlib, shutil
@@ -266,6 +270,7 @@ jobs:
           UIM_CATEGORY: ${{ inputs.category }}
           UIM_TARGET_MINUTES: ${{ inputs.target_minutes }}
         run: |
+        shell: bash
           set -euo pipefail
           DURATION_SEC="$(python -c 'import os; print(float(os.environ["UIM_TARGET_MINUTES"]) * 60.0)')"
           python -m uim_engine_v2.orchestration.unified_pipeline plan \
@@ -319,6 +324,7 @@ jobs:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
           EXPECTED_MANIFEST_SHA256: ${{ needs.sync_and_plan.outputs.manifest_sha256 }}
         run: |
+        shell: bash
           set -euo pipefail
           (cd /tmp/uim_bundle && sha256sum -c bootstrap/canonical_drive_sync.sha256)
           python - <<'PYEOF'
@@ -338,6 +344,7 @@ jobs:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
           CH_ID: ${{ matrix.chapter_id }}
         run: |
+        shell: bash
           set -euo pipefail
           ATTEMPTS_ROOT="/tmp/uim_chapter_attempts"
           FINAL_CH_DIR="/tmp/uim_chapter_out/$CH_ID"
@@ -407,6 +414,7 @@ jobs:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
           EXPECTED_MANIFEST_SHA256: ${{ needs.sync_and_plan.outputs.manifest_sha256 }}
         run: |
+        shell: bash
           set -euo pipefail
           (cd /tmp/uim_bundle && sha256sum -c bootstrap/canonical_drive_sync.sha256)
           python - <<'PYEOF'
@@ -442,6 +450,7 @@ jobs:
         env:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
         run: |
+        shell: bash
           set -euo pipefail
           FINAL_DIR="/tmp/uim_canonical_final"
           rm -rf "$FINAL_DIR"
@@ -476,6 +485,7 @@ jobs:
           UIM_TARGET_MINUTES: ${{ inputs.target_minutes }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+        shell: bash
           set -euo pipefail
           python - <<'PYEOF'
           import json, os, pathlib, mimetypes
