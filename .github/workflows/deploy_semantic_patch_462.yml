@@ -1,0 +1,271 @@
+name: Deploy Semantic QA Patch 4.6.2 (In-Place Drive Update)
+
+on:
+  push:
+    branches:
+      - fix/semantic-visual-qa-gate
+    paths:
+      - .github/workflows/deploy_semantic_patch_462.yml
+  workflow_dispatch:
+    inputs:
+      patch_zip_file_id:
+        description: "Pinned Drive file ID for UIM_SEMANTIC_QA_PATCH_4.6.2.zip"
+        required: true
+        default: "1tZYW4oCWmpqdSQ_iOHkaxUMlkfCpxtgS"
+        type: string
+      expected_patch_zip_sha256:
+        description: "Pinned SHA-256 of UIM_SEMANTIC_QA_PATCH_4.6.2.zip"
+        required: true
+        default: "88769180f63ae15491927348c1fef4633484c04e396aaebe2d21eb34677d0462"
+        type: string
+      canonical_folder_id:
+        description: "Canonical Google Drive folder ID"
+        required: true
+        default: "1ioLpZRXqFcLwAOmaa2FXi1KiTKqzzWed"
+        type: string
+      manifest_file_id:
+        description: "Existing SOURCE_MANIFEST Google Drive file ID"
+        required: true
+        default: "1ZBjPIRDWwTP68ImLxmmfs_Bwn874yVuL"
+        type: string
+      expected_new_manifest_sha256:
+        description: "Expected SHA-256 of updated 4.6.2 SOURCE_MANIFEST"
+        required: true
+        default: "4a8fb470d495372171a5f29d96a293fa8edefb40c4585fcd44cccd1e05f58b94"
+        type: string
+      sums_file_id:
+        description: "Existing SHA256SUMS.txt Drive file ID (optional check)"
+        required: false
+        default: "1hcDbDiboCsppNp3c9WtNwlq9pRU3Sl3p"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy_and_verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ghcr.io/arsalan2365/uim-runner:latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout feature branch (fix/semantic-visual-qa-gate)
+        uses: actions/checkout@v4
+
+      - name: Verify bootstrap self-integrity
+        run: |
+          set -euo pipefail
+          sha256sum -c bootstrap/canonical_drive_sync.sha256
+
+      - name: Download patch, back up live Drive files, apply in-place update with rollback, and verify 98/98
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          GOOGLE_DRIVE_CREDENTIALS: ${{ secrets.GOOGLE_DRIVE_CREDENTIALS }}
+          PATCH_ZIP_FILE_ID: ${{ inputs.patch_zip_file_id || '1tZYW4oCWmpqdSQ_iOHkaxUMlkfCpxtgS' }}
+          EXPECTED_PATCH_ZIP_SHA256: ${{ inputs.expected_patch_zip_sha256 || '88769180f63ae15491927348c1fef4633484c04e396aaebe2d21eb34677d0462' }}
+          CANONICAL_FOLDER_ID: ${{ inputs.canonical_folder_id || '1ioLpZRXqFcLwAOmaa2FXi1KiTKqzzWed' }}
+          MANIFEST_FILE_ID: ${{ inputs.manifest_file_id || '1ZBjPIRDWwTP68ImLxmmfs_Bwn874yVuL' }}
+          EXPECTED_NEW_MANIFEST_SHA256: ${{ inputs.expected_new_manifest_sha256 || '4a8fb470d495372171a5f29d96a293fa8edefb40c4585fcd44cccd1e05f58b94' }}
+        run: |
+          set -euo pipefail
+          python - <<'PYEOF'
+          import hashlib, io, json, os, pathlib, shutil, zipfile
+          from google.oauth2 import service_account
+          from google.oauth2.credentials import Credentials
+          from googleapiclient.discovery import build
+          from googleapiclient.errors import HttpError
+          from googleapiclient.http import MediaInMemoryUpload, MediaIoBaseDownload
+
+          def sha256_bytes(b: bytes) -> str:
+              return hashlib.sha256(b).hexdigest()
+
+          def download_bytes(svc, file_id: str) -> bytes:
+              req = svc.files().get_media(fileId=file_id)
+              buf = io.BytesIO()
+              dl = MediaIoBaseDownload(buf, req)
+              done = False
+              while not done:
+                  _, done = dl.next_chunk()
+              return buf.getvalue()
+
+          def update_in_place(svc, file_id: str, data: bytes, mime_type: str) -> dict:
+              media = MediaInMemoryUpload(data, mimetype=mime_type, resumable=False)
+              return svc.files().update(
+                  fileId=file_id,
+                  media_body=media,
+                  fields="id,name,mimeType,size,modifiedTime,headRevisionId",
+              ).execute()
+
+          raw_creds = os.environ.get("GOOGLE_DRIVE_CREDENTIALS", "").strip()
+          if not raw_creds:
+              raise SystemExit("ERROR: GOOGLE_DRIVE_CREDENTIALS secret is missing.")
+          info = json.loads(raw_creds)
+          if info.get("type") == "service_account":
+              creds = service_account.Credentials.from_service_account_info(
+                  info, scopes=["https://www.googleapis.com/auth/drive"]
+              )
+          else:
+              token_scopes = info.get("scopes") or info.get("scope")
+              if isinstance(token_scopes, str):
+                  token_scopes = token_scopes.split()
+              creds = Credentials(
+                  None,
+                  refresh_token=info["refresh_token"],
+                  token_uri=info.get("token_uri", "https://oauth2.googleapis.com/token"),
+                  client_id=info["client_id"],
+                  client_secret=info["client_secret"],
+                  scopes=token_scopes or None,
+              )
+          svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+          patch_id = os.environ["PATCH_ZIP_FILE_ID"].strip()
+          exp_patch_sha = os.environ["EXPECTED_PATCH_ZIP_SHA256"].strip().lower()
+          manifest_id = os.environ["MANIFEST_FILE_ID"].strip()
+          exp_new_manifest_sha = os.environ["EXPECTED_NEW_MANIFEST_SHA256"].strip().lower()
+          folder_id = os.environ["CANONICAL_FOLDER_ID"].strip()
+
+          # 1. Download and verify patch bundle ZIP
+          patch_zip_bytes = download_bytes(svc, patch_id)
+          actual_patch_sha = sha256_bytes(patch_zip_bytes)
+          if actual_patch_sha != exp_patch_sha:
+              raise SystemExit(f"ERROR: Patch ZIP SHA-256 mismatch: {actual_patch_sha} != {exp_patch_sha}")
+          print(f"[PATCH ZIP VERIFIED] id={patch_id} size={len(patch_zip_bytes)} sha256={actual_patch_sha}")
+
+          patch_dir = pathlib.Path("/tmp/uim_patch462")
+          backup_dir = pathlib.Path("/tmp/uim_patch462_backup")
+          for d in (patch_dir, backup_dir):
+              if d.exists():
+                  shutil.rmtree(d)
+              d.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(io.BytesIO(patch_zip_bytes)) as zf:
+              zf.extractall(patch_dir)
+          base = patch_dir / "UIM_SEMANTIC_QA_PATCH_4.6.2"
+
+          # 2. Verify PATCH_SHA256SUMS.txt
+          sums_lines = [l.strip() for l in (base / "PATCH_SHA256SUMS.txt").read_text(encoding="utf-8").splitlines() if l.strip()]
+          for line in sums_lines:
+              exp_h, rel = line.split(None, 1)
+              act_h = sha256_bytes((base / rel).read_bytes())
+              if act_h != exp_h:
+                  raise SystemExit(f"ERROR: PATCH_SHA256SUMS mismatch for {rel}: {act_h} != {exp_h}")
+          print(f"[PATCH CHECKSUMS OK] {len(sums_lines)}/{len(sums_lines)} entries verified")
+
+          pm = json.loads((base / "PATCH_MANIFEST.json").read_text(encoding="utf-8"))
+          targets = pm["updated_runtime_files"]
+          if pm["manifest_file_id"] != manifest_id:
+              raise SystemExit("ERROR: manifest_file_id does not match PATCH_MANIFEST.json")
+          if pm["updated_manifest_sha256"].lower() != exp_new_manifest_sha:
+              raise SystemExit("ERROR: updated_manifest_sha256 does not match expected input")
+
+          # 3. Pre-mutation read, revision recording, backup, and old_sha256 verification
+          backups = {}
+          revisions = {}
+          for t in targets:
+              fid = t["drive_file_id"]
+              meta = svc.files().get(fileId=fid, fields="id,name,mimeType,size,modifiedTime,headRevisionId,parents").execute()
+              old_bytes = download_bytes(svc, fid)
+              old_sha = sha256_bytes(old_bytes)
+              if old_sha != t["old_sha256"]:
+                  raise SystemExit(f"ABORT BEFORE MUTATION: {t['runtime_path']} ({fid}) old_sha={old_sha} != expected={t['old_sha256']}")
+              backups[fid] = (old_bytes, meta.get("mimeType") or "text/x-python", t["runtime_path"])
+              revisions[fid] = meta
+              (backup_dir / f"{fid}_{pathlib.Path(t['runtime_path']).name}").write_bytes(old_bytes)
+              print(f"[PRE-CHECK & BACKUP OK] {t['runtime_path']} id={fid} old_sha256={old_sha} rev={meta.get('headRevisionId')}")
+
+          m_meta = svc.files().get(fileId=manifest_id, fields="id,name,mimeType,size,modifiedTime,headRevisionId,parents").execute()
+          m_old_bytes = download_bytes(svc, manifest_id)
+          m_old_sha = sha256_bytes(m_old_bytes)
+          backups[manifest_id] = (m_old_bytes, m_meta.get("mimeType") or "application/json", "SOURCE_MANIFEST.json")
+          revisions[manifest_id] = m_meta
+          (backup_dir / f"{manifest_id}_SOURCE_MANIFEST_backup.json").write_bytes(m_old_bytes)
+          (backup_dir / "pre_mutation_revisions.json").write_text(json.dumps(revisions, indent=2), encoding="utf-8")
+          print(f"[PRE-CHECK & BACKUP OK] SOURCE_MANIFEST id={manifest_id} old_sha256={m_old_sha} rev={m_meta.get('headRevisionId')}")
+
+          # 4. In-place files.update (3 Python files FIRST, manifest LAST; automatic rollback on error)
+          mutated = []
+          try:
+              for t in targets:
+                  fid = t["drive_file_id"]
+                  new_bytes = (base / t["runtime_path"]).read_bytes()
+                  new_sha = sha256_bytes(new_bytes)
+                  assert new_sha == t["new_sha256"]
+                  res_meta = update_in_place(svc, fid, new_bytes, "text/x-python")
+                  mutated.append(fid)
+                  verify_bytes = download_bytes(svc, fid)
+                  verify_sha = sha256_bytes(verify_bytes)
+                  if verify_sha != t["new_sha256"]:
+                      raise RuntimeError(f"Post-update SHA-256 mismatch for {fid}: {verify_sha} != {t['new_sha256']}")
+                  print(f"[UPDATED IN-PLACE OK] {t['runtime_path']} id={fid} size={len(verify_bytes)} sha256={verify_sha} rev={res_meta.get('headRevisionId')}")
+
+              # Update manifest LAST
+              new_m_bytes = (base / pm["updated_manifest_file"]).read_bytes()
+              assert sha256_bytes(new_m_bytes) == exp_new_manifest_sha
+              m_res = update_in_place(svc, manifest_id, new_m_bytes, "application/json")
+              mutated.append(manifest_id)
+              m_verify_bytes = download_bytes(svc, manifest_id)
+              m_verify_sha = sha256_bytes(m_verify_bytes)
+              if m_verify_sha != exp_new_manifest_sha:
+                  raise RuntimeError(f"Post-update manifest SHA-256 mismatch: {m_verify_sha} != {exp_new_manifest_sha}")
+              print(f"[MANIFEST UPDATED IN-PLACE OK] id={manifest_id} size={len(m_verify_bytes)} sha256={m_verify_sha} rev={m_res.get('headRevisionId')}")
+          except Exception as exc:
+              print(f"::error::UPDATE FAILED ({type(exc).__name__}: {exc}) — rolling back {len(mutated)} mutated file(s)...")
+              for fid in reversed(mutated):
+                  old_b, old_mime, label = backups[fid]
+                  try:
+                      update_in_place(svc, fid, old_b, old_mime)
+                      rb_sha = sha256_bytes(download_bytes(svc, fid))
+                      print(f"[ROLLBACK OK] {label} id={fid} restored_sha256={rb_sha}")
+                  except Exception as rb_exc:
+                      print(f"::error::[ROLLBACK FAILED] {label} id={fid}: {type(rb_exc).__name__}: {rb_exc}")
+              raise SystemExit(1)
+
+          # 5. Full 98/98 live re-download & SHA-256 verification
+          live_manifest = json.loads(m_verify_bytes.decode("utf-8"))
+          assert live_manifest["file_count"] == 98 and len(live_manifest["files"]) == 98
+          assert live_manifest["version"] == live_manifest["source_version"] == "4.6.2-shot-level-semantic-vision-qa-20261231"
+          ids_seen = set()
+          for entry in live_manifest["files"]:
+              fid = entry["drive_file_id"]
+              if fid in ids_seen:
+                  raise SystemExit(f"ERROR: Duplicate drive_file_id in manifest: {fid}")
+              ids_seen.add(fid)
+              b = download_bytes(svc, fid)
+              actual_h = sha256_bytes(b)
+              if actual_h != entry["sha256"]:
+                  raise SystemExit(f"ERROR: Live 98-file mismatch for {entry['runtime_path']} ({fid}): {actual_h} != {entry['sha256']}")
+          print(f"[LIVE 98/98 VERIFICATION PASS] count=98 unique_ids={len(ids_seen)} manifest_sha256={m_verify_sha} version={live_manifest['version']}")
+
+          # Stage verified runtime + test file for automated tests step
+          rt_dir = pathlib.Path("/tmp/uim_live_462_runtime")
+          if rt_dir.exists():
+              shutil.rmtree(rt_dir)
+          rt_dir.mkdir(parents=True, exist_ok=True)
+          for entry in live_manifest["files"]:
+              dest = rt_dir / entry["runtime_path"]
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              dest.write_bytes(download_bytes(svc, entry["drive_file_id"]))
+          (rt_dir / "tests").mkdir(parents=True, exist_ok=True)
+          shutil.copy2(base / "tests/test_multimodal_review.py", rt_dir / "tests/test_multimodal_review.py")
+          PYEOF
+
+      - name: Upload pre-mutation backup artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uim-patch462-backup-${{ github.run_id }}
+          path: /tmp/uim_patch462_backup/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Run automated tests against verified live 4.6.2 Drive runtime
+        env:
+          PYTHONPATH: /tmp/uim_live_462_runtime
+        run: |
+          set -euo pipefail
+          cd /tmp/uim_live_462_runtime
+          python -m unittest tests/test_multimodal_review.py -v
+          python -m unittest uim_engine_v2/qa/test_job_store_and_pipeline_integration.py -v
+          python -m unittest uim_engine_v2/qa/test_visual_storytelling_and_critic.py -v

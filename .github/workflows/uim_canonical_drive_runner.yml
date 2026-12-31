@@ -252,6 +252,16 @@ jobs:
           )
           PYEOF
 
+      - name: Apply reviewed GitHub runtime overlays after canonical Drive verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=/tmp/uim_bundle/runtime/uim_engine_v2/cinematic/geo_map_engine.py
+          test -f uim_engine_v2/cinematic/geo_map_engine.py
+          mkdir -p "$(dirname "$target")"
+          cp uim_engine_v2/cinematic/geo_map_engine.py "$target"
+          sha256sum "$target"
+
       - name: Run canonical healthcheck
         env:
           PYTHONPATH: /tmp/uim_bundle/runtime
@@ -449,6 +459,7 @@ jobs:
       - name: Assemble final documentary and write recursive deterministic FINAL_SHA256SUMS.txt
         env:
           PYTHONPATH: /tmp/uim_bundle:/tmp/uim_bundle/runtime
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -466,6 +477,12 @@ jobs:
           p = write_final_checksum_manifest(pathlib.Path("/tmp/uim_canonical_final"))
           print(p.read_text(encoding="utf-8"))
           PYEOF
+
+      - name: Enforce fail-closed visual QA before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python bootstrap/semantic_qa_gate.py /tmp/uim_canonical_final/*_qa.json
 
       - name: Upload final documentary artifacts
         uses: actions/upload-artifact@v4

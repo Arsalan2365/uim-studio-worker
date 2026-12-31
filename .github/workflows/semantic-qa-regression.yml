@@ -1,0 +1,39 @@
+name: Semantic visual QA regression
+
+on:
+  pull_request:
+    paths:
+      - "bootstrap/semantic_qa_gate.py"
+      - "uim_engine_v2/cinematic/geo_map_engine.py"
+      - "tests/test_semantic_qa_gate.py"
+      - "tests/test_geo_country_resolution.py"
+      - ".github/workflows/semantic-qa-regression.yml"
+  push:
+    branches: [main]
+    paths:
+      - "bootstrap/semantic_qa_gate.py"
+      - "uim_engine_v2/cinematic/geo_map_engine.py"
+      - "tests/test_semantic_qa_gate.py"
+      - "tests/test_geo_country_resolution.py"
+      - ".github/workflows/semantic-qa-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  semantic-qa-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install minimal runtime dependency
+        run: python -m pip install --disable-pip-version-check Pillow
+      - name: Run semantic QA gate and geographic regression tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python -m unittest discover -s tests -p "test_semantic_qa_gate.py" -v
+          python -m unittest discover -s tests -p "test_geo_country_resolution.py" -v
