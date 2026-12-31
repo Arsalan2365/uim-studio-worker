@@ -35,4 +35,5 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: |
-          python -m unittest -v tests.test_semantic_qa_gate tests.test_geo_country_resolution
+          python -m unittest discover -s tests -p "test_semantic_qa_gate.py" -v
+          python -m unittest discover -s tests -p "test_geo_country_resolution.py" -v
