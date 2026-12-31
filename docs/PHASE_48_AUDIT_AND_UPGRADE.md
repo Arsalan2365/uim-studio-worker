@@ -30,3 +30,16 @@
 
 ## Deployment Gate
 Canonical Drive has **NOT** been overwritten yet. Deployment is pending review of this PR and execution of the verified backup/deployment workflow.
+## R2 Execution Corrections
+- **Upgraded canonical files:** 12 canonical files upgraded (expanded from 9 in R1).
+- **Camera verification:** Real pixel camera 2D+3D verification.
+- **Multilingual typography:** Real Noto glyph rendering verified for Latin, Devanagari, Arabic RTL, and CJK (`fonts-noto-core` and `fonts-noto-cjk` added to `Dockerfile`).
+- **Soundscape & audio dynamics:** Real soundscape waveform + `>15 dB` silence duck verification.
+- **Asset fulfillment:** 5-case Cloudflare FLUX `asset_fulfillment` wiring.
+- **Model routing:** `SpecialistModelRouter` role execution.
+- **TTS resilience:** 5-case TTS fallback with per-chunk model metadata.
+- **Knowledge selection:** Specialist domain knowledge selection.
+- **Unit & cross-domain tests:** `37/37` PASS.
+- **Integration render evidence:** 1080p24 `8.0s` integration MP4 verified at `3,136,474 B` / `-14.0 LUFS` / `0` freeze frames.
+- **Updated patch ZIP SHA-256:** Pending insertion (R1 baseline was `38da2d9bd91b629e6ca39920df1bf35f2b451217a520e075234fb89d6238c89b`).
+- **Canonical Drive status:** NOT modified pending approval.
