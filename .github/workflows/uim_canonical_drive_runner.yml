@@ -467,6 +467,12 @@ jobs:
           print(p.read_text(encoding="utf-8"))
           PYEOF
 
+      - name: Enforce fail-closed visual QA before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python bootstrap/semantic_qa_gate.py /tmp/uim_canonical_final/*_qa.json
+
       - name: Upload final documentary artifacts
         uses: actions/upload-artifact@v4
         with:
