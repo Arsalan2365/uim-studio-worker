@@ -1002,7 +1002,8 @@ class TestPhase48RealExecution(unittest.TestCase):
             self.assertGreater(int(res.get("neurons_used_session") or 0), 0)
             with Image.open(out_img) as im:
                 im.verify()
-            print("[LIVE_FLUX_RECEIPT]", json.dumps({"ok": res.get("ok"), "status": res.get("status"), "provider": res.get("provider"), "model_id": res.get("model_id"), "bytes": res.get("bytes"), "neurons_used_session": res.get("neurons_used_session"), "sha256": hashlib.sha256(out_img.read_bytes()).hexdigest()}))
+            import hashlib as _hl
+            print("[LIVE_FLUX_RECEIPT]", json.dumps({"ok": res.get("ok"), "status": res.get("status"), "provider": res.get("provider"), "model_id": res.get("model_id"), "bytes": res.get("bytes"), "neurons_used_session": res.get("neurons_used_session"), "sha256": _hl.sha256(out_img.read_bytes()).hexdigest()}))
 
 
     def test_19_ambiguous_domain_classification_cross_domain_regression(self) -> None:
@@ -1149,7 +1150,7 @@ class TestPhase48RealExecution(unittest.TestCase):
             print("[LIVE_VISION_RECEIPT]", json.dumps({"ok": res.get("ok"), "status": res.get("status"), "model_used": res.get("model_used"), "provider_http_status": res.get("provider_http_status"), "model_ids": res.get("model_ids"), "alignment_score": res.get("alignment_score"), "samples_evaluated": res.get("samples_evaluated"), "errors": res.get("errors")}, default=str))
             self.assertTrue(res.get("model_used"), f"Live Gemini Vision model_used missing: {res}")
             self.assertIn(res.get("status"), ("PASS", "HOLD", "FAIL"), f"Invalid semantic QA status: {res}")
-            evals = res.get("shot_reviews") or res.get("evaluations") or res.get("samples") or []
+            evals = res.get("shot_results") or res.get("findings") or res.get("evaluations") or []
             self.assertGreaterEqual(len(evals), 1, f"Live Gemini Vision returned no structured alignment findings: {res}")
 
     def test_22_provider_boost_deduplicated_and_capped_regression(self) -> None:
