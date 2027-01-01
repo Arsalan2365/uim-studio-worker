@@ -6,6 +6,7 @@ on:
       - feat/phase48-adaptive-cinematic-upgrade
     paths:
       - '.github/workflows/phase48_r6_live_acceptance.yml'
+      - 'patches/r6_ci_runner.txt'
   workflow_dispatch:
 
 permissions:
