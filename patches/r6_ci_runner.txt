@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated Phase 4.8 R6 CI runner helper (invoked only from feat/phase48-adaptive-cinematic-upgrade)."""
+"""Isolated Phase 4.8 R6.1 CI runner helper (feat/phase48-adaptive-cinematic-upgrade only)."""
 from __future__ import annotations
 
 import base64
@@ -11,10 +11,9 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import zipfile
 
-EXPECTED_ZIP_SHA = "a33fe6a656567b28247f629cab3f4a395b03c41f4ce584fd8241110f84103d1e"
+EXPECTED_ZIP_SHA = "d55bb7faf533790fe0c75660bb3d7c46b91e04f220e9d18dfd9e56fb8a85972c"
 B64_PATH = pathlib.Path("patches/UIM_PHASE48_ADAPTIVE_CINEMATIC_PATCH.zip.b64.txt")
 DECODED_ZIP = pathlib.Path("/tmp/UIM_PHASE48_ADAPTIVE_CINEMATIC_PATCH.zip")
 BUNDLE_DIR = pathlib.Path("/tmp/phase48_r6_bundle")
@@ -28,27 +27,31 @@ def _gh_out(k: str, v: str) -> None:
             f.write(f"{k}={v}\n")
 
 
-def cmd_commit_r6() -> None:
+def _decode_and_verify_zip() -> pathlib.Path:
     assert B64_PATH.is_file(), f"Missing {B64_PATH}"
     raw = base64.b64decode(B64_PATH.read_text(encoding="ascii"))
     actual = hashlib.sha256(raw).hexdigest()
     assert actual == EXPECTED_ZIP_SHA, f"ZIP SHA mismatch: {actual} != {EXPECTED_ZIP_SHA}"
     DECODED_ZIP.write_bytes(raw)
     print(f"[ZIP VERIFIED] sha256={actual} bytes={len(raw)}")
+    return DECODED_ZIP
 
-    with zipfile.ZipFile(DECODED_ZIP, "r") as zf:
-        sums_raw = zf.read("PATCH_SHA256SUMS.txt").decode("utf-8")
+
+def cmd_commit_r6() -> None:
+    zp = _decode_and_verify_zip()
+    targets = [
+        "uim_engine_v2/autonomous/research_intelligence.py",
+        "uim_engine_v2/qa/multimodal_review.py",
+        "tests/test_phase48_adaptive_cinematic_engine.py",
+        "tests/test_multimodal_review.py",
+    ]
+    with zipfile.ZipFile(zp, "r") as zf:
         expected_map = {}
-        for line in sums_raw.splitlines():
+        for line in zf.read("PATCH_SHA256SUMS.txt").decode("utf-8").splitlines():
             line = line.strip()
             if line:
                 h, rel = line.split(None, 1)
                 expected_map[rel.strip()] = h.strip()
-
-        targets = [
-            "uim_engine_v2/autonomous/research_intelligence.py",
-            "tests/test_phase48_adaptive_cinematic_engine.py",
-        ]
         for rel in targets:
             data = zf.read(rel)
             sha = hashlib.sha256(data).hexdigest()
@@ -61,20 +64,17 @@ def cmd_commit_r6() -> None:
             else:
                 print(f"[ALREADY MATCHES] {rel} sha256={sha}")
 
+    subprocess.run(["git", "config", "--global", "--add", "safe.directory", "*"], check=True)
     subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
     subprocess.run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], check=True)
-    st = subprocess.check_output(
-        ["git", "status", "--porcelain", "--", "uim_engine_v2/autonomous/research_intelligence.py", "tests/test_phase48_adaptive_cinematic_engine.py"],
-        text=True,
-    ).strip()
+    st = subprocess.check_output(["git", "status", "--porcelain", "--", *targets], text=True).strip()
     if st:
-        subprocess.run(["git", "add", "uim_engine_v2/autonomous/research_intelligence.py", "tests/test_phase48_adaptive_cinematic_engine.py"], check=True)
-        subprocess.run(["git", "commit", "-m", "feat(phase48): commit verified R6 research_intelligence.py and test_phase48_adaptive_cinematic_engine.py"], check=True)
+        subprocess.run(["git", "add", *targets], check=True)
+        subprocess.run(["git", "commit", "-m", "fix(phase48): apply R6.1 FLUX import, live Vision discovery, and canonical tests"], check=True)
         subprocess.run(["git", "push", "origin", "HEAD:feat/phase48-adaptive-cinematic-upgrade"], check=True)
-        print("[COMMITTED & PUSHED] R6 Python files to feat/phase48-adaptive-cinematic-upgrade")
+        print("[COMMITTED & PUSHED] R6.1 Python files to feat/phase48-adaptive-cinematic-upgrade")
     else:
-        print("[NO-OP] R6 Python files already committed with matching SHA-256")
-
+        print("[NO-OP] R6.1 Python files already committed with matching SHA-256")
     head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     print(f"[HEAD_COMMIT] {head_sha}")
     _gh_out("r6_commit_sha", head_sha)
@@ -86,19 +86,19 @@ def cmd_hydrate() -> None:
         for k in ("GEMINI_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "GOOGLE_DRIVE_CREDENTIALS")
     }
     print("[SECRET_PRESENCE]", json.dumps(presence))
+    for lang in ("hi", "ar", "ja"):
+        out = subprocess.check_output(["fc-match", f":lang={lang}"], text=True).strip()
+        print(f"[FC_MATCH:{lang}] {out}")
 
-    if not DECODED_ZIP.is_file():
-        DECODED_ZIP.write_bytes(base64.b64decode(B64_PATH.read_text(encoding="ascii")))
-
+    zp = _decode_and_verify_zip()
     from google.oauth2 import service_account
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from bootstrap.canonical_drive_sync import GoogleDriveV3Adapter, sync_canonical_source
 
     info = json.loads(os.environ["GOOGLE_DRIVE_CREDENTIALS"].strip())
-    scopes = ["https://www.googleapis.com/auth/drive.readonly"]
     if info.get("type") == "service_account":
-        creds = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+        creds = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive.readonly"])
     else:
         creds = Credentials(
             None,
@@ -130,7 +130,7 @@ def cmd_hydrate() -> None:
     )
     print(f"[READONLY BASE SYNC OK] files={res.synced_files} version={res.source_version}")
 
-    with zipfile.ZipFile(DECODED_ZIP, "r") as zf:
+    with zipfile.ZipFile(zp, "r") as zf:
         pm = json.loads(zf.read("PATCH_MANIFEST_4.8.0.json").decode("utf-8"))
         cand_raw = zf.read("SOURCE_MANIFEST_4.8.0_candidate.json")
         cand = json.loads(cand_raw.decode("utf-8"))
@@ -139,13 +139,10 @@ def cmd_hydrate() -> None:
             dst = runtime_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(zf.read(rel))
-        test_dst = runtime_dir / "tests/test_phase48_adaptive_cinematic_engine.py"
-        test_dst.parent.mkdir(parents=True, exist_ok=True)
-        test_dst.write_bytes(zf.read("tests/test_phase48_adaptive_cinematic_engine.py"))
-
-    repo_mm = pathlib.Path("tests/test_multimodal_review.py")
-    if repo_mm.is_file():
-        shutil.copy2(repo_mm, runtime_dir / "tests/test_multimodal_review.py")
+        for tf_rel in pm["test_files"]:
+            dst = runtime_dir / tf_rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(zf.read(tf_rel))
 
     assert len(cand["files"]) == 98
     for entry in cand["files"]:
@@ -156,105 +153,8 @@ def cmd_hydrate() -> None:
     shutil.copytree(pathlib.Path("bootstrap"), BUNDLE_DIR / "bootstrap")
     (plan_dir / "SOURCE_MANIFEST.json").write_bytes(cand_raw)
     cand_sha = hashlib.sha256(cand_raw).hexdigest()
-    print(f"[R6 OVERLAY VERIFIED 98/98] candidate_manifest_sha256={cand_sha}")
+    print(f"[R6.1 OVERLAY VERIFIED 98/98] candidate_manifest_sha256={cand_sha}")
     _gh_out("manifest_sha256", cand_sha)
-
-
-def cmd_live_evidence() -> None:
-    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    runtime_dir = BUNDLE_DIR / "runtime"
-    sys.path.insert(0, str(runtime_dir))
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    ev = {"cloudflare_flux": {}, "gemini_tts": {}, "sound_director": {}, "gemini_vision": {}}
-
-    try:
-        from uim_engine_v2.acquisition.asset_fulfillment import CloudflareFluxProvider
-        with tempfile.TemporaryDirectory() as td:
-            prov = CloudflareFluxProvider(cache_dir=pathlib.Path(td))
-            r1 = prov.generate_image("Archival brass astrolabe and medieval Hanseatic harbour map, museum lighting")
-            r2 = prov.generate_image("Archival brass astrolabe and medieval Hanseatic harbour map, museum lighting")
-            ev["cloudflare_flux"] = {
-                "ok": bool(r1.get("ok")),
-                "status": r1.get("status"),
-                "model": r1.get("model"),
-                "image_bytes_len": len(r1.get("image_bytes") or b""),
-                "sha256": r1.get("sha256"),
-                "cache_hit_on_second_call": bool(r2.get("cache_hit")),
-                "quota_used": r1.get("quota_used"),
-                "provenance": r1.get("provenance"),
-            }
-    except Exception as e:
-        ev["cloudflare_flux"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-
-    try:
-        from uim_engine_v2.editing.gemini_tts import synthesize_with_gemini_tts, probe_and_validate_audio
-        with tempfile.TemporaryDirectory() as td:
-            wav = pathlib.Path(td) / "live_tts.wav"
-            rec = synthesize_with_gemini_tts(
-                text="Across the northern seas, merchant guilds forged maritime codes that outlasted kings.",
-                out_wav=wav,
-                api_key=api_key,
-            )
-            meta = probe_and_validate_audio(wav, min_duration_sec=0.3) if wav.exists() else {}
-            ev["gemini_tts"] = {
-                "ok": bool(wav.exists() and wav.stat().st_size > 1024 and not rec.get("fallback_used")),
-                "wav_bytes": wav.stat().st_size if wav.exists() else 0,
-                "model_used": rec.get("model_used"),
-                "chunk_models_used": rec.get("chunk_models_used"),
-                "fallback_used": rec.get("fallback_used"),
-                "audio_meta": meta,
-            }
-    except Exception as e:
-        ev["gemini_tts"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-
-    try:
-        from uim_engine_v2.audio.audio_pipeline import plan_sound_cues_for_timeline
-        scenes = [
-            {"scene_id": "s1", "start_sec": 0.0, "end_sec": 4.0, "narration_text": "Merchant cogs sailed out of Lubeck.", "visual_intent": "maritime_map", "mood": "measured"},
-            {"scene_id": "s2", "start_sec": 4.0, "end_sec": 8.0, "narration_text": "Then a sudden blockade shattered the harbor calm.", "visual_intent": "crisis_alert", "mood": "tense"},
-        ]
-        sd = plan_sound_cues_for_timeline(scenes, topic="Hanseatic Maritime Law", category="history", enable_llm=True)
-        ev["sound_director"] = {
-            "ok": bool(sd.get("llm_director_invoked") and not sd.get("fallback_used") and (sd.get("llm_overrides_applied") or 0) >= 1),
-            "llm_director_invoked": sd.get("llm_director_invoked"),
-            "fallback_used": sd.get("fallback_used"),
-            "role": sd.get("role"),
-            "model_id": sd.get("model_id"),
-            "llm_overrides_applied": sd.get("llm_overrides_applied"),
-            "cue_count": len(sd.get("cues") or []),
-        }
-    except Exception as e:
-        ev["sound_director"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-
-    try:
-        from PIL import Image, ImageDraw
-        from uim_engine_v2.qa.multimodal_review import run_multimodal_alignment_review
-        with tempfile.TemporaryDirectory() as td:
-            td_p = pathlib.Path(td)
-            fp = td_p / "frame.png"
-            mp4 = td_p / "clip.mp4"
-            img = Image.new("RGB", (1280, 720), (16, 22, 34))
-            dr = ImageDraw.Draw(img)
-            dr.ellipse([440, 160, 840, 560], outline=(228, 178, 78), width=8)
-            dr.line([640, 360, 640, 210], fill=(245, 240, 230), width=6)
-            img.save(fp)
-            subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", str(fp), "-t", "2.0", "-r", "24", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            chapters = [{"chapter_id": "ch01", "title": "Maritime Chronometer", "start_sec": 0.0, "end_sec": 2.0, "narration": "A golden circular instrument dial marks the meridian."}]
-            vr = run_multimodal_alignment_review(video_path=mp4, chapters=chapters, out_dir=td_p / "qa", enabled=True, api_key=api_key, max_samples=1)
-            ev["gemini_vision"] = {
-                "status": vr.get("status"),
-                "reason": vr.get("reason"),
-                "model_used": vr.get("model_used"),
-                "samples_evaluated": len(vr.get("evaluations") or []),
-                "average_score": vr.get("average_score"),
-            }
-    except Exception as e:
-        ev["gemini_vision"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-
-    txt = json.dumps(ev, indent=2, default=str)
-    (EVIDENCE_DIR / "provider_evidence.json").write_text(txt + "\n", encoding="utf-8")
-    print("[PROVIDER_EVIDENCE]")
-    print(txt)
 
 
 def cmd_inspect_mp4() -> None:
@@ -308,4 +208,4 @@ def cmd_inspect_mp4() -> None:
 
 if __name__ == "__main__":
     cmd = sys.argv[1]
-    {"commit_r6": cmd_commit_r6, "hydrate": cmd_hydrate, "live_evidence": cmd_live_evidence, "inspect_mp4": cmd_inspect_mp4}[cmd]()
+    {"commit_r6": cmd_commit_r6, "hydrate": cmd_hydrate, "inspect_mp4": cmd_inspect_mp4}[cmd]()
