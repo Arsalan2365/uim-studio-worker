@@ -984,13 +984,25 @@ class TestPhase48RealExecution(unittest.TestCase):
         "BLOCKED: Live Cloudflare FLUX credentials (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, UIM_RUN_LIVE_FLUX=1) unavailable in this environment.",
     )
     def test_18_gated_live_cloudflare_flux_acceptance(self) -> None:
-        """R4 Task 3: Isolated gated live Cloudflare FLUX acceptance test (never runs without explicit credentials)."""
-        from uim_engine_v2.acquisition.asset_fulfillment import CloudflareFluxProvider
+        """R6.1 Task 1: Isolated gated live Cloudflare FLUX acceptance test via specialist_router.CloudflareFluxProvider."""
+        from uim_engine_v2.routing.specialist_router import CloudflareFluxProvider
         with tempfile.TemporaryDirectory() as td:
-            prov = CloudflareFluxProvider(cache_dir=Path(td))
-            res = prov.generate_image("Historical archival cross-section of a brass marine chronometer, museum lighting")
-            self.assertTrue(res.get("ok"), f"Live Cloudflare FLUX call failed: {res.get('status')}")
-            self.assertGreater(len(res.get("image_bytes") or b""), 1024)
+            prov = CloudflareFluxProvider()
+            out_img = Path(td) / "flux_live.png"
+            res = prov.generate_image(
+                "Historical archival cross-section of a brass marine chronometer, museum lighting",
+                out_path=out_img,
+            )
+            self.assertTrue(res.get("ok"), f"Live Cloudflare FLUX call failed: {res}")
+            self.assertEqual(res.get("status"), "generated")
+            self.assertEqual(res.get("provider"), "cloudflare_workers_ai")
+            self.assertTrue(res.get("model_id"))
+            self.assertGreater(int(res.get("bytes") or 0), 1024)
+            self.assertTrue(out_img.exists() and out_img.stat().st_size > 1024)
+            self.assertGreater(int(res.get("neurons_used_session") or 0), 0)
+            with Image.open(out_img) as im:
+                im.verify()
+            print("[LIVE_FLUX_RECEIPT]", json.dumps({"ok": res.get("ok"), "status": res.get("status"), "provider": res.get("provider"), "model_id": res.get("model_id"), "bytes": res.get("bytes"), "neurons_used_session": res.get("neurons_used_session"), "sha256": hashlib.sha256(out_img.read_bytes()).hexdigest()}))
 
 
     def test_19_ambiguous_domain_classification_cross_domain_regression(self) -> None:
@@ -1051,7 +1063,8 @@ class TestPhase48RealExecution(unittest.TestCase):
             self.assertGreater(float(audio_meta.get("duration_sec") or 0.0), 0.3)
             self.assertTrue(tts_receipt.get("model_used"), "Missing model_used in live TTS receipt")
             self.assertTrue(tts_receipt.get("chunk_models_used"), "Missing chunk_models_used in live TTS receipt")
-            self.assertFalse(bool(tts_receipt.get("fallback_used")), "Live TTS fell back instead of succeeding on primary")
+            print("[LIVE_TTS_RECEIPT]", json.dumps({"model_used": tts_receipt.get("model_used"), "fallback_used": tts_receipt.get("fallback_used"), "fallback_status": tts_receipt.get("fallback_status"), "chunk_models_used": tts_receipt.get("chunk_models_used"), "wav_bytes": out_wav.stat().st_size, "audio_meta": audio_meta}, default=str))
+            self.assertFalse(bool(tts_receipt.get("fallback_used")), f"Live TTS fell back instead of succeeding on primary: {tts_receipt}")
 
         chapters = [
             {
@@ -1087,11 +1100,15 @@ class TestPhase48RealExecution(unittest.TestCase):
             td_p = Path(td)
             frame_p = td_p / "rep_frame.png"
             mp4_p = td_p / "rep_clip.mp4"
-            img = Image.new("RGB", (1280, 720), (16, 22, 34))
-            draw = ImageDraw.Draw(img)
-            draw.ellipse([440, 160, 840, 560], outline=(228, 178, 78), width=8)
-            draw.line([640, 360, 640, 210], fill=(245, 240, 230), width=6)
-            draw.line([640, 360, 760, 360], fill=(78, 206, 218), width=6)
+            cs = get_category_profile("history").color_system
+            shot = {
+                "shot_id": "c01_s01",
+                "duration_sec": 2.0,
+                "visual_technique": "editorial_2d",
+                "description": "A circular brass marine chronometer dial with two hands measures longitude at sea.",
+                "typography_cues": [{"text": "Marine Chronometer — Longitude at Sea", "shot_offset_sec": 0.1, "duration_sec": 1.8}],
+            }
+            img, _, _ = dispatch_executable_shot_frame(shot=shot, color_system=cs, progress=0.45, width=1280, height=720)
             img.save(frame_p)
             subprocess.run(
                 [
@@ -1129,6 +1146,7 @@ class TestPhase48RealExecution(unittest.TestCase):
             )
             # Separate provider/schema failure from honest semantic verdict (PASS/HOLD/FAIL with real model findings)
             self.assertNotEqual(res.get("reason"), "missing_api_key", "Offline missing-key HOLD must never count as live acceptance")
+            print("[LIVE_VISION_RECEIPT]", json.dumps({"ok": res.get("ok"), "status": res.get("status"), "model_used": res.get("model_used"), "provider_http_status": res.get("provider_http_status"), "model_ids": res.get("model_ids"), "alignment_score": res.get("alignment_score"), "samples_evaluated": res.get("samples_evaluated"), "errors": res.get("errors")}, default=str))
             self.assertTrue(res.get("model_used"), f"Live Gemini Vision model_used missing: {res}")
             self.assertIn(res.get("status"), ("PASS", "HOLD", "FAIL"), f"Invalid semantic QA status: {res}")
             evals = res.get("shot_reviews") or res.get("evaluations") or res.get("samples") or []
