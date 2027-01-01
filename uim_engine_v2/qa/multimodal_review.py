@@ -170,7 +170,7 @@ def discover_live_vision_models(api_key: str, *, timeout_sec: int = 15) -> list[
     key = (api_key or "").strip()
     if not key or os.environ.get("UIM_OFFLINE_MODE", "").strip() == "1":
         return []
-    url = f"{GEMINI_API_BASE}/models?pageSize=100"
+    url = f"{GEMINI_API_BASE}?pageSize=100"
     req = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "x-goog-api-key": key},
@@ -350,7 +350,7 @@ def run_multimodal_alignment_review(
         batch_ok = False
         expected_ids = {str(sample["shot_id"]) for sample in batch}
         for mid in models:
-            url = f"{GEMINI_API_BASE}/models/{mid}:generateContent"
+            url = f"{GEMINI_API_BASE}/{mid}:generateContent"
             req = urllib.request.Request(
                 url,
                 data=payload,
