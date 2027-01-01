@@ -13,7 +13,7 @@ import subprocess
 import sys
 import zipfile
 
-EXPECTED_ZIP_SHA = "211cb04d25e5e436fe62c2a197ffd46a36b6978db59d5990aafd9bc9f3733547"
+EXPECTED_ZIP_SHA = "7a3bf9ab12fe7761f549c9ccece8fd25c11f1a822e5f1b326ac340cc79c651f1"
 B64_PATH = pathlib.Path("patches/UIM_PHASE48_ADAPTIVE_CINEMATIC_PATCH.zip.b64.txt")
 DECODED_ZIP = pathlib.Path("/tmp/UIM_PHASE48_ADAPTIVE_CINEMATIC_PATCH.zip")
 BUNDLE_DIR = pathlib.Path("/tmp/phase48_r6_bundle")
