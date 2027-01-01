@@ -13,7 +13,7 @@ import subprocess
 import sys
 import zipfile
 
-EXPECTED_ZIP_SHA = "d55bb7faf533790fe0c75660bb3d7c46b91e04f220e9d18dfd9e56fb8a85972c"
+EXPECTED_ZIP_SHA = "211cb04d25e5e436fe62c2a197ffd46a36b6978db59d5990aafd9bc9f3733547"
 B64_PATH = pathlib.Path("patches/UIM_PHASE48_ADAPTIVE_CINEMATIC_PATCH.zip.b64.txt")
 DECODED_ZIP = pathlib.Path("/tmp/UIM_PHASE48_ADAPTIVE_CINEMATIC_PATCH.zip")
 BUNDLE_DIR = pathlib.Path("/tmp/phase48_r6_bundle")
@@ -42,6 +42,7 @@ def cmd_commit_r6() -> None:
     targets = [
         "uim_engine_v2/autonomous/research_intelligence.py",
         "uim_engine_v2/qa/multimodal_review.py",
+        "uim_engine_v2/routing/specialist_router.py",
         "tests/test_phase48_adaptive_cinematic_engine.py",
         "tests/test_multimodal_review.py",
     ]
