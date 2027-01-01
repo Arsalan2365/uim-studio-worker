@@ -119,7 +119,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ""
           UIM_RUN_LIVE_FLUX: "0"
           UIM_RUN_LIVE_GEMINI: "0"
-          UIM_OFFLINE_MODE: "1"
         run: |
           set -euo pipefail
           mkdir -p /tmp/phase48_r6_offline
